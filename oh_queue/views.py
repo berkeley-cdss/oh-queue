@@ -500,15 +500,20 @@ def can_view_ticket(ticket: Ticket):
 
 
 def has_ticket_access(ticket: Ticket):
+    """Whether the current user may change the ticket: staff, or its owner."""
     if not current_user.is_authenticated or not ticket:
         return False
-    group = ticket.group
-    if group:
-        if not (current_user.is_staff or is_member_of(group)):
-            return False
-    elif not (current_user.is_staff or ticket.user.id == current_user.id):
+    return current_user.is_staff or owns_ticket(ticket)
+
+
+def owns_ticket(ticket: Ticket):
+    """Whether the ticket is the current user's: a group's ticket belongs to
+    everyone in the group, and only to them."""
+    if not current_user.is_authenticated or not ticket:
         return False
-    return True
+    if ticket.group:
+        return is_member_of(ticket.group)
+    return ticket.user_id == current_user.id
 
 
 def requires_ticket_access(f):
@@ -826,15 +831,9 @@ def is_member_of(group):
 @logged_in
 def delete(ticket_ids):
     tickets = get_tickets(ticket_ids)
+    if not all(has_ticket_access(ticket) for ticket in tickets):
+        return socket_unauthorized()
     for ticket in tickets:
-        ticket_group = ticket.group
-        if not (
-            current_user.is_staff
-            or ticket.user.id == current_user.id
-            or ticket_group
-            and is_member_of(ticket_group)
-        ):
-            return socket_unauthorized()
         ticket.status = TicketStatus.deleted
         emit_event(ticket, TicketEventType.delete)
     db.session.commit()
@@ -852,9 +851,9 @@ def resolve(data):
     local = data.get("local", False)
     location = None
     tickets = get_tickets(ticket_ids)
+    if not all(has_ticket_access(ticket) for ticket in tickets):
+        return socket_unauthorized()
     for ticket in tickets:
-        if not (current_user.is_staff or ticket.user.id == current_user.id):
-            return socket_unauthorized()
         ticket.status = TicketStatus.resolved
         if local:
             location = ticket.location
@@ -929,14 +928,17 @@ def return_to(ticket_ids):
 def rerequest(data):
     ticket_ids = data.get("ticket_ids")
     tickets = get_tickets(ticket_ids)
+    # Asking for help again is the student's or group's call, not staff's.
+    # Only juggled tickets have a threshold, and only after it passes.
+    if not all(
+        owns_ticket(ticket)
+        and ticket.status == TicketStatus.juggled
+        and ticket.rerequest_threshold is not None
+        and ticket.rerequest_threshold <= utcnow()
+        for ticket in tickets
+    ):
+        return socket_unauthorized()
     for ticket in tickets:
-        if not ticket.user.id == current_user.id:
-            return socket_unauthorized()
-
-        # Only juggled tickets have a threshold, and only after it passes.
-        if ticket.rerequest_threshold is None or ticket.rerequest_threshold > utcnow():
-            return socket_unauthorized()
-
         ticket.status = TicketStatus.rerequested
         ticket.rerequest_time = utcnow()
 
@@ -950,10 +952,12 @@ def rerequest(data):
 def cancel_rerequest(data):
     ticket_ids = data.get("ticket_ids")
     tickets = get_tickets(ticket_ids)
+    if not all(
+        owns_ticket(ticket) and ticket.status == TicketStatus.rerequested
+        for ticket in tickets
+    ):
+        return socket_unauthorized()
     for ticket in tickets:
-        if not ticket.user.id == current_user.id:
-            return socket_unauthorized()
-
         ticket.status = TicketStatus.juggled
         emit_event(ticket, TicketEventType.juggle)
 
@@ -1180,14 +1184,14 @@ def send_chat_message(data):
     message = ChatMessage(user=current_user, course=get_course(), body=data["content"])
 
     if mode == "ticket":
-        ticket = Ticket.query.filter_by(course=get_course(), id=event_id).one()
-        if not current_user.is_staff and ticket.user_id != current_user.id:
+        ticket = Ticket.query.filter_by(course=get_course(), id=event_id).one_or_none()
+        if not has_ticket_access(ticket):
             return socket_unauthorized()
         message.ticket = ticket
 
     elif mode == "group":
-        group = Group.query.filter_by(course=get_course(), id=event_id).one()
-        if not current_user.is_staff and not is_member_of(group):
+        group = Group.query.filter_by(course=get_course(), id=event_id).one_or_none()
+        if not has_group_access(group):
             return socket_unauthorized()
         message.group = group
 
