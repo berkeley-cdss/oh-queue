@@ -90,3 +90,9 @@ export function isPartyRoot(state) {
 export function firstWebLink(...links) {
   return links.find((link) => link && /^https?:\/\//i.test(link));
 }
+
+// Opens a link in a new tab that can't reach back to the queue's tab, as
+// links typed by students and TAs lead to pages the queue doesn't control.
+export function openLink(link) {
+  window.open(link, "_blank", "noopener,noreferrer");
+}

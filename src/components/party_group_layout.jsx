@@ -3,7 +3,7 @@ import Swal from "sweetalert2";
 import { Markdown } from "./markdown";
 import React from "react";
 import { app } from "../app_instance";
-import { firstWebLink } from "../common";
+import { firstWebLink, openLink } from "../common";
 import { ChatBox } from "./chat_box";
 import { DescriptionBox } from "./description_box";
 import { Messages } from "./messages";
@@ -148,16 +148,13 @@ export function PartyGroupLayout({ state, loadGroup, socket }) {
     const callButton = callLink && (
       <PartyGroupLayoutButton
         color="success"
-        onClick={() => window.open(callLink, "_blank")}
+        onClick={() => openLink(callLink)}
       >
         Join Call
       </PartyGroupLayoutButton>
     );
     const docButton = docLink && (
-      <PartyGroupLayoutButton
-        color="info"
-        onClick={() => window.open(docLink, "_blank")}
-      >
+      <PartyGroupLayoutButton color="info" onClick={() => openLink(docLink)}>
         Open Shared Document
       </PartyGroupLayoutButton>
     );

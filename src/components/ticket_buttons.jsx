@@ -1,7 +1,7 @@
 import moment from "moment";
 import React from "react";
 import { app } from "../app_instance";
-import { firstWebLink } from "../common";
+import { firstWebLink, openLink } from "../common";
 import {
   isStaff,
   isTicketHelper,
@@ -157,17 +157,13 @@ export class TicketButtons extends React.Component {
       );
       if (!embedded && callLink) {
         onlineButtons.push(
-          makeButton("Join Call", "success", () =>
-            window.open(callLink, "_blank"),
-          ),
+          makeButton("Join Call", "success", () => openLink(callLink)),
         );
       }
       const docLink = firstWebLink(ticket.doc_url, ticket.helper.doc_url);
       if (!embedded && docLink) {
         onlineButtons.push(
-          makeButton("Open Shared Document", "info", () =>
-            window.open(docLink, "_blank"),
-          ),
+          makeButton("Open Shared Document", "info", () => openLink(docLink)),
         );
       }
 

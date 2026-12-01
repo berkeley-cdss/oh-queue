@@ -205,7 +205,7 @@ def test_links_typed_without_a_scheme_are_saved_with_https(app, queue):
 def test_links_too_long_are_refused_with_a_warning(app, queue):
     from oh_queue.models import Location, User
 
-    long_link = "meet.google.com/" + "a" * 240  # 256 characters once https:// is added
+    long_link = "meet.google.com/" + "a" * 232  # 256 characters once https:// is added
     response = api(queue["staff"], "update_staff_online_setup",
                    {"staff-call-link": long_link, "staff-doc-link": ""})
     assert response["messages"][0]["category"] == "warning"
@@ -232,3 +232,14 @@ def test_a_location_link_of_only_spaces_leaves_it_in_person(app, queue):
     with app.app_context():
         location = db.session.get(Location, location_id)
         assert (location.link, location.online) == ("", False)
+
+
+def test_links_can_be_255_characters_but_not_256(app, queue):
+    from oh_queue.models import User
+
+    for length, saved in [(255, True), (256, False)]:
+        link = "https://meet.google.com/" + "a" * (length - len("https://meet.google.com/"))
+        response = api(queue["staff"], "update_staff_online_setup", {"staff-call-link": link, "staff-doc-link": ""})
+        assert (response is None) == saved
+        with app.app_context():
+            assert (User.query.filter_by(email="ta@example.edu").one().call_url == link) == saved
