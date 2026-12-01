@@ -730,8 +730,9 @@ def create(form):
         )
 
     call_link = process_call_link(call_link, location)
-
     doc_link = add_scheme(doc_link)
+    if link_too_long(call_link, doc_link):
+        return link_too_long_error()
 
     # Create a new ticket and add it to persistent storage
     if assignment_id is None or location_id is None or not question:
@@ -1126,17 +1127,18 @@ def add_location(data):
 @is_staff
 def update_location(data):
     location = Location.query.filter_by(id=data["id"], course=get_course()).one()
+    link = add_scheme(data["link"]) if "link" in data else location.link
+    if link_too_long(link):
+        return link_too_long_error()
     if "name" in data:
         location.name = data["name"]
     if "visible" in data:
         location.visible = data["visible"]
-    if "link" in data:
-        location.link = data["link"]
+    location.link = link
     if "online" in data:
         location.online = data["online"]
     if location.link:
         location.online = True
-    location.link = add_scheme(location.link)
     if location.name == "Online":
         return
     db.session.commit()
@@ -1171,10 +1173,14 @@ def update_config(data):
 @api("update_staff_online_setup")
 @is_staff
 def update_staff_online_setup(data):
+    call_url = add_scheme(data.get("staff-call-link"))
+    doc_url = add_scheme(data.get("staff-doc-link"))
+    if link_too_long(call_url, doc_url):
+        return link_too_long_error()
     if "staff-call-link" in data:
-        current_user.call_url = add_scheme(data["staff-call-link"])
+        current_user.call_url = call_url
     if "staff-doc-link" in data:
-        current_user.doc_url = add_scheme(data["staff-doc-link"])
+        current_user.doc_url = doc_url
     db.session.add(current_user)
 
     db.session.commit()
@@ -1283,6 +1289,10 @@ def leave_current_groups():
             emit_group_event(prev_attendance.group, "group_left")
 
 
+# The length of the link columns (call_url, doc_url and Location.link).
+MAX_LINK_LENGTH = 255
+
+
 def add_scheme(link):
     """Add https:// to a link typed without one, such as meet.google.com/abc.
 
@@ -1298,7 +1308,19 @@ def add_scheme(link):
     return link
 
 
+def link_too_long(*links):
+    return any(link and len(link) > MAX_LINK_LENGTH for link in links)
+
+
+def link_too_long_error():
+    return socket_error(
+        f"That link is too long: links can be at most {MAX_LINK_LENGTH} characters.",
+        category="warning",
+    )
+
+
 def process_call_link(link, location):
+    link = link and link.strip()
     if link:
         if location.link:
             if all(x.isdigit() for x in link):
@@ -1333,8 +1355,9 @@ def create_group(form):
         )
 
     call_link = process_call_link(call_link, location)
-
     doc_link = add_scheme(doc_link)
+    if link_too_long(call_link, doc_link):
+        return link_too_long_error()
 
     if assignment_id is None or location_id is None or not question:
         return socket_error("You must fill out all the fields", category="warning")

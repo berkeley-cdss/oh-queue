@@ -83,3 +83,10 @@ export function isPartyRoot(state) {
     (!JSON.parse(state.config.is_queue_open) || !isStaff(state))
   );
 }
+
+// The first of these links that is an http or https link. Links are only
+// opened through this, so a saved link with any other scheme, such as a
+// javascript: link, is never opened.
+export function firstWebLink(...links) {
+  return links.find((link) => link && /^https?:\/\//i.test(link));
+}

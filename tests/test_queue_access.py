@@ -200,3 +200,35 @@ def test_links_typed_without_a_scheme_are_saved_with_https(app, queue):
         assert User.query.filter_by(email="ta@example.edu").one().call_url == "https://meet.google.com/ta"
         assert db.session.get(Ticket, queue["alice_ticket"]).call_url == "https://meet.google.com/alice"
         assert Group.query.one().call_url == "https://meet.google.com/bobgroup"
+
+
+def test_links_too_long_are_refused_with_a_warning(app, queue):
+    from oh_queue.models import Location, User
+
+    long_link = "meet.google.com/" + "a" * 240  # 256 characters once https:// is added
+    response = api(queue["staff"], "update_staff_online_setup",
+                   {"staff-call-link": long_link, "staff-doc-link": ""})
+    assert response["messages"][0]["category"] == "warning"
+    assert "too long" in response["messages"][0]["text"]
+    with app.app_context():
+        assert User.query.filter_by(email="ta@example.edu").one().call_url == "https://meet.google.com/ta"
+        location_id = Location.query.filter_by(name="Cory").one().id
+
+    response = api(queue["staff"], "update_location", {"id": location_id, "link": long_link})
+    assert "too long" in response["messages"][0]["text"]
+    response = api(queue["alice"], "create_group", {"assignment_id": 1, "location_id": location_id,
+                                                    "question": "4", "doc-link": long_link})
+    assert "too long" in response["messages"][0]["text"]
+    with app.app_context():
+        assert Location.query.filter_by(name="Cory").one().link == ""
+
+
+def test_a_location_link_of_only_spaces_leaves_it_in_person(app, queue):
+    from oh_queue.models import Location
+
+    with app.app_context():
+        location_id = Location.query.filter_by(name="Cory").one().id
+    api(queue["staff"], "update_location", {"id": location_id, "link": "   "})
+    with app.app_context():
+        location = db.session.get(Location, location_id)
+        assert (location.link, location.online) == ("", False)
