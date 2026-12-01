@@ -1650,8 +1650,13 @@ def rotate_api_key(data=None):
     return {"key": key, "name": new.name, **api_keys_json()}
 
 
-class SudoFailure(Exception):
-    """A @sudo_api function can't do what it was asked: {"success": false}."""
+class SudoFailure:
+    """Returned by a @sudo_api function that can't do what it was asked, to
+    answer {"success": false, "message": ...}. Returned, not raised, as
+    sections' Failure can be, so no exception's text reaches a response."""
+
+    def __init__(self, message: str):
+        self.message = message
 
 
 def sudo_api(endpoint):
@@ -1675,10 +1680,10 @@ def sudo_api(endpoint):
                 parameters = ", ".join(signature.parameters) or "none"
                 refuse_request(api_key, 400, f"{endpoint} takes these args: {parameters}.")
             record_use(api_key, endpoint)
-            try:
-                return jsonify({"success": True, "data": f(**args)})
-            except SudoFailure as failure:
-                return jsonify({"success": False, "message": str(failure)})
+            result = f(**args)
+            if isinstance(result, SudoFailure):
+                return jsonify({"success": False, "message": result.message})
+            return jsonify({"success": True, "data": result})
 
         bp.add_url_rule(f"/api/sudo/{endpoint}", "sudo_" + endpoint, handler, methods=["POST"])
         return f
@@ -1704,24 +1709,29 @@ def row_json(row):
 MAX_TICKET_SPAN = datetime.timedelta(days=31)
 
 
-def utc_from_timestamp(name, value):
+def utc_from_timestamp(value):
+    """A Unix time as the database stores times (UTC, without a time zone),
+    or None if it isn't one."""
     if not isinstance(value, (int, float)) or isinstance(value, bool):
-        raise SudoFailure(f"{name} must be a Unix time in seconds.")
+        return None
     try:
         return datetime.datetime.fromtimestamp(value, datetime.UTC).replace(tzinfo=None)
     except (OverflowError, OSError, ValueError):
-        raise SudoFailure(f"{name} isn't a time the queue can read.")
+        return None
 
 
 @sudo_api("get_tickets")
 def export_tickets(start_time, end_time):
     """The course's tickets created from ``start_time`` up to (not including)
     ``end_time``, in Unix seconds, oldest first, whatever their status."""
-    start, end = utc_from_timestamp("start_time", start_time), utc_from_timestamp("end_time", end_time)
+    start, end = utc_from_timestamp(start_time), utc_from_timestamp(end_time)
+    for name, time_ in (("start_time", start), ("end_time", end)):
+        if time_ is None:
+            return SudoFailure(f"{name} must be a Unix time in seconds, such as 1788220800.")
     if end <= start:
-        raise SudoFailure("end_time must be after start_time.")
+        return SudoFailure("end_time must be after start_time.")
     if end - start > MAX_TICKET_SPAN:
-        raise SudoFailure(f"Ask for at most {MAX_TICKET_SPAN.days} days of tickets at a time.")
+        return SudoFailure(f"Ask for at most {MAX_TICKET_SPAN.days} days of tickets at a time.")
     tickets = (
         Ticket.query.filter(Ticket.course == get_course(), Ticket.created >= start, Ticket.created < end)
         .order_by(Ticket.created, Ticket.id)

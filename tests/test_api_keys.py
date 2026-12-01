@@ -147,9 +147,10 @@ def test_get_tickets_returns_rows_created_in_the_range(app, admin):
 @pytest.mark.parametrize("args, message", [
     ({"start_time": SEPT_1, "end_time": SEPT_1 + 32 * DAY}, "at most 31 days"),
     ({"start_time": SEPT_1, "end_time": SEPT_1}, "must be after"),
-    ({"start_time": "yesterday", "end_time": SEPT_1}, "Unix time"),
-    ({"start_time": True, "end_time": SEPT_1}, "Unix time"),
-    ({"start_time": SEPT_1, "end_time": 10 ** 20}, "can read"),
+    ({"start_time": "yesterday", "end_time": SEPT_1}, "start_time must be a Unix time"),
+    ({"start_time": True, "end_time": SEPT_1}, "start_time must be a Unix time"),
+    ({"start_time": SEPT_1, "end_time": 10 ** 20}, "end_time must be a Unix time"),
+    ({"start_time": SEPT_1, "end_time": float("inf")}, "end_time must be a Unix time"),
 ])
 def test_get_tickets_refuses_bad_ranges(app, admin, args, message):
     key = create_key(admin)
