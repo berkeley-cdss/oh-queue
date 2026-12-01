@@ -315,3 +315,45 @@ def test_logging_out_deletes_a_remember_cookie_left_from_before(app, client):
     assert client.get_cookie("remember_token") is None
     with client.session_transaction() as session:
         assert "signed_in_at" not in session
+
+
+def expire_sign_in(client):
+    with client.session_transaction() as session:
+        session["signed_in_at"] = time.time() - DEFAULT_SIGN_IN_MAX_AGE - 60
+
+
+def connect_state(client):
+    response = client.post(COURSE + "/api/connect", json={"url": "http://localhost/"}).get_json()
+    return dict(response["updates"])["state"]
+
+
+def test_an_open_page_is_told_once_when_the_sign_in_expires(client):
+    log_in(client)
+    assert "sign_in_expired" not in connect_state(client)
+    expire_sign_in(client)
+    state = connect_state(client)
+    assert state["current_user"] is None
+    assert "Log in again" in state["sign_in_expired"]
+    # Signed out now, so the next check-in says nothing more.
+    assert "sign_in_expired" not in connect_state(client)
+
+
+def test_an_action_after_the_sign_in_expires_says_to_log_in_again(client):
+    log_in(client)
+    expire_sign_in(client)
+    response = client.post(COURSE + "/api/refresh_magic_word", json={}).get_json()["action"]
+    assert "Log in again" in response["messages"][0]["text"]
+    # Then it's an ordinary refusal: they're signed out.
+    response = client.post(COURSE + "/api/refresh_magic_word", json={}).get_json()["action"]
+    assert "permission" in response["messages"][0]["text"]
+
+
+def test_a_remember_cookie_from_before_is_deleted_the_first_time_its_refused(app, client):
+    log_in(client, "ta@example.edu")
+    with app.app_context():
+        user = User.query.filter_by(email="ta@example.edu").one()
+    client.delete_cookie("session")
+    with app.test_request_context():
+        client.set_cookie("remember_token", encode_cookie(user.get_id()))
+    assert current_user(client) is None
+    assert client.get_cookie("remember_token") is None

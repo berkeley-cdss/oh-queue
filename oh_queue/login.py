@@ -4,7 +4,7 @@ import flask
 from authlib.integrations.base_client import OAuthError
 from authlib.integrations.flask_client import OAuth
 from flask import abort, current_app, redirect, request, session, url_for
-from flask_login import LoginManager, login_user, logout_user
+from flask_login import LoginManager, current_user, login_user, logout_user
 from markupsafe import escape
 
 from oh_queue import canvas_service
@@ -18,6 +18,8 @@ SIGNED_IN_AT_KEY = "signed_in_at"
 # refused and the user signs in again, picking up any role they've gained or
 # lost, and keeping their API keys working (they need a recent sign-in; see
 # api_keys.py). Overridable with the SIGN_IN_MAX_AGE config value, in seconds.
+# Sessions also end sooner, after PERMANENT_SESSION_LIFETIME (2 hours) without
+# a request, as in sections; an open queue page checks in every 10 seconds.
 DEFAULT_SIGN_IN_MAX_AGE = 12 * 60 * 60
 
 
@@ -41,6 +43,16 @@ def sign_in_expired() -> bool:
     signed_in_at = session.get(SIGNED_IN_AT_KEY)
     max_age = current_app.config.get("SIGN_IN_MAX_AGE", DEFAULT_SIGN_IN_MAX_AGE)
     return not isinstance(signed_in_at, (int, float)) or time.time() - signed_in_at > max_age
+
+
+def forget_expired_sign_in() -> bool:
+    """Whether this request's session names someone whose sign-in has expired
+    (the user loader refused it). Signs them out, so they're told only once."""
+    if current_user.is_authenticated or "_user_id" not in session:
+        return False
+    session.pop(SIGNED_IN_AT_KEY, None)
+    logout_user()
+    return True
 
 
 def _after_login():
@@ -147,6 +159,10 @@ def create_login_client(app: flask.Flask):
     def load_user(session_id):
         user_id = User.parse_session_id(session_id)
         if user_id is None or sign_in_expired():
+            # A remember cookie from before sign-ins expired: Flask-Login
+            # deletes it after this request, rather than reading it on every one.
+            if current_app.config.get("REMEMBER_COOKIE_NAME", "remember_token") in request.cookies:
+                session["_remember"] = "clear"
             return None
         user = db.session.get(User, user_id)
         if user is not None and in_offering() and not sync_offering_role(user):
