@@ -203,6 +203,18 @@ def test_students_cant_join_a_group_in_a_hidden_location(app, queue):
     assert [a["user"]["name"] for a in state(queue["bob"])["groups"][0]["attendees"]] == ["Bob Student"]
 
 
+def test_students_cant_join_a_group_whose_ticket_is_in_a_hidden_location(app, queue):
+    hidden = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
+    api(queue["bob"], "delete", [queue["bob_ticket"]])
+    api(queue["bob"], "create_group_ticket", {"id": queue["group"]})
+    group_ticket = [t for t in state(queue["bob"])["tickets"] if t["group_id"] == queue["group"]][0]["id"]
+    api(queue["staff"], "update_ticket", {"id": group_ticket, "location_id": hidden})
+    assert location_links(queue["bob"])["Old Zoom"] == "https://zoom.example.edu/hidden"
+    response = api(queue["alice"], "join_group", queue["group"])
+    assert response["messages"][0]["text"] == "That group's location is closed, so it can't be joined."
+    assert location_links(queue["alice"])["Old Zoom"] == ""
+
+
 def add_present_group(app, email, location_id, status):
     """A group with ``email`` present in it, as older data can have alongside
     their current group."""

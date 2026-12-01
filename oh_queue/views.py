@@ -135,6 +135,15 @@ def location_json(location, show_link=True):
     }
 
 
+def group_location_ids(group):
+    """The locations whose links a group's members see: the group's own, and
+    its live ticket's, which staff can move separately."""
+    ids = {group.location_id}
+    if group.ticket and group.ticket.status in active_statuses:
+        ids.add(group.ticket.location_id)
+    return ids
+
+
 def own_location_ids():
     """The locations of the current user's live tickets and group, whose links
     they keep seeing after staff hide the location."""
@@ -148,15 +157,11 @@ def own_location_ids():
         user_id=current_user.id,
         course=get_course(),
         group_attendance_status=GroupAttendanceStatus.present,
-    )
+    ).options(joinedload(GroupAttendance.group).joinedload(Group.ticket))
     for attendance in attendances:
-        group = attendance.group
         # Older data can leave someone present in a closed group.
-        if group.group_status != GroupStatus.active:
-            continue
-        ids.add(group.location_id)
-        if group.ticket and group.ticket.status in active_statuses:
-            ids.add(group.ticket.location_id)
+        if attendance.group.group_status == GroupStatus.active:
+            ids |= group_location_ids(attendance.group)
     return ids
 
 
@@ -1518,7 +1523,8 @@ def join_group(group_id):
     group = Group.query.filter_by(
         id=group_id, course=get_course(), group_status=GroupStatus.active
     ).one()
-    if not usable_location(group.location_id, group.location_id if is_member_of(group) else None):
+    # Joining gives the links of the group's locations (own_location_ids).
+    if not is_member_of(group) and not all(map(usable_location, group_location_ids(group))):
         return socket_error("That group's location is closed, so it can't be joined.", category="warning")
     leave_current_groups()
     attendance = GroupAttendance(
