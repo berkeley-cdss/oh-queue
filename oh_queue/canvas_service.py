@@ -30,6 +30,8 @@ def _client(access_token: str) -> Canvas | FakeCanvas:
 
 
 def get_profile(user_id, access_token: str) -> dict:
+    """Canvas profile with ``primary_email``, ``name``, ``short_name`` and, if the
+    person shares them, ``pronouns``."""
     return _client(access_token).get_user(user_id).get_profile()
 
 

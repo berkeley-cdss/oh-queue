@@ -56,6 +56,7 @@ def public_user_json(user):
         "id": user.id,
         "name": user.name,
         "shortName": user.short_name,
+        "pronouns": user.pronouns,
         "isStaff": user.is_staff,
     }
 

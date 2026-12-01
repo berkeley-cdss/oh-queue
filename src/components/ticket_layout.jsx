@@ -6,6 +6,7 @@ import { ChatBox } from "./chat_box";
 import { DescriptionBox } from "./description_box";
 import { Messages } from "./messages";
 import { Navbar } from "./navbar";
+import { Pronouns } from "./pronouns";
 import { NotFound } from "./not_found";
 import { TicketButtons } from "./ticket_buttons";
 import { UpdateAssignmentBox } from "./update_assignment_box";
@@ -84,17 +85,23 @@ export function TicketLayout({ loadTicket, state, socket }) {
             !isTicketHelper(state, ticket) && (
               <div className="alert alert-warning text-center">
                 This ticket is being helped by{" "}
-                <strong>{ticket.helper.name}</strong>.
+                <strong>{ticket.helper.name}</strong>
+                <Pronouns of={ticket.helper} />.
               </div>
             )}
           <div className="row ticket">
             <div className="col-12">
               <h2 className="ticket-view-name text-center">
-                {group
-                  ? `${group.attendees[0].user.shortName}'s Group`
-                  : ticket.status === "pending" && isStaff(state)
-                    ? "Help to View Name"
-                    : ticket.user.name}
+                {group ? (
+                  `${group.attendees[0].user.shortName}'s Group`
+                ) : ticket.status === "pending" && isStaff(state) ? (
+                  "Help to View Name"
+                ) : (
+                  <>
+                    {ticket.user.name}
+                    <Pronouns of={ticket.user} />
+                  </>
+                )}
                 <small className="d-block text-body-secondary mt-1">
                   {assignment.name} {question} &middot; {location.name}
                   {location.link && ticket.call_url && ` (${ticket.call_url})`}

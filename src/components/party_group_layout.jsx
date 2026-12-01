@@ -9,6 +9,7 @@ import { DescriptionBox } from "./description_box";
 import { Messages } from "./messages";
 import { Navbar } from "./navbar";
 import { NotFound } from "./not_found";
+import { Pronouns } from "./pronouns";
 import { TicketButtons } from "./ticket_buttons";
 import { UpdateAssignmentBox } from "./update_assignment_box";
 import {
@@ -254,7 +255,10 @@ export function PartyGroupLayout({ state, loadGroup, socket }) {
                   <h2 className="card-header h6">
                     {attendance.user.isStaff ? "Staff" : "Student"}
                   </h2>
-                  <div className="card-body">{attendance.user.name}</div>
+                  <div className="card-body">
+                    {attendance.user.name}
+                    <Pronouns of={attendance.user} />
+                  </div>
                 </div>
               ))}
             </div>

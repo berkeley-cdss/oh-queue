@@ -74,12 +74,13 @@ def client(app):
     return app.test_client()
 
 
-def log_in(client, email="staff@example.edu", name="Staff", is_staff=True):
+def log_in(client, email="staff@example.edu", name="Staff", is_staff=True, **profile):
     """Sign in through Canvas as a TA (and admin) or a student in the test
     offering, then open it, which makes its User row."""
     courses = {"101": role(is_staff=is_staff, is_admin=is_staff, is_student=not is_staff)}
     # One Canvas account per email, as on bCourses.
-    response = canvas_sign_in(client, email, courses, canvas_user_id=zlib.crc32(email.encode()), name=name)
+    response = canvas_sign_in(client, email, courses, canvas_user_id=zlib.crc32(email.encode()), name=name,
+                              **profile)
     assert client.get(COURSE + "/").status_code == 200
     return response
 
@@ -94,10 +95,11 @@ def role(is_staff=False, is_student=False, is_admin=False,
             "is_staff": is_staff, "is_admin": is_admin, "is_student": is_student}
 
 
-def canvas_sign_in(client, email, courses, canvas_user_id=42, name=None):
+def canvas_sign_in(client, email, courses, canvas_user_id=42, name=None, **profile):
     """Sign in through /authorized/ as Canvas user ``canvas_user_id``, enrolled in
-    ``courses`` ({str(canvas course id): role(...)}), with Canvas mocked."""
-    profile = {"primary_email": email, "name": name or email.split("@")[0].title()}
+    ``courses`` ({str(canvas course id): role(...)}), with Canvas mocked. Other
+    keyword arguments are added to the Canvas profile."""
+    profile = {"primary_email": email, "name": name or email.split("@")[0].title(), **profile}
     with patch(AUTHORIZE, return_value={"user": {"id": canvas_user_id}, "access_token": "token"}), \
          patch.object(canvas_service, "get_profile", return_value=profile), \
          patch.object(canvas_service, "get_user_courses", return_value=courses) as get_user_courses:

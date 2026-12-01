@@ -45,7 +45,8 @@ def test_roster_shows_each_users_roles():
 def test_fake_canvas_profile(mock_canvas):
     with mock_canvas.app_context():
         profile = canvas_service.get_profile(YU_LONG, "dev_access_token")
-    assert (profile["primary_email"], profile["name"]) == ("long_yu@berkeley.edu", "Yu Long")
+    assert (profile["primary_email"], profile["name"], profile["pronouns"]) == (
+        "long_yu@berkeley.edu", "Yu Long", "they/them")
 
 
 def test_fake_canvas_courses_and_roles(mock_canvas):

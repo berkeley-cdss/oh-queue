@@ -30,7 +30,8 @@ def _after_login():
     return redirect(session.pop(AFTER_LOGIN_KEY, None) or url_for("offerings"))
 
 
-def sign_in(canvas_id: str, email: str, name: str, courses: dict, is_global_admin: bool):
+def sign_in(canvas_id: str, email: str, name: str, courses: dict, is_global_admin: bool,
+            pronouns: str | None = None):
     """Create or update the User for a Canvas user, and sign them in."""
     # Canvas ids are stable; emails can change, so they're only used to claim
     # someone moved from the per-course sites who hasn't signed in since.
@@ -52,6 +53,8 @@ def sign_in(canvas_id: str, email: str, name: str, courses: dict, is_global_admi
             email = user.email
     user.email = email
     user.name = name or email
+    # Cleared when the person stops sharing them.
+    user.pronouns = pronouns or None
     user.canvas_courses = courses
     user.is_global_admin = is_global_admin
     db.session.commit()
@@ -70,7 +73,8 @@ def complete_login(token: dict):
     courses = canvas_service.get_user_courses(canvas_user_id, access_token)
     override_id = current_app.config.get("ADMIN_OVERRIDE_CANVAS_COURSE_ID")
     sign_in(canvas_user_id, email, profile.get("name"), courses,
-            is_global_admin=override_id is not None and str(override_id) in courses)
+            is_global_admin=override_id is not None and str(override_id) in courses,
+            pronouns=profile.get("pronouns"))
 
 
 def finish_login(token: dict):

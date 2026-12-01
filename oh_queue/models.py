@@ -143,6 +143,9 @@ class User(db.Model, UserMixin):
     canvas_id = db.Column(db.String(255), unique=True, index=True, nullable=True)
     # Staff in every offering (member of ADMIN_OVERRIDE_CANVAS_COURSE_ID).
     is_global_admin = db.Column(db.Boolean, nullable=False, default=False)
+    # As shared through CalCentral/UCPath and reported by Canvas at sign-in; None if
+    # the person hasn't shared any (or hasn't signed in since the per-course sites).
+    pronouns = db.Column(db.String(255), nullable=True)
     # Active Canvas courses at last sign-in, keyed by str(canvas course id):
     # {"name", "code", "start_at", "is_staff", "is_admin", "is_student"}.
     canvas_courses = db.Column(db.JSON, nullable=False, default=dict)

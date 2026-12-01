@@ -7,7 +7,8 @@
     "short_name": "Yu Long",
     "sis_user_id": "3033033333",
     "login_id": "long_yu@berkeley.edu",
-    "email": "long_yu@berkeley.edu"
+    "email": "long_yu@berkeley.edu",
+    "pronouns": "they/them"
   },
   "234567": {
     "id": 234567,
@@ -17,7 +18,8 @@
     "short_name": "Jimmy Xu",
     "sis_user_id": "3033033334",
     "login_id": "jx@berkeley.edu",
-    "email": "jx@berkeley.edu"
+    "email": "jx@berkeley.edu",
+    "pronouns": "he/him"
   },
   "345678": {
     "id": 345678,
