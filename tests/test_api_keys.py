@@ -7,7 +7,7 @@ import zlib
 
 import pytest
 
-from oh_queue.api_keys import hash_key
+from oh_queue.api_keys import FailureLimiter, hash_key
 from oh_queue.models import ApiKey, Assignment, Location, Offering, Ticket, TicketStatus, User, db
 from tests.conftest import COURSE, canvas_sign_in, log_in, role
 
@@ -54,7 +54,7 @@ def test_admins_create_keys_shown_once_and_stored_hashed(app, admin):
     assert "key" not in listed
     with app.app_context():
         assert ApiKey.query.one().key_hash == hash_key(key)
-    assert api(admin, "list_api_keys") == {"keys": response["keys"]}
+    assert api(admin, "list_api_keys") == {"keys": response["keys"], "roleMaxAge": 7 * DAY}
     for name in (" ", None, "x" * 256):
         assert "messages" in api(admin, "create_api_key", {"name": name})
 
@@ -157,14 +157,18 @@ def test_get_tickets_refuses_bad_ranges(app, admin, args, message):
     assert not body["success"] and message in body["message"], body
 
 
-def test_bad_bodies_are_refused(app, admin):
+def test_bad_bodies_are_refused(app, admin, caplog):
     key = create_key(admin)
     for body, message in ((None, "JSON object"), ({"args": []}, "JSON object"),
                           ({"args": {"start_time": 1}}, "start_time, end_time")):
-        response = admin.post(f"{COURSE}/api/sudo/get_tickets", json=body,
-                              headers={"Authorization": f"Bearer {key}"})
+        with caplog.at_level("INFO", "oh_queue.api_keys"):
+            caplog.clear()
+            response = admin.post(f"{COURSE}/api/sudo/get_tickets", json=body,
+                                  headers={"Authorization": f"Bearer {key}"})
         assert response.status_code == 400
         assert message in response.get_json()["message"] and response.get_json()["success"] is False
+        # Refused, but still logged with the key that made it.
+        assert "admin@example.edu" in caplog.text and message in caplog.text
 
 
 def test_missing_or_wrong_keys_are_refused(app, admin):
@@ -220,7 +224,7 @@ def test_revoking_and_rotating(app, admin):
     assert sudo(admin, "get_locations", rotated["key"]).status_code == 200
 
     new_id = rotated["keys"][0]["id"]
-    assert api(admin, "revoke_api_key", {"key_id": new_id}) == {"keys": []}
+    assert api(admin, "revoke_api_key", {"key_id": new_id})["keys"] == []
     assert sudo(admin, "get_locations", rotated["key"]).status_code == 401
     assert "already revoked" in str(api(admin, "revoke_api_key", {"key_id": new_id}))
 
@@ -232,7 +236,7 @@ def test_admins_revoke_but_cannot_rotate_others_keys(app, admin):
     [listed] = api(admin, "list_api_keys")["keys"]
     assert not listed["isMine"]
     assert "only rotate your own" in str(api(admin, "rotate_api_key", {"key_id": listed["id"]}))
-    assert api(admin, "revoke_api_key", {"key_id": listed["id"]}) == {"keys": []}
+    assert api(admin, "revoke_api_key", {"key_id": listed["id"]})["keys"] == []
 
 
 def test_repeated_failures_are_rate_limited(app, admin):
@@ -243,6 +247,36 @@ def test_repeated_failures_are_rate_limited(app, admin):
         for _ in range(10):
             assert sudo(stranger, "get_locations", "ohqueue_wrong").status_code == 401
         # Even the right key, from the same client, until the window passes.
-        assert sudo(stranger, "get_locations", key).status_code == 429
+        response = sudo(stranger, "get_locations", key)
+        assert response.status_code == 429
+        assert response.get_json()["success"] is False
+        assert 0 < int(response.headers["Retry-After"]) <= 15 * 60
     finally:
         app.extensions["api_key_failures"].failures.clear()
+
+
+def test_the_limiter_forgets_clients_once_their_failures_expire(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr("oh_queue.api_keys.time.monotonic", lambda: now[0])
+    limiter = FailureLimiter(limit=2, window=60)
+    # Checking a client that never failed keeps nothing.
+    assert limiter.retry_after("1.2.3.4") == 0
+    assert limiter.failures == {}
+
+    limiter.record("5.6.7.8")
+    now[0] += 30
+    limiter.record("5.6.7.8")
+    # Limited until the first failure is a minute old.
+    assert limiter.retry_after("5.6.7.8") == 30
+    now[0] += 30
+    assert limiter.retry_after("5.6.7.8") == 0
+    now[0] += 30
+    # Once all its failures expire, so does the client, even if it's never checked again.
+    limiter.record("9.9.9.9")
+    assert set(limiter.failures) == {"9.9.9.9"}
+
+
+def test_non_admins_opening_the_page_are_told_they_cant_make_keys(app, client):
+    canvas_sign_in(client, "ta@example.edu", {"101": role(is_staff=True)}, canvas_user_id=7)
+    assert client.get(COURSE + "/admin/api-keys").status_code == 200
+    assert "permission" in str(api(client, "list_api_keys"))

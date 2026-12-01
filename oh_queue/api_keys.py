@@ -15,9 +15,10 @@ import secrets
 import sys
 import threading
 import time
-from collections import defaultdict, deque
+import math
+from collections import deque
 
-from flask import Flask, abort, current_app, request
+from flask import Flask, abort, current_app, make_response, request
 
 from oh_queue.models import ApiKey, User, db
 from oh_queue.offering import current_offering, get_course
@@ -79,27 +80,41 @@ def client_address() -> str:
 
 
 class FailureLimiter:
-    """Counts failed key attempts per client in a sliding window."""
+    """Counts failed key attempts per client in a sliding window.
+
+    Only clients with failures still in the window are kept, so clients that
+    never fail, or whose failures have expired, take no memory."""
 
     def __init__(self, limit: int, window: float):
         self.limit, self.window = limit, window
-        self.failures = defaultdict(deque)
+        self.failures: dict[str, deque] = {}
         self.lock = threading.Lock()
 
-    def _recent(self, client: str, now: float) -> deque:
-        attempts = self.failures[client]
-        while attempts and attempts[0] <= now - self.window:
-            attempts.popleft()
-        return attempts
+    def _prune(self, now: float):
+        """Forget failures older than the window, and clients left with none."""
+        for client in list(self.failures):
+            attempts = self.failures[client]
+            while attempts and attempts[0] <= now - self.window:
+                attempts.popleft()
+            if not attempts:
+                del self.failures[client]
 
-    def is_limited(self, client: str) -> bool:
+    def retry_after(self, client: str) -> int:
+        """Seconds until ``client`` may try again: 0 if it isn't limited."""
         with self.lock:
-            return len(self._recent(client, time.monotonic())) >= self.limit
+            now = time.monotonic()
+            self._prune(now)
+            attempts = self.failures.get(client)
+            if attempts is None or len(attempts) < self.limit:
+                return 0
+            # The attempt that has to expire for the client to be under the limit.
+            return max(math.ceil(attempts[-self.limit] + self.window - now), 1)
 
     def record(self, client: str):
         with self.lock:
             now = time.monotonic()
-            self._recent(client, now).append(now)
+            self._prune(now)
+            self.failures.setdefault(client, deque()).append(now)
 
 
 def init_api_keys(app: Flask):
@@ -109,20 +124,33 @@ def init_api_keys(app: Flask):
     )
 
 
-def _refuse(status: int, message: str, *, failed_attempt: bool):
+def _refuse(status: int, message: str, *, failed_attempt: bool, headers=None):
     client = client_address()
     if failed_attempt:
         current_app.extensions["api_key_failures"].record(client)
     audit_log.warning("refused %s %s from %s: %s", request.method, request.path, client, message)
+    if headers:
+        # errors.py fills in the JSON body; this only adds the headers.
+        abort(make_response({"success": False, "message": message}, status, headers))
+    abort(status, message)
+
+
+def refuse_request(api_key: ApiKey, status: int, message: str):
+    """Refuse a request made with a valid key, e.g. for a malformed body, and
+    log it like the key's other requests."""
+    audit_log.warning("key %d (%r, owner %s) in %s refused %s %s from %s: %s", api_key.id, api_key.name,
+                      api_key.owner.email, api_key.course, request.method, request.path, client_address(),
+                      message)
     abort(status, message)
 
 
 def authenticate() -> ApiKey:
     """The key this request was made with, if it's valid for the current
     offering and its owner is still an admin there; otherwise abort."""
-    limiter = current_app.extensions["api_key_failures"]
-    if limiter.is_limited(client_address()):
-        _refuse(429, "Too many failed API key attempts. Try again later.", failed_attempt=False)
+    retry_after = current_app.extensions["api_key_failures"].retry_after(client_address())
+    if retry_after:
+        _refuse(429, f"Too many failed API key attempts. Try again in {retry_after} seconds.",
+                failed_attempt=False, headers={"Retry-After": str(retry_after)})
 
     scheme, _, key = request.headers.get("Authorization", "").partition(" ")
     if scheme.lower() != "bearer" or not key.strip():

@@ -8,10 +8,10 @@ import time
 from operator import or_
 from urllib.parse import urlparse
 
-from flask import Blueprint, abort, g, jsonify, render_template, request, url_for
+from flask import Blueprint, g, jsonify, render_template, request, url_for
 from flask_login import current_user
 from oh_queue import app, db
-from oh_queue.api_keys import audit_log, authenticate, create_key, record_use
+from oh_queue.api_keys import audit_log, authenticate, create_key, record_use, refuse_request
 from oh_queue.models import (
     ApiKey,
     Assignment,
@@ -1581,7 +1581,11 @@ def api_key_json(api_key: ApiKey):
 
 def api_keys_json():
     keys = ApiKey.query.filter_by(course=get_course(), revoked_at=None).order_by(ApiKey.created_at, ApiKey.id)
-    return {"keys": [api_key_json(api_key) for api_key in keys]}
+    return {
+        "keys": [api_key_json(api_key) for api_key in keys],
+        # How recently an owner must have signed in for their keys to work.
+        "roleMaxAge": app.config["API_KEY_ROLE_MAX_AGE"],
+    }
 
 
 def api_key_error(message):
@@ -1663,13 +1667,13 @@ def sudo_api(endpoint):
             api_key = authenticate()
             data = request.get_json(silent=True)
             if not isinstance(data, dict) or not isinstance(data.get("args", {}), dict):
-                abort(400, 'Send a JSON object: {"args": {...}}.')
+                refuse_request(api_key, 400, 'Send a JSON object: {"args": {...}}.')
             args = data.get("args", {})
             try:
                 signature.bind(**args)
             except TypeError:
                 parameters = ", ".join(signature.parameters) or "none"
-                abort(400, f"{endpoint} takes these args: {parameters}.")
+                refuse_request(api_key, 400, f"{endpoint} takes these args: {parameters}.")
             record_use(api_key, endpoint)
             try:
                 return jsonify({"success": True, "data": f(**args)})

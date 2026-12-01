@@ -363,6 +363,10 @@ def test_admin_makes_an_api_key_a_script_can_use(site, app):
     site.log_in(STAFF)
     site.visit(COURSE + "/admin")
     assert "API Keys" not in site.text()
+    # Nor the page, if they go to it directly.
+    site.visit(COURSE + "/admin/api-keys")
+    site.wait(lambda: "Lead TAs in bCourses can make API keys" in site.text())
+    assert not site.driver.find_elements(By.ID, "api-key-name")
 
     site.log_in(ADMIN)
     site.visit(COURSE + "/admin")

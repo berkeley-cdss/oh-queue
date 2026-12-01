@@ -13,6 +13,7 @@ import { OfflineIndicator } from "./offline_indicator";
 
 export function AdminLayout({ state }) {
   const { pathname } = useLocation();
+  const isAdmin = !!state.currentUser && !!state.currentUser.isAdmin;
 
   return (
     <div className="admin-root">
@@ -25,7 +26,7 @@ export function AdminLayout({ state }) {
           <AdminTabs
             currentTab={pathname.split("/")[pathname.split("/").length - 1]}
             partyAlias={state.config.party_name}
-            isAdmin={!!state.currentUser && state.currentUser.isAdmin}
+            isAdmin={isAdmin}
           />
           <Routes>
             <Route index element={<AdminConfigManager state={state} />} />
@@ -49,7 +50,12 @@ export function AdminLayout({ state }) {
               path="party/*"
               element={<AdminPartyManager state={state} />}
             />
-            <Route path="api-keys/*" element={<AdminApiKeysManager />} />
+            <Route
+              path="api-keys/*"
+              element={
+                <AdminApiKeysManager isAdmin={isAdmin} loaded={state.loaded} />
+              }
+            />
           </Routes>
         </div>
       </main>

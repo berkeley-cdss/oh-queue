@@ -7,6 +7,16 @@ import InputGroup from "react-bootstrap/InputGroup";
 import Table from "react-bootstrap/Table";
 import { app } from "../app_instance";
 
+// For "signed in in the last …": "week", "3 days", "12 hours".
+function formatAge(seconds) {
+  const days = seconds / (24 * 60 * 60);
+  if (days === 7) return "week";
+  if (days === 1) return "day";
+  if (Number.isInteger(days)) return `${days} days`;
+  // humanize says "an hour" or "a day"; drop the article.
+  return moment.duration(seconds, "seconds").humanize().replace(/^an? /, "");
+}
+
 function formatTime(seconds) {
   return seconds == null
     ? "Never"
@@ -15,8 +25,11 @@ function formatTime(seconds) {
 
 // Course admins' keys for this course's API (/api/sudo/<name>), as in
 // sections; see docs/api.md.
-export function AdminApiKeysManager() {
+export function AdminApiKeysManager({ isAdmin, loaded }) {
   const [keys, setKeys] = React.useState(null);
+  const [roleMaxAge, setRoleMaxAge] = React.useState(null);
+  // Whether copying the new key failed, so the admin copies it by hand.
+  const [copyFailed, setCopyFailed] = React.useState(false);
   const [name, setName] = React.useState("");
   // Shown once, right after it's made: the server keeps only a hash.
   const [newKey, setNewKey] = React.useState(null);
@@ -24,19 +37,43 @@ export function AdminApiKeysManager() {
   const showKeys = (response) => {
     if (response && response.keys) {
       setKeys(response.keys);
+      setRoleMaxAge(response.roleMaxAge);
     }
   };
   const showNewKey = (response) => {
     showKeys(response);
     if (response && response.key) {
       setNewKey({ name: response.name, key: response.key });
+      setCopyFailed(false);
       setName("");
     }
   };
 
   React.useEffect(() => {
-    app.makeRequest("list_api_keys", showKeys);
-  }, []);
+    if (isAdmin) {
+      app.makeRequest("list_api_keys", showKeys);
+    }
+  }, [isAdmin]);
+
+  // The clipboard is only there on https (or localhost), and can be refused.
+  const copy = (key) => {
+    const clipboard = navigator.clipboard;
+    if (!clipboard) {
+      setCopyFailed(true);
+      return;
+    }
+    clipboard.writeText(key).catch(() => setCopyFailed(true));
+  };
+
+  if (!isAdmin) {
+    // Until the page's first update, it doesn't know who's signed in.
+    return !loaded ? null : (
+      <p>
+        Only the course&rsquo;s instructors and Lead TAs in bCourses can make
+        API keys.
+      </p>
+    );
+  }
 
   const create = (event) => {
     event.preventDefault();
@@ -47,12 +84,13 @@ export function AdminApiKeysManager() {
   return (
     <div>
       <p>
-        An API key lets a script get this course&rsquo;s tickets, locations
-        and assignments from the queue. It works only in this course, only
-        while you&rsquo;re an instructor or Lead TA here in bCourses, and only
-        if you&rsquo;ve signed in to the queue in the last week. Every request
-        is logged with the key that made it. Treat a key like a password; if
-        one leaks, revoke it.
+        An API key lets a script get this course&rsquo;s tickets, locations and
+        assignments from the queue. It works only in this course, only while
+        you&rsquo;re an instructor or Lead TA here in bCourses, and only if
+        you&rsquo;ve signed in to the queue in the last{" "}
+        {roleMaxAge == null ? "week" : formatAge(roleMaxAge)}. Every request is
+        logged with the key that made it. Treat a key like a password; if one
+        leaks, revoke it.
       </p>
       <p>
         Send it as <code>Authorization: Bearer &lt;key&gt;</code> to{" "}
@@ -60,8 +98,8 @@ export function AdminApiKeysManager() {
           {window.location.origin}
           {window.basePath}/api/sudo/&lt;name&gt;
         </code>
-        , where the name is <code>get_tickets</code>,{" "}
-        <code>get_locations</code> or <code>get_assignments</code>.
+        , where the name is <code>get_tickets</code>, <code>get_locations</code>{" "}
+        or <code>get_assignments</code>.
       </p>
 
       {newKey != null && (
@@ -79,11 +117,16 @@ export function AdminApiKeysManager() {
             />
             <Button
               variant="outline-secondary"
-              onClick={() => navigator.clipboard.writeText(newKey.key)}
+              onClick={() => copy(newKey.key)}
             >
               Copy
             </Button>
           </InputGroup>
+          {copyFailed && (
+            <p className="mb-0 mt-2" role="alert">
+              Couldn&rsquo;t copy the key. Select it and copy it yourself.
+            </p>
+          )}
         </Alert>
       )}
 
