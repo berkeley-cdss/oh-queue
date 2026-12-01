@@ -1,9 +1,10 @@
 import datetime
 import functools
 import random
+import re
 import time
 from operator import or_
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 from flask import Blueprint, g, jsonify, render_template, request, url_for
 from flask_login import current_user
@@ -730,8 +731,7 @@ def create(form):
 
     call_link = process_call_link(call_link, location)
 
-    if doc_link:
-        doc_link = urljoin("https://", doc_link)
+    doc_link = add_scheme(doc_link)
 
     # Create a new ticket and add it to persistent storage
     if assignment_id is None or location_id is None or not question:
@@ -1136,7 +1136,7 @@ def update_location(data):
         location.online = data["online"]
     if location.link:
         location.online = True
-    location.link = location.link and urljoin("https://", location.link)
+    location.link = add_scheme(location.link)
     if location.name == "Online":
         return
     db.session.commit()
@@ -1172,13 +1172,9 @@ def update_config(data):
 @is_staff
 def update_staff_online_setup(data):
     if "staff-call-link" in data:
-        current_user.call_url = data["staff-call-link"] and urljoin(
-            "https://", data["staff-call-link"]
-        )
+        current_user.call_url = add_scheme(data["staff-call-link"])
     if "staff-doc-link" in data:
-        current_user.doc_url = data["staff-doc-link"] and urljoin(
-            "https://", data["staff-doc-link"]
-        )
+        current_user.doc_url = add_scheme(data["staff-doc-link"])
     db.session.add(current_user)
 
     db.session.commit()
@@ -1287,13 +1283,20 @@ def leave_current_groups():
             emit_group_event(prev_attendance.group, "group_left")
 
 
+def add_scheme(link):
+    """Add https:// to a link typed without a scheme, such as meet.google.com/abc."""
+    if link and not re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*://", link):
+        return "https://" + link
+    return link
+
+
 def process_call_link(link, location):
     if link:
         if location.link:
             if all(x.isdigit() for x in link):
                 return "Breakout Room " + link
         else:
-            return urljoin("https://", link)
+            return add_scheme(link)
     return link
 
 
@@ -1323,8 +1326,7 @@ def create_group(form):
 
     call_link = process_call_link(call_link, location)
 
-    if doc_link:
-        doc_link = urljoin("https://", doc_link)
+    doc_link = add_scheme(doc_link)
 
     if assignment_id is None or location_id is None or not question:
         return socket_error("You must fill out all the fields", category="warning")

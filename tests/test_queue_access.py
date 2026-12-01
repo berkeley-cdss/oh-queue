@@ -191,3 +191,12 @@ def test_students_keep_seeing_their_group_ticket_after_leaving(queue):
 def test_a_missing_ticket_is_refused_not_an_error(queue):
     response = api(queue["alice"], "update_ticket", {"id": 999, "description": "x"})
     assert "permission" in response["messages"][0]["text"]
+
+
+def test_links_typed_without_a_scheme_are_saved_with_https(app, queue):
+    from oh_queue.models import Ticket, User
+
+    with app.app_context():
+        assert User.query.filter_by(email="ta@example.edu").one().call_url == "https://meet.google.com/ta"
+        assert db.session.get(Ticket, queue["alice_ticket"]).call_url == "https://meet.google.com/alice"
+        assert Group.query.one().call_url == "https://meet.google.com/bobgroup"

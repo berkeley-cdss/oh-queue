@@ -199,3 +199,17 @@ def test_loading_a_group_that_does_not_exist(client):
     response = client.post(COURSE + "/api/load_group", json=12345)
     assert response.status_code == 200
     assert response.get_json()["action"] is None
+
+
+@pytest.mark.parametrize("link, saved", [
+    ("meet.google.com/abc", "https://meet.google.com/abc"),
+    ("localhost:8000/doc", "https://localhost:8000/doc"),
+    ("http://example.com/x", "http://example.com/x"),
+    ("https://zoom.us/j/1", "https://zoom.us/j/1"),
+    ("", ""),
+    (None, None),
+])
+def test_links_without_a_scheme_get_https(link, saved):
+    from oh_queue.views import add_scheme
+
+    assert add_scheme(link) == saved
