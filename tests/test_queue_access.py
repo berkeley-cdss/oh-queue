@@ -143,8 +143,9 @@ def test_students_see_visible_location_links_and_their_own(app, queue):
     add_location(app, "Zoom", "https://zoom.example.edu/open", visible=True)
     hidden = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
     assert location_links(queue["alice"])["Old Zoom"] == ""
-    # A location hidden while Alice's ticket is there still gives her its link.
-    api(queue["alice"], "update_ticket", {"id": queue["alice_ticket"], "location_id": hidden})
+    # A hidden location that Alice's ticket is in, as when staff hide it while
+    # she's there, still gives her its link.
+    api(queue["staff"], "update_ticket", {"id": queue["alice_ticket"], "location_id": hidden})
     links = location_links(queue["alice"])
     assert (links["Zoom"], links["Old Zoom"]) == ("https://zoom.example.edu/open", "https://zoom.example.edu/hidden")
     assert location_links(queue["bob"])["Old Zoom"] == ""
@@ -155,9 +156,56 @@ def test_students_see_visible_location_links_and_their_own(app, queue):
 
 def test_group_members_see_their_group_location_link(app, queue):
     hidden = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
-    api(queue["bob"], "update_group", {"id": queue["group"], "location_id": hidden})
+    api(queue["staff"], "update_group", {"id": queue["group"], "location_id": hidden})
     assert location_links(queue["bob"])["Old Zoom"] == "https://zoom.example.edu/hidden"
     assert location_links(queue["alice"])["Old Zoom"] == ""
+
+
+def test_students_cant_move_a_ticket_or_group_to_a_hidden_location(app, queue):
+    hidden = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
+    for name, payload in (("update_ticket", {"id": queue["bob_ticket"], "location_id": hidden}),
+                          ("update_group", {"id": queue["group"], "location_id": hidden})):
+        response = queue["bob"].post(f"{COURSE}/api/{name}", json=payload)
+        assert response.status_code == 400
+        assert "Unknown location" in response.get_json()["message"]
+    assert location_links(queue["bob"])["Old Zoom"] == ""
+    with app.app_context():
+        assert db.session.get(Group, queue["group"]).location_id != hidden
+
+
+def test_students_cant_open_a_ticket_or_group_in_a_hidden_location(app, queue):
+    hidden = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
+    with app.app_context():
+        assignment_id = Assignment.query.one().id
+    form = {"assignment_id": assignment_id, "location_id": hidden, "question": "4"}
+    api(queue["alice"], "delete", [queue["alice_ticket"]])
+    for name in ("create", "create_group"):
+        response = api(queue["alice"], name, form)
+        assert response["messages"][0]["text"] == f"Unknown location (id: {hidden})"
+    assert location_links(queue["alice"])["Old Zoom"] == ""
+
+
+def test_students_can_keep_a_ticket_in_a_location_hidden_since(app, queue):
+    hidden = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
+    api(queue["staff"], "update_ticket", {"id": queue["alice_ticket"], "location_id": hidden})
+    # The ticket's form sends its location along with other changes.
+    response = queue["alice"].post(f"{COURSE}/api/update_ticket",
+                                   json={"id": queue["alice_ticket"], "location_id": hidden, "description": "new"})
+    assert response.get_json()["action"]["description"] == "new"
+
+
+def test_two_groups_at_once_dont_break_the_queue(app, queue):
+    # Older data can have someone present in two groups.
+    from oh_queue.models import GroupAttendanceStatus, GroupStatus, GroupAttendance, User
+
+    hidden = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
+    with app.app_context():
+        bob = User.query.filter_by(email="bob@example.edu").one()
+        group = Group(group_status=GroupStatus.active, location_id=hidden, question="5", course="cs61a")
+        db.session.add_all([group, GroupAttendance(group=group, user=bob, course="cs61a",
+                                                   group_attendance_status=GroupAttendanceStatus.present)])
+        db.session.commit()
+    assert location_links(queue["bob"])["Old Zoom"] == "https://zoom.example.edu/hidden"
 
 
 def test_group_members_see_their_group_in_full(queue):

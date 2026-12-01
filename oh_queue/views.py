@@ -8,7 +8,7 @@ import time
 from operator import or_
 from urllib.parse import urlparse
 
-from flask import Blueprint, g, jsonify, render_template, request, url_for
+from flask import Blueprint, abort, g, jsonify, render_template, request, url_for
 from flask_login import current_user
 from oh_queue import app, db
 from oh_queue.api_keys import audit_log, authenticate, create_key, record_use, refuse_request
@@ -144,12 +144,12 @@ def own_location_ids():
         Ticket.status.in_(active_statuses),
     )
     ids = {ticket.location_id for ticket in tickets}
-    attendance = GroupAttendance.query.filter_by(
+    attendances = GroupAttendance.query.filter_by(
         user_id=current_user.id,
         course=get_course(),
         group_attendance_status=GroupAttendanceStatus.present,
-    ).one_or_none()
-    if attendance:
+    )
+    for attendance in attendances:
         group = attendance.group
         ids.add(group.location_id)
         if group.ticket and group.ticket.status in active_statuses:
@@ -167,6 +167,24 @@ def can_see_location_links():
         return lambda location: True
     own = own_location_ids()
     return lambda location: location.visible or location.id in own
+
+
+def usable_location(location_id, current_id=None):
+    """The course's location with this id, if the current user may put a ticket
+    or group there: staff anywhere, students only in visible locations or the
+    one it's already in, so they can't reach a hidden location's link
+    (own_location_ids)."""
+    location = Location.query.filter_by(course=get_course(), id=location_id).one_or_none()
+    if location and not (current_user.is_staff or location.visible or location.id == current_id):
+        return None
+    return location
+
+
+def updated_location(location_id, current_id):
+    location = usable_location(location_id, current_id)
+    if location is None:
+        abort(400, "Unknown location (id: {})".format(location_id))
+    return location
 
 
 def get_online_location():
@@ -791,9 +809,7 @@ def create(form):
     call_link = form.get("call-link", "")
     doc_link = form.get("doc-link", "")
 
-    location = Location.query.filter_by(
-        course=get_course(), id=location_id
-    ).one_or_none()
+    location = usable_location(location_id)
     if not location:
         return socket_error(
             "Unknown location (id: {})".format(location_id), category="warning"
@@ -1114,9 +1130,7 @@ def apply_ticket_update(data, ticket=None):
     if "description" in data:
         ticket.description = data["description"]
     if "location_id" in data:
-        ticket.location = Location.query.filter_by(
-            course=get_course(), id=data["location_id"]
-        ).one()
+        ticket.location = updated_location(data["location_id"], ticket.location_id)
     if "assignment_id" in data:
         ticket.assignment = Assignment.query.filter_by(
             course=get_course(), id=data["assignment_id"]
@@ -1416,9 +1430,7 @@ def create_group(form):
     call_link = form.get("call-link", "")
     doc_link = form.get("doc-link", "")
 
-    location = Location.query.filter_by(
-        course=get_course(), id=location_id
-    ).one_or_none()
+    location = usable_location(location_id)
     if not location:
         return socket_error(
             "Unknown location (id: {})".format(location_id), category="warning"
@@ -1528,9 +1540,7 @@ def apply_group_update(data, group=None):
     if "question" in data:
         group.question = data["question"]
     if "location_id" in data:
-        group.location = Location.query.filter_by(
-            course=get_course(), id=data["location_id"]
-        ).one()
+        group.location = updated_location(data["location_id"], group.location_id)
 
 
 @api("update_group")
