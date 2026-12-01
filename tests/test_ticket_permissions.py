@@ -151,12 +151,22 @@ def test_another_groups_members_cant_change_a_ticket(app, people):
 
 @pytest.mark.parametrize("action", ["delete", "resolve"])
 @pytest.mark.parametrize("status", [TicketStatus.resolved, TicketStatus.deleted])
-def test_students_cant_change_a_closed_ticket(app, people, action, status):
+def test_students_leave_a_closed_ticket_as_it_is(app, people, action, status):
+    # A second click, or a TA closing it first: not an error, and not a change.
     ticket, _ = solo_ticket(app, people)
     set_status(app, ticket, status)
     payload = [ticket] if action == "delete" else {"ticket_ids": [ticket]}
-    assert refused(api(people["alice"], action, payload))
+    assert not refused(api(people["alice"], action, payload))
     assert status_of(app, ticket) == status
+    # Someone else's closed ticket is still refused.
+    assert refused(api(people["dave"], action, payload))
+
+
+def test_both_group_members_deleting_the_ticket_is_not_an_error(app, people):
+    ticket, _ = group_ticket(app, people)
+    assert not refused(api(people["bob"], "delete", [ticket]))
+    assert not refused(api(people["carol"], "delete", [ticket]))
+    assert status_of(app, ticket) == TicketStatus.deleted
 
 
 def test_staff_can_still_delete_a_resolved_ticket(app, people):

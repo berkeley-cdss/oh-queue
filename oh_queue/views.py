@@ -829,18 +829,22 @@ def is_member_of(group):
     )
 
 
+def open_to_students(tickets):
+    """The tickets the current user may still delete or resolve. Students can
+    only take a ticket off the queue, not undo help they got, and one already
+    closed (a second click, or a TA resolving it first) is left as it is."""
+    if current_user.is_staff:
+        return tickets
+    return [ticket for ticket in tickets if ticket.status in active_statuses]
+
+
 @api("delete")
 @logged_in
 def delete(ticket_ids):
     tickets = get_tickets(ticket_ids)
-    # Students can only take a ticket off the queue, not undo help they got.
-    if not all(
-        has_ticket_access(ticket)
-        and (current_user.is_staff or ticket.status in active_statuses)
-        for ticket in tickets
-    ):
+    if not all(has_ticket_access(ticket) for ticket in tickets):
         return socket_unauthorized()
-    for ticket in tickets:
+    for ticket in open_to_students(tickets):
         ticket.status = TicketStatus.deleted
         emit_event(ticket, TicketEventType.delete)
     db.session.commit()
@@ -858,13 +862,9 @@ def resolve(data):
     local = data.get("local", False)
     location = None
     tickets = get_tickets(ticket_ids)
-    if not all(
-        has_ticket_access(ticket)
-        and (current_user.is_staff or ticket.status in active_statuses)
-        for ticket in tickets
-    ):
+    if not all(has_ticket_access(ticket) for ticket in tickets):
         return socket_unauthorized()
-    for ticket in tickets:
+    for ticket in open_to_students(tickets):
         ticket.status = TicketStatus.resolved
         if local:
             location = ticket.location
