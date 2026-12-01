@@ -1284,8 +1284,16 @@ def leave_current_groups():
 
 
 def add_scheme(link):
-    """Add https:// to a link typed without a scheme, such as meet.google.com/abc."""
-    if link and not re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*://", link):
+    """Add https:// to a link typed without one, such as meet.google.com/abc.
+
+    Only http and https links are kept as they are: anything else, such as a
+    javascript: link, gets https:// in front, so it can't run in the browser
+    of whoever opens it.
+    """
+    if not link:
+        return link
+    link = link.strip()
+    if link and not re.match(r"https?://", link, re.IGNORECASE):
         return "https://" + link
     return link
 

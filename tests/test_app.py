@@ -206,10 +206,17 @@ def test_loading_a_group_that_does_not_exist(client):
     ("localhost:8000/doc", "https://localhost:8000/doc"),
     ("http://example.com/x", "http://example.com/x"),
     ("https://zoom.us/j/1", "https://zoom.us/j/1"),
+    ("HTTPS://zoom.us/j/1", "HTTPS://zoom.us/j/1"),
+    (" https://zoom.us/j/1\t", "https://zoom.us/j/1"),
+    (" meet.google.com/abc ", "https://meet.google.com/abc"),
+    ("javascript://example.com/%0a", "https://javascript://example.com/%0a"),
+    ("javascript:void(0)", "https://javascript:void(0)"),
+    ("ftp://example.com/x", "https://ftp://example.com/x"),
+    ("   ", ""),
     ("", ""),
     (None, None),
 ])
-def test_links_without_a_scheme_get_https(link, saved):
+def test_links_get_https_unless_they_are_http_or_https(link, saved):
     from oh_queue.views import add_scheme
 
     assert add_scheme(link) == saved
