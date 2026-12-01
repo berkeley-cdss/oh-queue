@@ -122,7 +122,7 @@ def test_it_is_the_only_head(app_context):
     from alembic.script import ScriptDirectory
 
     config = app_context.extensions["migrate"].migrate.get_config()
-    assert ScriptDirectory.from_config(config).get_heads() == ["5b9e2c7d1f30"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["c4f8a2e61b97"]
 
 
 APPOINTMENT_KEYS = [
@@ -469,4 +469,32 @@ def test_merges_more_people_than_fit_in_one_insert(app_context):
         assert sql("SELECT COUNT(*) FROM ticket") == [(2402,)]
     finally:
         drop_old_user_tables()
+        sql("DROP TABLE IF EXISTS alembic_version")
+
+
+def test_fixes_links_saved_with_three_slashes(app_context):
+    from oh_queue.models import Assignment, Group, Location, Ticket, TicketStatus
+
+    try:
+        user = User(email="a@example.edu", name="A", call_url="https:///meet.google.com/a",
+                    doc_url="https://docs.google.com/a")
+        location = Location(name="Online", visible=True, online=True, link="https:///zoom.us/j/1", course="cs61a")
+        assignment = Assignment(name="Hog", visible=True, course="cs61a")
+        db.session.add_all([user, location, assignment])
+        db.session.flush()
+        db.session.add_all([
+            Ticket(user_id=user.id, assignment_id=assignment.id, location_id=location.id, question="1",
+                   status=TicketStatus.pending, course="cs61a", doc_url="https:///docs.google.com/t"),
+            Group(question="2", location_id=location.id, assignment_id=assignment.id, course="cs61a",
+                  call_url="https:///meet.google.com/g"),
+        ])
+        db.session.commit()
+        stamp(revision="5b9e2c7d1f30")
+        upgrade(revision="c4f8a2e61b97")
+        assert sql("SELECT call_url, doc_url FROM users") == [
+            ("https://meet.google.com/a", "https://docs.google.com/a")]
+        assert sql("SELECT link FROM location") == [("https://zoom.us/j/1",)]
+        assert sql("SELECT doc_url FROM ticket") == [("https://docs.google.com/t",)]
+        assert sql('SELECT call_url FROM "group"') == [("https://meet.google.com/g",)]
+    finally:
         sql("DROP TABLE IF EXISTS alembic_version")

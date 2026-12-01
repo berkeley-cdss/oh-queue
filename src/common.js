@@ -83,3 +83,16 @@ export function isPartyRoot(state) {
     (!JSON.parse(state.config.is_queue_open) || !isStaff(state))
   );
 }
+
+// The first of these links that is an http or https link. Links are only
+// opened through this, so a saved link with any other scheme, such as a
+// javascript: link, is never opened.
+export function firstWebLink(...links) {
+  return links.find((link) => link && /^https?:\/\//i.test(link));
+}
+
+// Opens a link in a new tab that can't reach back to the queue's tab, as
+// links typed by students and TAs lead to pages the queue doesn't control.
+export function openLink(link) {
+  window.open(link, "_blank", "noopener,noreferrer");
+}
