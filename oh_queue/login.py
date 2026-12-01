@@ -12,6 +12,13 @@ from oh_queue.models import User, db, with_email
 from oh_queue.offering import current_offering, in_offering
 
 AFTER_LOGIN_KEY = "after_login"
+# When the user last signed in through Canvas, in the session, as in sections.
+SIGNED_IN_AT_KEY = "signed_in_at"
+# Roles come from Canvas only at sign-in, so a sign-in older than this is
+# refused and the user signs in again, picking up any role they've gained or
+# lost, and keeping their API keys working (they need a recent sign-in; see
+# api_keys.py). Overridable with the SIGN_IN_MAX_AGE config value, in seconds.
+DEFAULT_SIGN_IN_MAX_AGE = 12 * 60 * 60
 
 
 def _safe_next(target):
@@ -26,6 +33,14 @@ def _safe_next(target):
     ):
         return target
     return None
+
+
+def sign_in_expired() -> bool:
+    """Whether this session's sign-in is too old to trust its Canvas roles, or
+    has no sign-in time (sessions and remember cookies from before it was kept)."""
+    signed_in_at = session.get(SIGNED_IN_AT_KEY)
+    max_age = current_app.config.get("SIGN_IN_MAX_AGE", DEFAULT_SIGN_IN_MAX_AGE)
+    return not isinstance(signed_in_at, (int, float)) or time.time() - signed_in_at > max_age
 
 
 def _after_login():
@@ -61,7 +76,10 @@ def sign_in(canvas_id: str, email: str, name: str, courses: dict, is_global_admi
     user.canvas_synced_at = int(time.time())
     user.is_global_admin = is_global_admin
     db.session.commit()
-    login_user(user, remember=True)
+    # No remember cookie: it holds no time, so it would sign the user back in
+    # with roles from their last sign-in for as long as the browser keeps it.
+    login_user(user)
+    session[SIGNED_IN_AT_KEY] = time.time()
 
 
 def complete_login(token: dict):
@@ -128,7 +146,9 @@ def create_login_client(app: flask.Flask):
     @login_manager.user_loader
     def load_user(session_id):
         user_id = User.parse_session_id(session_id)
-        user = db.session.get(User, user_id) if user_id is not None else None
+        if user_id is None or sign_in_expired():
+            return None
+        user = db.session.get(User, user_id)
         if user is not None and in_offering() and not sync_offering_role(user):
             # Sign-in only reads active enrollments, so someone just added to the
             # course must accept the bCourses invitation before signing in again.
@@ -160,5 +180,6 @@ def create_login_client(app: flask.Flask):
     # A POST, so a link or image on another site can't sign people out.
     @app.route("/logout/", methods=["POST"])
     def logout():
+        session.pop(SIGNED_IN_AT_KEY, None)
         logout_user()
         return redirect(url_for("index"))
