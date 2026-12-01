@@ -128,6 +128,51 @@ def test_leaving_the_group_gives_up_its_ticket(app, people):
     assert status_of(app, ticket) == TicketStatus.pending
 
 
+def test_the_creator_leaving_takes_the_ticket_off_the_queue(app, people):
+    # owns_ticket leaves the creator out once they've left, so this is what
+    # keeps them from being locked out of a ticket still on the queue.
+    ticket, _ = group_ticket(app, people)
+    with app.app_context():
+        group_id = Group.query.one().id
+    api(people["bob"], "leave_group", group_id)
+    assert status_of(app, ticket) == TicketStatus.deleted
+
+
+def test_another_groups_members_cant_change_a_ticket(app, people):
+    solo, _ = solo_ticket(app, people)
+    grouped, _ = group_ticket(app, people)
+    api(people["dave"], "create_group", {**people["ids"], "question": "4"})
+    for ticket in (solo, grouped):
+        assert refused(api(people["dave"], "delete", [ticket]))
+        assert refused(api(people["dave"], "resolve", {"ticket_ids": [ticket]}))
+        assert refused(api(people["dave"], "send_chat_message", {"mode": "ticket", "id": ticket, "content": "hi"}))
+        assert status_of(app, ticket) == TicketStatus.pending
+
+
+@pytest.mark.parametrize("action", ["delete", "resolve"])
+@pytest.mark.parametrize("status", [TicketStatus.resolved, TicketStatus.deleted])
+def test_students_cant_change_a_closed_ticket(app, people, action, status):
+    ticket, _ = solo_ticket(app, people)
+    set_status(app, ticket, status)
+    payload = [ticket] if action == "delete" else {"ticket_ids": [ticket]}
+    assert refused(api(people["alice"], action, payload))
+    assert status_of(app, ticket) == status
+
+
+def test_staff_can_still_delete_a_resolved_ticket(app, people):
+    ticket, _ = solo_ticket(app, people)
+    set_status(app, ticket, TicketStatus.resolved)
+    api(people["staff"], "delete", [ticket])
+    assert status_of(app, ticket) == TicketStatus.deleted
+
+
+def test_resolving_sends_a_student_home_not_to_the_next_ticket(app, people):
+    ticket, _ = solo_ticket(app, people)
+    api(people["dave"], "create", {**people["ids"], "question": "3"})
+    response = api(people["alice"], "resolve", {"ticket_ids": [ticket]})
+    assert "/tickets/" not in response["redirect"]
+
+
 def test_one_refused_ticket_changes_none_of_them(app, people):
     mine, _ = solo_ticket(app, people)
     redirect = api(people["dave"], "create", {**people["ids"], "question": "3"})["redirect"]
@@ -145,13 +190,22 @@ def test_rerequesting_takes_a_juggled_ticket_past_its_wait(app, people):
     assert status_of(app, ticket) == TicketStatus.juggled
 
 
-def test_only_a_rerequested_ticket_can_be_cancelled(app, people):
+@pytest.mark.parametrize("status", [TicketStatus.pending, TicketStatus.assigned, TicketStatus.juggled,
+                                    TicketStatus.resolved, TicketStatus.deleted])
+def test_only_a_rerequested_ticket_can_be_cancelled(app, people, status):
     ticket, _ = solo_ticket(app, people)
+    set_status(app, ticket, status)
     assert refused(api(people["alice"], "cancel_rerequest", {"ticket_ids": [ticket]}))
-    assert status_of(app, ticket) == TicketStatus.pending
+    assert status_of(app, ticket) == status
 
 
 @pytest.mark.parametrize("mode", ["ticket", "group"])
 def test_chatting_on_something_missing_is_refused_not_an_error(people, mode):
     response = api(people["alice"], "send_chat_message", {"mode": mode, "id": 999, "content": "hi"})
     assert refused(response)
+
+
+@pytest.mark.parametrize("payload", [{"mode": "ticket", "content": "hi"}, {"mode": "ticket", "id": 1}])
+def test_a_chat_message_missing_its_ticket_or_text_is_an_error_message(people, payload):
+    response = api(people["alice"], "send_chat_message", payload)
+    assert response["messages"][0]["category"] == "danger"

@@ -508,7 +508,9 @@ def has_ticket_access(ticket: Ticket):
 
 def owns_ticket(ticket: Ticket):
     """Whether the ticket is the current user's: a group's ticket belongs to
-    everyone in the group, and only to them."""
+    everyone in the group, and only to them. Its creator can't be left out of
+    their own live ticket, since leaving the group deletes it
+    (leave_current_groups)."""
     if not current_user.is_authenticated or not ticket:
         return False
     if ticket.group:
@@ -831,7 +833,12 @@ def is_member_of(group):
 @logged_in
 def delete(ticket_ids):
     tickets = get_tickets(ticket_ids)
-    if not all(has_ticket_access(ticket) for ticket in tickets):
+    # Students can only take a ticket off the queue, not undo help they got.
+    if not all(
+        has_ticket_access(ticket)
+        and (current_user.is_staff or ticket.status in active_statuses)
+        for ticket in tickets
+    ):
         return socket_unauthorized()
     for ticket in tickets:
         ticket.status = TicketStatus.deleted
@@ -851,7 +858,11 @@ def resolve(data):
     local = data.get("local", False)
     location = None
     tickets = get_tickets(ticket_ids)
-    if not all(has_ticket_access(ticket) for ticket in tickets):
+    if not all(
+        has_ticket_access(ticket)
+        and (current_user.is_staff or ticket.status in active_statuses)
+        for ticket in tickets
+    ):
         return socket_unauthorized()
     for ticket in tickets:
         ticket.status = TicketStatus.resolved
@@ -859,6 +870,9 @@ def resolve(data):
             location = ticket.location
         emit_event(ticket, TicketEventType.resolve)
     db.session.commit()
+    if not current_user.is_staff:
+        # The next ticket is staff's to take, and is likely someone else's.
+        return socket_redirect()
     return get_next_ticket(location)
 
 
@@ -927,7 +941,7 @@ def return_to(ticket_ids):
 @logged_in
 def rerequest(data):
     ticket_ids = data.get("ticket_ids")
-    tickets = get_tickets(ticket_ids)
+    tickets = get_tickets(ticket_ids, lock=True)
     # Asking for help again is the student's or group's call, not staff's.
     # Only juggled tickets have a threshold, and only after it passes.
     if not all(
@@ -951,7 +965,7 @@ def rerequest(data):
 @logged_in
 def cancel_rerequest(data):
     ticket_ids = data.get("ticket_ids")
-    tickets = get_tickets(ticket_ids)
+    tickets = get_tickets(ticket_ids, lock=True)
     if not all(
         owns_ticket(ticket) and ticket.status == TicketStatus.rerequested
         for ticket in tickets
@@ -1179,9 +1193,12 @@ def send_chat_message(data):
     mode = data.get("mode")
     if mode not in ("ticket", "group"):
         return socket_error("Messages can only be sent on a ticket or group")
-    event_id = data["id"]
+    event_id = data.get("id")
+    content = data.get("content")
+    if not event_id or not content:
+        return socket_error("Messages need a ticket or group and some text")
 
-    message = ChatMessage(user=current_user, course=get_course(), body=data["content"])
+    message = ChatMessage(user=current_user, course=get_course(), body=content)
 
     if mode == "ticket":
         ticket = Ticket.query.filter_by(course=get_course(), id=event_id).one_or_none()
