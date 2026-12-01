@@ -304,3 +304,70 @@ def test_the_limiter_keeps_only_what_it_needs(monkeypatch):
     assert list(limiter.failures) == ["c", "b"]
     with pytest.raises(ValueError):
         FailureLimiter(limit=0, window=60)
+
+
+def test_bad_or_unknown_key_ids_are_refused(app, admin):
+    create_key(admin)
+    for key_id in ("1", True, None, 999):
+        for name in ("revoke_api_key", "rotate_api_key"):
+            assert "doesn't exist or was already revoked" in str(api(admin, name, {"key_id": key_id}))
+    with app.app_context():
+        assert ApiKey.query.filter_by(revoked_at=None).count() == 1
+
+
+# Failed attempts are counted per client, told apart by X-Forwarded-For, as in sections.
+
+
+@pytest.fixture()
+def forwarded(app, admin):
+    """A key, and functions to fail or call with it from a forwarded address."""
+    app.extensions["api_key_failures"].failures.clear()
+    key = create_key(admin)
+    client = app.test_client()
+
+    def fail_from(forwarded_for):
+        for _ in range(10):
+            response = client.post(f"{COURSE}/api/sudo/get_locations", json={},
+                                   headers={"Authorization": "Bearer ohqueue_guess",
+                                            "X-Forwarded-For": forwarded_for})
+            assert response.status_code == 401
+
+    def status_from(forwarded_for):
+        return client.post(f"{COURSE}/api/sudo/get_locations", json={},
+                           headers={"Authorization": f"Bearer {key}", "X-Forwarded-For": forwarded_for}).status_code
+
+    yield fail_from, status_from
+    app.extensions["api_key_failures"].failures.clear()
+    app.config["TRUSTED_PROXY_HOPS"] = 0
+
+
+def test_reached_directly_clients_are_told_apart_by_the_last_forwarded_address(forwarded):
+    fail_from, status_from = forwarded
+    # Cloud Run appends the client's address; the spoofed entries before it vary.
+    fail_from("1.1.1.1, 203.0.113.1")
+    assert status_from("9.9.9.9, 203.0.113.1") == 429
+    assert status_from("203.0.113.2") == 200
+
+
+def test_behind_a_load_balancer_clients_are_told_apart_by_the_entry_before_it(app, forwarded):
+    fail_from, status_from = forwarded
+    app.config["TRUSTED_PROXY_HOPS"] = 1
+    # Every request ends with the load balancer's address, 198.51.100.1.
+    fail_from("1.1.1.1, 203.0.113.1, 198.51.100.1")
+    assert status_from("9.9.9.9, 203.0.113.1, 198.51.100.1") == 429
+    assert status_from("203.0.113.2, 198.51.100.1") == 200
+
+
+def test_a_stray_quote_does_not_hide_the_forwarded_address(forwarded):
+    fail_from, status_from = forwarded
+    fail_from('"x, 203.0.113.1')
+    assert status_from('"y, 203.0.113.1') == 429
+    assert status_from('"x, 203.0.113.2') == 200
+
+
+def test_a_request_through_fewer_proxies_is_counted_by_its_oldest_entry(app, forwarded):
+    fail_from, status_from = forwarded
+    app.config["TRUSTED_PROXY_HOPS"] = 2
+    fail_from("203.0.113.1, 198.51.100.1")
+    assert status_from("203.0.113.1, 198.51.100.2") == 429
+    assert status_from("203.0.113.2, 198.51.100.1") == 200

@@ -14,8 +14,8 @@ import logging
 import secrets
 import sys
 import threading
-import time
 import math
+import time
 from collections import OrderedDict, deque
 
 from flask import Flask, abort, current_app, make_response, request
@@ -37,13 +37,14 @@ DEFAULT_TRUSTED_PROXY_HOPS = 0
 
 # Every request made with a key is logged here. Its own handler, at INFO, so
 # the log doesn't depend on how the app's logger is configured under gunicorn.
+# The handler is replaced, not added, so importing this module again doesn't
+# log everything twice.
+_handler = logging.StreamHandler(sys.stderr)
+_handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
 audit_log = logging.getLogger("oh_queue.api_keys")
-if not audit_log.handlers:
-    _handler = logging.StreamHandler(sys.stderr)
-    _handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
-    audit_log.addHandler(_handler)
-    audit_log.setLevel(logging.INFO)
-    audit_log.propagate = False
+audit_log.handlers = [_handler]
+audit_log.setLevel(logging.INFO)
+audit_log.propagate = False
 
 
 def hash_key(key: str) -> str:
