@@ -295,3 +295,26 @@ def test_merging_keeps_the_newer_heartbeat_in_a_course_both_had(app_context):
         (keep.id, "cs61a", now), (keep.id, "202", now)])
     # Staff where either was; a student only where neither was staff.
     assert (keep.staff_offerings, keep.student_offerings) == ({"cs61a"}, {"202"})
+
+
+def test_pronouns_show_only_where_the_name_does(app, client):
+    from oh_queue.views import ticket_json
+
+    log_in(client, "ta@example.edu", "Tara Tutor", pronouns="she/her")
+    log_in(client, "student@example.edu", "Sam Student", is_staff=False, pronouns="they/them")
+    log_in(client, "other@example.edu", "Other Student", is_staff=False)
+    ticket_id = add_ticket(app, "student@example.edu", helper="ta@example.edu")
+
+    def ticket_as(email):
+        def fn():
+            g._login_user = User.query.filter_by(email=email).one()
+            return ticket_json(db.session.get(Ticket, ticket_id))
+        return in_course(app, "cs61a", fn)
+
+    for email in ("ta@example.edu", "student@example.edu"):
+        ticket = ticket_as(email)
+        assert (ticket["user"]["pronouns"], ticket["helper"]["pronouns"]) == ("they/them", "she/her")
+    # Another student sees who's helping, but not whose ticket it is.
+    ticket = ticket_as("other@example.edu")
+    assert (ticket["user"], ticket["helper"]["name"], ticket["helper"]["pronouns"]) == (
+        None, "Tara Tutor", "she/her")

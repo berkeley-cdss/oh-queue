@@ -32,8 +32,8 @@ def seed():
         cory = Location(name="Cory 247", course=course, visible=True, online=False, link="")
         staff = User(email=STAFF.email, name=STAFF.name)
         student = User(email=STUDENT.email, name=STUDENT.name)
-        helped = User(email="helped@example.edu", name="Helped Student")
-        grouped = User(email="grouped@example.edu", name="Grouped Student")
+        helped = User(email="helped@example.edu", name="Helped Student", pronouns="they/them")
+        grouped = User(email="grouped@example.edu", name="Grouped Student", pronouns="she/her")
         staff.set_role(course, is_staff=True)
         for person in (student, helped, grouped):
             person.set_role(course, is_staff=False)

@@ -64,7 +64,7 @@ def assert_public(ticket):
     assert ticket["messages"] == []
     assert not PRIVATE_TICKET_FIELDS & set(ticket)
     if ticket["helper"]:
-        assert set(ticket["helper"]) == {"id", "name", "shortName", "isStaff"}
+        assert set(ticket["helper"]) == {"id", "name", "shortName", "pronouns", "isStaff"}
 
 
 def test_staff_see_every_ticket_in_full(queue):
@@ -128,7 +128,7 @@ def test_other_students_see_only_what_a_group_card_and_page_show(queue):
     member = group["attendees"][0]["user"]
     assert {k: member[k] for k in ("name", "shortName", "isStaff")} == {
         "name": "Bob Student", "shortName": "Bob", "isStaff": False}
-    assert set(member) == {"id", "name", "shortName", "isStaff"}
+    assert set(member) == {"id", "name", "shortName", "pronouns", "isStaff"}
 
 
 def test_signed_out_visitors_see_no_groups(queue):

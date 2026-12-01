@@ -11,6 +11,8 @@ export type User = {
   email: string;
   name: string;
   shortName: string;
+  // As shared in bCourses; null if the person doesn't share them.
+  pronouns: string | null;
   isStaff: boolean;
   call_url: string | null;
   doc_url: string | null;
@@ -185,15 +187,22 @@ export function ticketQuestion(state: State, ticket: Ticket | Group): string {
   return question;
 }
 
+// A name with the person's pronouns after it, if they share them in bCourses.
+export function nameWithPronouns(
+  user: Pick<User, "name" | "pronouns">,
+): string {
+  return user.pronouns ? `${user.name} (${user.pronouns})` : user.name;
+}
+
 export function ticketStatus(state: State, ticket: Ticket): string {
   if (ticket.status === "assigned" && ticket.helper) {
     return (
       "Being helped by " +
-      (isTicketHelper(state, ticket) ? "you" : ticket.helper.name)
+      (isTicketHelper(state, ticket) ? "you" : nameWithPronouns(ticket.helper))
     );
   } else if (ticket.status === "resolved") {
     if (ticket.helper) {
-      return "Resolved by " + ticket.helper.name;
+      return "Resolved by " + nameWithPronouns(ticket.helper);
     } else {
       return "Resolved";
     }
@@ -206,7 +215,7 @@ export function ticketStatus(state: State, ticket: Ticket): string {
       isTicketHelper(state, ticket)
         ? "you"
         : ticket.helper
-          ? ticket.helper.name
+          ? nameWithPronouns(ticket.helper)
           : "any assistant"
     } to come back`;
   } else {

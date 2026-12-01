@@ -122,7 +122,7 @@ def test_it_is_the_only_head(app_context):
     from alembic.script import ScriptDirectory
 
     config = app_context.extensions["migrate"].migrate.get_config()
-    assert ScriptDirectory.from_config(config).get_heads() == ["c4f8a2e61b97"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["9d2f6a8c4e17"]
 
 
 APPOINTMENT_KEYS = [
@@ -309,7 +309,9 @@ def test_merges_users_into_one_per_person(app_context):
             ("chat_message", ("user_id",), "users")}
         assert "ix_ticket_user_id" in {i["name"] for i in inspector.get_indexes("ticket")}
 
-        # The models use the migrated tables.
+        # The models use the migrated tables, with the column a later migration adds
+        # (this test's other tables are too bare to run the later migrations).
+        sql("ALTER TABLE users ADD COLUMN pronouns VARCHAR(255)")
         assert db.session.get(User, ada).staff_offerings == {"data8"}
         db.session.add(Heartbeat(user_id=ada, course="cs61a", time=utcnow()))
         db.session.commit()
@@ -496,5 +498,20 @@ def test_fixes_links_saved_with_three_slashes(app_context):
         assert sql("SELECT link FROM location") == [("https://zoom.us/j/1",)]
         assert sql("SELECT doc_url FROM ticket") == [("https://docs.google.com/t",)]
         assert sql('SELECT call_url FROM "group"') == [("https://meet.google.com/g",)]
+    finally:
+        sql("DROP TABLE IF EXISTS alembic_version")
+
+
+def test_adds_pronouns(app_context):
+    try:
+        db.session.add(User(email="a@example.edu", name="A", pronouns="she/her"))
+        db.session.commit()
+        stamp(revision="9d2f6a8c4e17")
+        downgrade(revision="c4f8a2e61b97")
+        assert "pronouns" not in columns("users")
+        upgrade(revision="9d2f6a8c4e17")
+        assert "pronouns" in columns("users")
+        # Everyone starts without them, until they sign in again.
+        assert sql("SELECT email, pronouns FROM users") == [("a@example.edu", None)]
     finally:
         sql("DROP TABLE IF EXISTS alembic_version")

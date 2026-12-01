@@ -5,6 +5,7 @@ import { app } from "../app_instance";
 import { Navbar } from "./navbar";
 import { OfflineIndicator } from "./offline_indicator";
 import { Pager } from "./pager";
+import { Pronouns } from "./pronouns";
 import { Row } from "./row";
 import { timeComparator } from "../state";
 
@@ -47,7 +48,10 @@ export function UserLayout({ state }) {
       <main>
         <div className="hero">
           <div className="container">
-            <h2>{userData.user.name}</h2>
+            <h2>
+              {userData.user.name}
+              <Pronouns of={userData.user} />
+            </h2>
             <p>{userData.user.email}</p>
             <div className="activity-buttons">
               <Link to="/activity_log" className="btn btn-warning">

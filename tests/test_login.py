@@ -257,3 +257,14 @@ def test_a_profile_without_an_email_is_refused_clearly(client):
     assert b"no email address" in response.data
     with client.application.app_context():
         assert User.query.count() == 0
+
+
+def test_sign_in_records_pronouns_as_shared_in_canvas(client):
+    canvas_sign_in(client, "ta@example.edu", {"101": role(is_staff=True)}, pronouns="she/her")
+    assert current_user(client)["pronouns"] == "she/her"
+    # Stopped sharing them: Canvas sends none, so they're cleared.
+    canvas_sign_in(client, "ta@example.edu", {"101": role(is_staff=True)})
+    assert current_user(client)["pronouns"] is None
+    for blank in ("", " "):
+        canvas_sign_in(client, "ta@example.edu", {"101": role(is_staff=True)}, pronouns=blank)
+        assert current_user(client)["pronouns"] is None

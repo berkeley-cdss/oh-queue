@@ -20,10 +20,15 @@ class FakeUser:
         self.short_name = user["short_name"]
         self.email = user["email"]
         self.login_id = user["login_id"]
+        self.pronouns = user.get("pronouns")
 
     def get_profile(self) -> dict:
-        return {"id": self.id, "name": self.name, "short_name": self.short_name,
-                "primary_email": self.email, "login_id": self.login_id}
+        profile = {"id": self.id, "name": self.name, "short_name": self.short_name,
+                   "primary_email": self.email, "login_id": self.login_id}
+        # Canvas leaves pronouns out of the profile unless the person shares them.
+        if self.pronouns:
+            profile["pronouns"] = self.pronouns
+        return profile
 
     def get_courses(self, *, enrollment_state="active", include=(), per_page=100) -> list[FakeCourse]:
         return [FakeCourse(course_id, course["enrollments"])
