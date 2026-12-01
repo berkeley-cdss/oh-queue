@@ -91,5 +91,15 @@ CANVAS_CLIENT_SECRET = os.getenv("CANVAS_CLIENT_SECRET") if MOCK_CANVAS else req
 ADMIN_OVERRIDE_CANVAS_COURSE_ID = os.getenv("ADMIN_OVERRIDE_CANVAS_COURSE_ID")
 ADMIN_OVERRIDE_CANVAS_COURSE_ID = int(ADMIN_OVERRIDE_CANVAS_COURSE_ID) if ADMIN_OVERRIDE_CANVAS_COURSE_ID else None
 
+# How long, in seconds, an API key keeps working after its owner's last sign-in
+# (oh_queue/api_keys.py), since bCourses roles are only read at sign-in.
+API_KEY_ROLE_MAX_AGE = int(os.getenv("API_KEY_ROLE_MAX_AGE") or 7 * 24 * 60 * 60)
+# Proxies in front of Cloud Run that append to X-Forwarded-For, so failed API
+# key attempts are counted per client: 0 when it's reached directly, 1 behind a
+# Google load balancer.
+TRUSTED_PROXY_HOPS = int(os.getenv("TRUSTED_PROXY_HOPS") or 0)
+if TRUSTED_PROXY_HOPS < 0:
+    raise RuntimeError(f"TRUSTED_PROXY_HOPS must be 0 or more, not {TRUSTED_PROXY_HOPS}")
+
 HOST = os.getenv("HOST", "127.0.0.1")
 PORT = int(os.getenv("PORT", "3000"))

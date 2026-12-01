@@ -14,6 +14,8 @@ export type User = {
   // As shared in bCourses; null if the person doesn't share them.
   pronouns: string | null;
   isStaff: boolean;
+  // Only on currentUser: an instructor or Lead TA in this course.
+  isAdmin?: boolean;
   call_url: string | null;
   doc_url: string | null;
 };

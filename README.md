@@ -10,6 +10,8 @@ Students and staff sign in with bCourses, and a person's staff role in each cour
 
 One site serves every course, with seating's and sections' routes: after signing in, `/offerings` lists your courses, and each course's queue is at `/offerings/<bCourses course id>/`. Course staff set up a queue for one of their bCourses courses with **Import courses from Canvas**. A course moved from one of the old per-course sites keeps its data under its old key (such as `cs61a`): a maintainer links it to its bCourses course with `python manage.py link-offering <bCourses course id> <key> "<name>"`.
 
+Scripts can get a course's tickets, locations and assignments with an API key that a course admin makes on the Admin page; see [docs/api.md](docs/api.md).
+
 ## Installation
 
 Requires Python 3.14 and Node 24 (`mise install` picks both up from `mise.toml`). On Windows, use [WSL](https://learn.microsoft.com/en-us/windows/wsl/install). From the repository root:

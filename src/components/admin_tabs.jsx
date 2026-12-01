@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 
 // Links to the admin pages, shown as tabs.
-export function AdminTabs({ currentTab, partyAlias }) {
+export function AdminTabs({ currentTab, partyAlias, isAdmin }) {
   const activeTab = currentTab === "admin" ? "general" : currentTab;
 
   const links = [
@@ -11,7 +11,10 @@ export function AdminTabs({ currentTab, partyAlias }) {
     "assignments",
     "locations",
     "online",
+    // Only course admins (instructors and Lead TAs) can make API keys.
+    ...(isAdmin ? ["api-keys"] : []),
   ];
+  const labels = { party: partyAlias, "api-keys": "API Keys" };
 
   return (
     <nav className="nav nav-tabs mb-3" aria-label="Admin pages">
@@ -24,9 +27,7 @@ export function AdminTabs({ currentTab, partyAlias }) {
             aria-current={active ? "page" : undefined}
             to={index ? "/admin/" + link : "/admin"}
           >
-            {link === "party"
-              ? partyAlias
-              : link[0].toUpperCase() + link.slice(1)}
+            {labels[link] || link[0].toUpperCase() + link.slice(1)}
           </Link>
         );
       })}

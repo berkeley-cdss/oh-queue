@@ -22,5 +22,6 @@ def register_error_handlers(app: flask.Flask):
     @app.errorhandler(HTTPException)
     def http_error(error: HTTPException):
         if "/api/" in request.path:
-            return jsonify({"message": error.description}), error.code
+            # "success" for scripts using an API key, as in sections (docs/api.md).
+            return jsonify({"success": False, "message": error.description}), error.code
         return error_page(f"{error.code} {error.name}", error.description, error.code)

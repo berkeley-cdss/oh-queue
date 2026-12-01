@@ -22,9 +22,11 @@ from oh_queue.vite import MANIFEST
 
 # Seeded in oh_queue/fake_canvas_data. Everyone signs in through /dev_login/ as one
 # of them: Yu Long is a TA in CS 169A (Canvas course 1234567), the course the tests
-# use, and Jimmy Xu a student in it and a TA in COMPSCI 168 (2345678).
+# use, and Jimmy Xu a student in it and a TA in COMPSCI 168 (2345678). Oski Bear
+# teaches CS 169A, so is its admin.
 SeededUser = namedtuple("SeededUser", "canvas_id email name")
 STAFF = SeededUser("123456", "long_yu@berkeley.edu", "Yu Long")
+ADMIN = SeededUser("567890", "oski@berkeley.edu", "Oski Bear")
 STUDENT = SeededUser("234567", "jx@berkeley.edu", "Jimmy Xu")
 CANVAS_COURSE_ID = 1234567
 COURSE = f"/offerings/{CANVAS_COURSE_ID}"

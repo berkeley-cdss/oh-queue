@@ -6,10 +6,10 @@ from collections import defaultdict
 import pytest
 
 from oh_queue import app
-from oh_queue.models import (Assignment, Group, GroupAttendance, GroupAttendanceStatus, GroupStatus, Location,
+from oh_queue.models import (ApiKey, Assignment, Group, GroupAttendance, GroupAttendanceStatus, GroupStatus, Location,
                              Offering, Ticket, TicketStatus, User, db)
 from tests.a11y.utils import REPORT_DIR
-from tests.browser import CANVAS_COURSE_ID, COURSE, STAFF, STUDENT, live_site, slugify
+from tests.browser import ADMIN, CANVAS_COURSE_ID, COURSE, STAFF, STUDENT, live_site, slugify
 
 # rule id -> pages that break it, printed at the end of the run
 VIOLATIONS_BY_RULE = defaultdict(set)
@@ -49,7 +49,15 @@ def seed():
         resolved = ticket(helped, TicketStatus.resolved, "Other", helper=staff)
         group = Group(question="7", description="Debugging together", assignment_id=hog.id, location_id=cory.id,
                       course=course, group_status=GroupStatus.active)
-        db.session.add_all([mine, assigned, resolved, group])
+        # API keys for the admin's page: one of the admin's own, and a TA's from
+        # when they were an admin.
+        admin = User(email=ADMIN.email, name=ADMIN.name)
+        admin.set_role(course, is_staff=True, is_admin=True)
+        keys = [ApiKey(course=course, owner=owner, name=name, key_hash=key_hash, hint=key_hash[-4:],
+                       created_at=1788220800, last_used_at=last_used_at)
+                for owner, name, key_hash, last_used_at in ((admin, "Weekly stats", "a" * 64, 1788307200),
+                                                            (staff, "Old script", "b" * 64, None))]
+        db.session.add_all([mine, assigned, resolved, group, admin, *keys])
         db.session.flush()
         db.session.add(GroupAttendance(group_id=group.id, user_id=grouped.id, course=course,
                                        group_attendance_status=GroupAttendanceStatus.present))

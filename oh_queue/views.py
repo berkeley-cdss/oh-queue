@@ -1,15 +1,19 @@
 import datetime
+import enum
 import functools
+import inspect
 import random
 import re
 import time
 from operator import or_
 from urllib.parse import urlparse
 
-from flask import Blueprint, g, jsonify, render_template, request, url_for
+from flask import Blueprint, abort, g, jsonify, render_template, request, url_for
 from flask_login import current_user
 from oh_queue import app, db
+from oh_queue.api_keys import audit_log, authenticate, create_key, record_use
 from oh_queue.models import (
+    ApiKey,
     Assignment,
     ChatMessage,
     ConfigEntry,
@@ -287,7 +291,9 @@ def emit_state(attrs, entity=None):
         state["groups"] = [group_json(group) for group in groups]
     if "current_user" in attrs:
         state["current_user"] = (
-            user_json(current_user) if current_user.is_authenticated else None
+            {**user_json(current_user), "isAdmin": current_user.is_admin}
+            if current_user.is_authenticated
+            else None
         )
     if "presence" in attrs:
         since = utcnow() - datetime.timedelta(seconds=30)
@@ -487,6 +493,17 @@ def is_staff(f):
     @functools.wraps(f)
     def wrapper(*args, **kwds):
         if not (current_user.is_authenticated and current_user.is_staff):
+            return socket_unauthorized()
+        return f(*args, **kwds)
+
+    return wrapper
+
+
+def is_admin(f):
+    """Only the course's admins: instructors and Lead TAs in bCourses."""
+    @functools.wraps(f)
+    def wrapper(*args, **kwds):
+        if not (current_user.is_authenticated and current_user.is_admin):
             return socket_unauthorized()
         return f(*args, **kwds)
 
@@ -1542,6 +1559,186 @@ def delete_group_worker(group, *, emit):
         group.ticket.status = TicketStatus.deleted
         if emit:
             emit_event(group.ticket, TicketEventType.delete)
+
+
+# API keys, as in sections: a course admin makes one on the API Keys admin page,
+# and scripts send it to call the functions below marked @sudo_api, at
+# /api/sudo/<name> (docs/api.md). Keys can only call those, so they can't
+# manage keys themselves.
+
+
+def api_key_json(api_key: ApiKey):
+    return {
+        "id": api_key.id,
+        "name": api_key.name,
+        "hint": api_key.hint,
+        "owner": {"name": api_key.owner.name, "email": api_key.owner.email},
+        "isMine": api_key.owner_id == current_user.id,
+        "createdAt": api_key.created_at,
+        "lastUsedAt": api_key.last_used_at,
+    }
+
+
+def api_keys_json():
+    keys = ApiKey.query.filter_by(course=get_course(), revoked_at=None).order_by(ApiKey.created_at, ApiKey.id)
+    return {"keys": [api_key_json(api_key) for api_key in keys]}
+
+
+def api_key_error(message):
+    return {"messages": [{"category": "danger", "text": message}]}
+
+
+def find_api_key(data):
+    key_id = data.get("key_id") if isinstance(data, dict) else None
+    if not isinstance(key_id, int) or isinstance(key_id, bool):
+        return None
+    return ApiKey.query.filter_by(id=key_id, course=get_course(), revoked_at=None).one_or_none()
+
+
+@api("list_api_keys")
+@is_admin
+def list_api_keys():
+    return api_keys_json()
+
+
+@api("create_api_key")
+@is_admin
+def create_api_key(data=None):
+    name = data.get("name") if isinstance(data, dict) else None
+    name = name.strip() if isinstance(name, str) else ""
+    if not name:
+        return api_key_error("Give the key a name, e.g. what it's for.")
+    if len(name) > ApiKey.name.type.length:
+        return api_key_error(f"The key's name can be at most {ApiKey.name.type.length} characters.")
+    _, key = create_key(current_user, name)
+    db.session.commit()
+    return {"key": key, "name": name, **api_keys_json()}
+
+
+@api("revoke_api_key")
+@is_admin
+def revoke_api_key(data=None):
+    # Any admin may revoke any key in the course, e.g. a departed TA's.
+    api_key = find_api_key(data)
+    if api_key is None:
+        return api_key_error("That API key doesn't exist or was already revoked.")
+    api_key.revoked_at = int(time.time())
+    db.session.commit()
+    audit_log.info("key %d (%r, owner %s) in %s revoked by %s", api_key.id, api_key.name,
+                   api_key.owner.email, api_key.course, current_user.email)
+    return api_keys_json()
+
+
+@api("rotate_api_key")
+@is_admin
+def rotate_api_key(data=None):
+    """Replace one of your keys with a new one with the same name."""
+    old = find_api_key(data)
+    if old is None:
+        return api_key_error("That API key doesn't exist or was already revoked.")
+    if old.owner_id != current_user.id:
+        return api_key_error("You can only rotate your own API keys. Revoke this one instead.")
+    old.revoked_at = int(time.time())
+    new, key = create_key(current_user, old.name)
+    db.session.commit()
+    audit_log.info("key %d (%r, owner %s) in %s rotated to key %d", old.id, old.name,
+                   current_user.email, old.course, new.id)
+    return {"key": key, "name": new.name, **api_keys_json()}
+
+
+class SudoFailure(Exception):
+    """A @sudo_api function can't do what it was asked: {"success": false}."""
+
+
+def sudo_api(endpoint):
+    """Let scripts call the function with an API key, at /api/sudo/<endpoint>,
+    with a body of {"args": {...}} for its keyword arguments, as sections does.
+    Responses are {"success": true, "data": ...}, or {"success": false,
+    "message": ...}."""
+    def decorator(f):
+        signature = inspect.signature(f)
+
+        @functools.wraps(f)
+        def handler():
+            api_key = authenticate()
+            data = request.get_json(silent=True)
+            if not isinstance(data, dict) or not isinstance(data.get("args", {}), dict):
+                abort(400, 'Send a JSON object: {"args": {...}}.')
+            args = data.get("args", {})
+            try:
+                signature.bind(**args)
+            except TypeError:
+                parameters = ", ".join(signature.parameters) or "none"
+                abort(400, f"{endpoint} takes these args: {parameters}.")
+            record_use(api_key, endpoint)
+            try:
+                return jsonify({"success": True, "data": f(**args)})
+            except SudoFailure as failure:
+                return jsonify({"success": False, "message": str(failure)})
+
+        bp.add_url_rule(f"/api/sudo/{endpoint}", "sudo_" + endpoint, handler, methods=["POST"])
+        return f
+
+    return decorator
+
+
+def row_json(row):
+    """Every column of a row, as stored: times in UTC, as ISO 8601, and
+    statuses by name."""
+    out = {}
+    for column in row.__table__.columns:
+        value = getattr(row, column.key)
+        if isinstance(value, datetime.datetime):
+            value = value.replace(tzinfo=datetime.UTC).isoformat()
+        elif isinstance(value, enum.Enum):
+            value = value.name
+        out[column.key] = value
+    return out
+
+
+# The longest span get_tickets returns at once; longer ones take several calls.
+MAX_TICKET_SPAN = datetime.timedelta(days=31)
+
+
+def utc_from_timestamp(name, value):
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        raise SudoFailure(f"{name} must be a Unix time in seconds.")
+    try:
+        return datetime.datetime.fromtimestamp(value, datetime.UTC).replace(tzinfo=None)
+    except (OverflowError, OSError, ValueError):
+        raise SudoFailure(f"{name} isn't a time the queue can read.")
+
+
+@sudo_api("get_tickets")
+def export_tickets(start_time, end_time):
+    """The course's tickets created from ``start_time`` up to (not including)
+    ``end_time``, in Unix seconds, oldest first, whatever their status."""
+    start, end = utc_from_timestamp("start_time", start_time), utc_from_timestamp("end_time", end_time)
+    if end <= start:
+        raise SudoFailure("end_time must be after start_time.")
+    if end - start > MAX_TICKET_SPAN:
+        raise SudoFailure(f"Ask for at most {MAX_TICKET_SPAN.days} days of tickets at a time.")
+    tickets = (
+        Ticket.query.filter(Ticket.course == get_course(), Ticket.created >= start, Ticket.created < end)
+        .order_by(Ticket.created, Ticket.id)
+        .all()
+    )
+    return [row_json(ticket) for ticket in tickets]
+
+
+@sudo_api("get_locations")
+def export_locations():
+    """Every location the course has had, including hidden ones."""
+    return [row_json(location) for location in Location.query.filter_by(course=get_course()).order_by(Location.id)]
+
+
+@sudo_api("get_assignments")
+def export_assignments():
+    """Every assignment the course has had, including hidden ones."""
+    return [
+        row_json(assignment)
+        for assignment in Assignment.query.filter_by(course=get_course()).order_by(Assignment.id)
+    ]
 
 
 # After every route above is added to it.
