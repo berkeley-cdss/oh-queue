@@ -265,5 +265,6 @@ def test_sign_in_records_pronouns_as_shared_in_canvas(client):
     # Stopped sharing them: Canvas sends none, so they're cleared.
     canvas_sign_in(client, "ta@example.edu", {"101": role(is_staff=True)})
     assert current_user(client)["pronouns"] is None
-    canvas_sign_in(client, "ta@example.edu", {"101": role(is_staff=True)}, pronouns="")
-    assert current_user(client)["pronouns"] is None
+    for blank in ("", " "):
+        canvas_sign_in(client, "ta@example.edu", {"101": role(is_staff=True)}, pronouns=blank)
+        assert current_user(client)["pronouns"] is None

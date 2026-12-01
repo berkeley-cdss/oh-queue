@@ -54,7 +54,7 @@ def sign_in(canvas_id: str, email: str, name: str, courses: dict, is_global_admi
     user.email = email
     user.name = name or email
     # Cleared when the person stops sharing them.
-    user.pronouns = pronouns or None
+    user.pronouns = (pronouns or "").strip() or None
     user.canvas_courses = courses
     user.is_global_admin = is_global_admin
     db.session.commit()

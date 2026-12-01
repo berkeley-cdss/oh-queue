@@ -5,6 +5,7 @@ import { app } from "../app_instance";
 import {
   isStaff,
   isTicketHelper,
+  nameWithPronouns,
   ticketAssignment,
   ticketDisplayTime,
   ticketIsMine,
@@ -25,7 +26,7 @@ export let Ticket = ({ state, ticket, independent }) => {
   const staffName = ticket.helper
     ? isTicketHelper(state, ticket)
       ? "you"
-      : ticket.helper.name
+      : nameWithPronouns(ticket.helper)
     : "someone";
   // Only staff, and the ticket's own student or group, get the student's
   // details; everyone else sees "a student".

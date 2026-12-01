@@ -85,8 +85,7 @@ export function TicketLayout({ loadTicket, state, socket }) {
             !isTicketHelper(state, ticket) && (
               <div className="alert alert-warning text-center">
                 This ticket is being helped by{" "}
-                <strong>{ticket.helper.name}</strong>
-                <Pronouns of={ticket.helper} />.
+                <strong>{ticket.helper.name}</strong>.
               </div>
             )}
           <div className="row ticket">
