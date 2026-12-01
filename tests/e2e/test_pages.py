@@ -1,7 +1,9 @@
 """Every page of a course opens without errors, settings and descriptions are saved, and
 a ticket goes from request to resolved."""
 
+import json
 import time
+import urllib.request
 
 import pytest
 from selenium.webdriver.common.by import By
@@ -9,7 +11,7 @@ from selenium.webdriver.support.select import Select
 
 from oh_queue.models import (Assignment, ConfigEntry, Group, GroupAttendance, GroupAttendanceStatus, GroupStatus, Ticket,
                              TicketStatus, User, db)
-from tests.browser import COURSE, STAFF, STUDENT
+from tests.browser import ADMIN, COURSE, STAFF, STUDENT
 
 
 def student_in_cs61a(email, name):
@@ -354,3 +356,32 @@ def test_account_menu_signs_out(site):
     site.wait(lambda: site.driver.current_url == site.base_url + "/")
     site.visit(COURSE + "/")
     assert "Hi! Please sign in" in site.text()
+
+
+def test_admin_makes_an_api_key_a_script_can_use(site, app):
+    # TAs who aren't admins don't get the tab.
+    site.log_in(STAFF)
+    site.visit(COURSE + "/admin")
+    assert "API Keys" not in site.text()
+    # Nor the page, if they go to it directly.
+    site.visit(COURSE + "/admin/api-keys")
+    site.wait(lambda: "Lead TAs in bCourses can make API keys" in site.text())
+    assert not site.driver.find_elements(By.ID, "api-key-name")
+
+    site.log_in(ADMIN)
+    site.visit(COURSE + "/admin")
+    site.button("API Keys").click()
+    site.wait(lambda: "No one has an API key" in site.text())
+    site.driver.find_element(By.ID, "api-key-name").send_keys("Weekly stats")
+    site.button("Create key").click()
+    key = site.wait(lambda: site.driver.find_element(By.CSS_SELECTOR, "[aria-label='New API key']")
+                    .get_attribute("value"))
+    site.wait(lambda: "…" + key[-4:] in site.text())
+
+    request = urllib.request.Request(f"{site.base_url}{COURSE}/api/sudo/get_assignments", method="POST",
+                                     data=json.dumps({"args": {}}).encode(),
+                                     headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    with urllib.request.urlopen(request) as response:
+        body = json.load(response)
+    assert body["success"] and [a["name"] for a in body["data"]] == ["Hog"]
+    assert site.console_errors() == []

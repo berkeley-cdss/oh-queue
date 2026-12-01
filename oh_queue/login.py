@@ -1,3 +1,5 @@
+import time
+
 import flask
 from authlib.integrations.base_client import OAuthError
 from authlib.integrations.flask_client import OAuth
@@ -56,6 +58,7 @@ def sign_in(canvas_id: str, email: str, name: str, courses: dict, is_global_admi
     # Cleared when the person stops sharing them.
     user.pronouns = (pronouns or "").strip() or None
     user.canvas_courses = courses
+    user.canvas_synced_at = int(time.time())
     user.is_global_admin = is_global_admin
     db.session.commit()
     login_user(user, remember=True)

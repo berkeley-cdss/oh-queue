@@ -122,7 +122,7 @@ def test_it_is_the_only_head(app_context):
     from alembic.script import ScriptDirectory
 
     config = app_context.extensions["migrate"].migrate.get_config()
-    assert ScriptDirectory.from_config(config).get_heads() == ["9d2f6a8c4e17"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["b7e4d1a9c3f2"]
 
 
 APPOINTMENT_KEYS = [
@@ -312,6 +312,7 @@ def test_merges_users_into_one_per_person(app_context):
         # The models use the migrated tables, with the column a later migration adds
         # (this test's other tables are too bare to run the later migrations).
         sql("ALTER TABLE users ADD COLUMN pronouns VARCHAR(255)")
+        sql("ALTER TABLE users ADD COLUMN canvas_synced_at INTEGER")
         assert db.session.get(User, ada).staff_offerings == {"data8"}
         db.session.add(Heartbeat(user_id=ada, course="cs61a", time=utcnow()))
         db.session.commit()
@@ -513,5 +514,23 @@ def test_adds_pronouns(app_context):
         assert "pronouns" in columns("users")
         # Everyone starts without them, until they sign in again.
         assert sql("SELECT email, pronouns FROM users") == [("a@example.edu", None)]
+    finally:
+        sql("DROP TABLE IF EXISTS alembic_version")
+
+
+def test_adds_api_keys(app_context):
+    try:
+        db.session.add(User(email="a@example.edu", name="A"))
+        db.session.commit()
+        stamp(revision="b7e4d1a9c3f2")
+        downgrade(revision="9d2f6a8c4e17")
+        assert "api_keys" not in tables()
+        assert "canvas_synced_at" not in columns("users")
+        upgrade(revision="b7e4d1a9c3f2")
+        assert "api_keys" in tables()
+        # Everyone's roles count as stale until they sign in again.
+        assert sql("SELECT email, canvas_synced_at FROM users") == [("a@example.edu", None)]
+        indexes = {i["name"]: i["unique"] for i in sa.inspect(db.engine).get_indexes("api_keys")}
+        assert indexes == {"ix_api_keys_course": 0, "ix_api_keys_owner_id": 0, "ix_api_keys_key_hash": 1}
     finally:
         sql("DROP TABLE IF EXISTS alembic_version")

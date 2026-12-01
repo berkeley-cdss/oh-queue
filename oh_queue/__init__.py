@@ -3,6 +3,7 @@ import os
 
 from flask_session import Session
 from datetime import timedelta
+from oh_queue.api_keys import init_api_keys
 from oh_queue.errors import register_error_handlers
 from oh_queue.dev_login import create_dev_login_page
 from oh_queue.login import create_login_client
@@ -48,6 +49,7 @@ create_login_client(app)
 create_dev_login_page(app)
 create_offering_pages(app)
 register_error_handlers(app)
+init_api_keys(app)
 
 # Configure server-side sessions
 app.config['SESSION_TYPE'] = 'sqlalchemy'

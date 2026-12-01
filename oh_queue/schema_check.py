@@ -99,7 +99,7 @@ def check_schema_before_requests(app: flask.Flask, migrations_dir: str):
             response = flask.make_response(problem, 503)
         # As errors.py answers the course API.
         elif "/api/" in request.path:
-            response = flask.make_response(jsonify({"message": problem}), 503)
+            response = flask.make_response(jsonify({"success": False, "message": problem}), 503)
         else:
             response = flask.make_response(error_page("Database migration needed", problem, 503))
         flask.abort(response)

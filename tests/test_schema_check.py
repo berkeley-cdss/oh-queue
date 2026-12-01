@@ -62,6 +62,8 @@ def test_database_behind_says_to_upgrade(checked_app):
     api = client.post(COURSE + "/api/connect", json={})
     assert api.status_code == 503
     assert "flask db upgrade" in api.json["message"]
+    # Scripts using an API key check "success" (docs/api.md).
+    assert api.json["success"] is False
 
 
 def test_static_files_are_served(checked_app):

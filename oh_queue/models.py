@@ -149,6 +149,9 @@ class User(db.Model, UserMixin):
     # Active Canvas courses at last sign-in, keyed by str(canvas course id):
     # {"name", "code", "start_at", "is_staff", "is_admin", "is_student"}.
     canvas_courses = db.Column(db.JSON, nullable=False, default=dict)
+    # When canvas_courses was last read (Unix seconds), at sign-in. API keys
+    # stop working once their owner's roles are older than API_KEY_ROLE_MAX_AGE.
+    canvas_synced_at = db.Column(db.Integer, nullable=True)
     staff_offerings = db.Column(StringSet, nullable=False, default=set)
     admin_offerings = db.Column(StringSet, nullable=False, default=set)
     student_offerings = db.Column(StringSet, nullable=False, default=set)
@@ -494,6 +497,29 @@ class ChatMessage(db.Model):
     course = db.Column(db.String(255), nullable=False, index=True)
 
 
+class ApiKey(db.Model):
+    """A course admin's key for one offering's API at
+    /offerings/<canvas course id>/api/sudo/<name> (see api_keys.py), as in sections.
+
+    It works only in its own offering, and only while its owner is an admin
+    there. Only a hash of the key is stored; the key is shown once, when made."""
+
+    __tablename__ = "api_keys"
+    id = db.Column(db.Integer, primary_key=True)
+    course = db.Column(db.String(255), nullable=False, index=True)
+    owner_id = db.Column(db.ForeignKey("users.id"), nullable=False, index=True)
+    owner = db.relationship(User, lazy="joined")
+    name = db.Column(db.String(255), nullable=False)
+    # Hex SHA-256 of the key. Keys are random, so a plain hash is enough.
+    key_hash = db.Column(db.String(64), nullable=False, unique=True, index=True)
+    # The key's last few characters, to tell keys apart in the list.
+    hint = db.Column(db.String(8), nullable=False)
+    # Unix seconds.
+    created_at = db.Column(db.Integer, nullable=False)
+    last_used_at = db.Column(db.Integer, nullable=True)
+    revoked_at = db.Column(db.Integer, nullable=True)
+
+
 # Every column holding a User's id, besides Heartbeat.user_id.
 USER_REFERENCES = [
     (Ticket, Ticket.user_id),
@@ -501,4 +527,5 @@ USER_REFERENCES = [
     (TicketEvent, TicketEvent.user_id),
     (GroupAttendance, GroupAttendance.user_id),
     (ChatMessage, ChatMessage.user_id),
+    (ApiKey, ApiKey.owner_id),
 ]

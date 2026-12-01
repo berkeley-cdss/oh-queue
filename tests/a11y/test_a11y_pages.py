@@ -16,7 +16,7 @@ from oh_queue import app
 from tests.a11y.conftest import VIOLATIONS_BY_RULE
 from tests.a11y.utils import COMPLETE_A11Y_STANDARDS, REQUIRED_A11Y_STANDARDS, format_violations, run_axe, \
     save_report
-from tests.browser import COURSE, STAFF, STUDENT, SeededUser
+from tests.browser import ADMIN, COURSE, STAFF, STUDENT, SeededUser
 
 SRC = Path(__file__).parents[2] / "src" / "components"
 
@@ -76,6 +76,7 @@ PAGES = [
     Page("admin assignments", COURSE_RULE, f"{COURSE}/admin/assignments", STAFF, route="admin:assignments/*"),
     Page("admin locations", COURSE_RULE, f"{COURSE}/admin/locations", STAFF, route="admin:locations/*"),
     Page("admin online", COURSE_RULE, f"{COURSE}/admin/online", STAFF, route="admin:online/*"),
+    Page("admin api keys", COURSE_RULE, f"{COURSE}/admin/api-keys", ADMIN, route="admin:api-keys/*"),
 ]
 
 # GET routes that are not audited, and why

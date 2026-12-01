@@ -1,4 +1,5 @@
 import { Route, Routes, useLocation } from "react-router-dom";
+import { AdminApiKeysManager } from "./admin_api_keys_manager";
 import { AdminAssignmentsManager } from "./admin_assignments_manager";
 import { AdminConfigManager } from "./admin_config_manager";
 import { AdminLocationsManager } from "./admin_locations_manager";
@@ -12,6 +13,7 @@ import { OfflineIndicator } from "./offline_indicator";
 
 export function AdminLayout({ state }) {
   const { pathname } = useLocation();
+  const isAdmin = !!state.currentUser && !!state.currentUser.isAdmin;
 
   return (
     <div className="admin-root">
@@ -24,6 +26,7 @@ export function AdminLayout({ state }) {
           <AdminTabs
             currentTab={pathname.split("/")[pathname.split("/").length - 1]}
             partyAlias={state.config.party_name}
+            isAdmin={isAdmin}
           />
           <Routes>
             <Route index element={<AdminConfigManager state={state} />} />
@@ -46,6 +49,12 @@ export function AdminLayout({ state }) {
             <Route
               path="party/*"
               element={<AdminPartyManager state={state} />}
+            />
+            <Route
+              path="api-keys/*"
+              element={
+                <AdminApiKeysManager isAdmin={isAdmin} loaded={state.loaded} />
+              }
             />
           </Routes>
         </div>
