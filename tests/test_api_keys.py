@@ -280,3 +280,27 @@ def test_non_admins_opening_the_page_are_told_they_cant_make_keys(app, client):
     canvas_sign_in(client, "ta@example.edu", {"101": role(is_staff=True)}, canvas_user_id=7)
     assert client.get(COURSE + "/admin/api-keys").status_code == 200
     assert "permission" in str(api(client, "list_api_keys"))
+
+
+def test_the_limiter_keeps_only_what_it_needs(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr("oh_queue.api_keys.time.monotonic", lambda: now[0])
+    limiter = FailureLimiter(limit=3, window=60)
+    for client in ("a", "b", "a", "c"):
+        limiter.record(client)
+        now[0] += 10
+    # In order of latest failure, so the next to expire is first.
+    assert list(limiter.failures) == ["b", "a", "c"]
+    for _ in range(5):
+        limiter.record("b")
+        now[0] += 1
+    # Only the latest three, but that's still enough to be limited, until the oldest expires.
+    assert len(limiter.failures["b"]) == 3
+    assert limiter.retry_after("b") == 1042 + 60 - 1045
+    assert limiter.retry_after("a") == 0
+    # "a" is forgotten exactly a window after its latest failure, by any check.
+    now[0] = 1020.0 + 60
+    assert limiter.retry_after("someone else") == 0
+    assert list(limiter.failures) == ["c", "b"]
+    with pytest.raises(ValueError):
+        FailureLimiter(limit=0, window=60)

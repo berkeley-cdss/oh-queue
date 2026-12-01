@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 import math
-from collections import deque
+from collections import OrderedDict, deque
 
 from flask import Flask, abort, current_app, make_response, request
 
@@ -80,24 +80,27 @@ def client_address() -> str:
 
 
 class FailureLimiter:
-    """Counts failed key attempts per client in a sliding window.
+    """Counts failed key attempts per client in a sliding window, as in sections.
 
-    Only clients with failures still in the window are kept, so clients that
-    never fail, or whose failures have expired, take no memory."""
+    Only clients with failures still in the window are kept, in the order of
+    their latest failure, so expired clients are always at the front and each
+    check forgets them without looking at the rest. Each client keeps only its
+    latest ``limit`` failures, which are all a check needs."""
 
     def __init__(self, limit: int, window: float):
+        if limit < 1:
+            raise ValueError(f"The failure limit must be at least 1, not {limit}")
         self.limit, self.window = limit, window
-        self.failures: dict[str, deque] = {}
+        self.failures: OrderedDict[str, deque] = OrderedDict()
         self.lock = threading.Lock()
 
     def _prune(self, now: float):
-        """Forget failures older than the window, and clients left with none."""
-        for client in list(self.failures):
-            attempts = self.failures[client]
-            while attempts and attempts[0] <= now - self.window:
-                attempts.popleft()
-            if not attempts:
-                del self.failures[client]
+        """Forget clients whose latest failure has left the window."""
+        while self.failures:
+            client, attempts = next(iter(self.failures.items()))
+            if attempts[-1] > now - self.window:
+                break
+            del self.failures[client]
 
     def retry_after(self, client: str) -> int:
         """Seconds until ``client`` may try again: 0 if it isn't limited."""
@@ -105,16 +108,17 @@ class FailureLimiter:
             now = time.monotonic()
             self._prune(now)
             attempts = self.failures.get(client)
-            if attempts is None or len(attempts) < self.limit:
+            # Limited while the oldest of its latest ``limit`` failures is in the window.
+            if attempts is None or len(attempts) < self.limit or attempts[0] <= now - self.window:
                 return 0
-            # The attempt that has to expire for the client to be under the limit.
-            return max(math.ceil(attempts[-self.limit] + self.window - now), 1)
+            return max(math.ceil(attempts[0] + self.window - now), 1)
 
     def record(self, client: str):
         with self.lock:
             now = time.monotonic()
             self._prune(now)
-            self.failures.setdefault(client, deque()).append(now)
+            self.failures.setdefault(client, deque(maxlen=self.limit)).append(now)
+            self.failures.move_to_end(client)
 
 
 def init_api_keys(app: Flask):
