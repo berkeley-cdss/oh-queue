@@ -112,6 +112,54 @@ def test_only_staff_see_who_is_online(queue):
         assert presence["staff"] == 1
 
 
+def add_location(app, name, link, visible):
+    with app.app_context():
+        location = Location(name=name, visible=visible, online=True, link=link, course="cs61a")
+        db.session.add(location)
+        db.session.commit()
+        return location.id
+
+
+def location_links(client):
+    return {location["name"]: location["link"] for location in state(client)["locations"]}
+
+
+def test_signed_out_visitors_see_no_location_links(app, queue):
+    add_location(app, "Zoom", "https://zoom.example.edu/open", visible=True)
+    add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
+    links = location_links(queue["visitor"])
+    # They still see the locations, as the queue lists them.
+    assert (links["Zoom"], links["Old Zoom"]) == ("", "")
+
+
+def test_staff_see_every_location_link(app, queue):
+    add_location(app, "Zoom", "https://zoom.example.edu/open", visible=True)
+    add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
+    links = location_links(queue["staff"])
+    assert (links["Zoom"], links["Old Zoom"]) == ("https://zoom.example.edu/open", "https://zoom.example.edu/hidden")
+
+
+def test_students_see_visible_location_links_and_their_own(app, queue):
+    add_location(app, "Zoom", "https://zoom.example.edu/open", visible=True)
+    hidden = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
+    assert location_links(queue["alice"])["Old Zoom"] == ""
+    # A location hidden while Alice's ticket is there still gives her its link.
+    api(queue["alice"], "update_ticket", {"id": queue["alice_ticket"], "location_id": hidden})
+    links = location_links(queue["alice"])
+    assert (links["Zoom"], links["Old Zoom"]) == ("https://zoom.example.edu/open", "https://zoom.example.edu/hidden")
+    assert location_links(queue["bob"])["Old Zoom"] == ""
+    # And once her ticket is resolved, it doesn't.
+    api(queue["alice"], "resolve", {"ticket_ids": [queue["alice_ticket"]]})
+    assert location_links(queue["alice"])["Old Zoom"] == ""
+
+
+def test_group_members_see_their_group_location_link(app, queue):
+    hidden = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
+    api(queue["bob"], "update_group", {"id": queue["group"], "location_id": hidden})
+    assert location_links(queue["bob"])["Old Zoom"] == "https://zoom.example.edu/hidden"
+    assert location_links(queue["alice"])["Old Zoom"] == ""
+
+
 def test_group_members_see_their_group_in_full(queue):
     group = state(queue["bob"])["groups"][0]
     assert group["call_url"].endswith("meet.google.com/bobgroup")

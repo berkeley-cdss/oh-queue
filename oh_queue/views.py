@@ -124,14 +124,49 @@ def assignment_json(assignment):
     return {"id": assignment.id, "name": assignment.name, "visible": assignment.visible}
 
 
-def location_json(location):
+def location_json(location, show_link=True):
     return {
         "id": location.id,
         "name": location.name,
         "visible": location.visible,
         "online": location.online,
-        "link": location.link,
+        # Usually the room's meeting link (see can_see_location_links).
+        "link": location.link if show_link else "",
     }
+
+
+def own_location_ids():
+    """The locations of the current user's live tickets and group, whose links
+    they keep seeing after staff hide the location."""
+    tickets = Ticket.query.filter(
+        Ticket.course == get_course(),
+        Ticket.user_id == current_user.id,
+        Ticket.status.in_(active_statuses),
+    )
+    ids = {ticket.location_id for ticket in tickets}
+    attendance = GroupAttendance.query.filter_by(
+        user_id=current_user.id,
+        course=get_course(),
+        group_attendance_status=GroupAttendanceStatus.present,
+    ).one_or_none()
+    if attendance:
+        group = attendance.group
+        ids.add(group.location_id)
+        if group.ticket and group.ticket.status in active_statuses:
+            ids.add(group.ticket.location_id)
+    return ids
+
+
+def can_see_location_links():
+    """Which locations' links the current user may see, as a function of the
+    location: staff see every link; students see visible locations' links and
+    their own tickets' and group's; signed-out visitors see none."""
+    if not current_user.is_authenticated:
+        return lambda location: False
+    if current_user.is_staff:
+        return lambda location: True
+    own = own_location_ids()
+    return lambda location: location.visible or location.id in own
 
 
 def get_online_location():
@@ -284,8 +319,9 @@ def emit_state(attrs, entity=None):
         locations = Location.query.filter(
             Location.course == get_course(), Location.name != "Online"
         ).all()
-        state["locations"] = [location_json(location) for location in locations]
-        state["locations"].append(location_json(get_online_location()))
+        locations.append(get_online_location())
+        can_see_link = can_see_location_links()
+        state["locations"] = [location_json(location, can_see_link(location)) for location in locations]
     if "config" in attrs:
         state["config"] = config_json()
     if "groups" in attrs:
