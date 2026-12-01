@@ -12,6 +12,7 @@ from flask import Blueprint, g, jsonify, render_template, request, url_for
 from flask_login import current_user
 from oh_queue import app, db
 from oh_queue.api_keys import audit_log, authenticate, create_key, record_use, refuse_request
+from oh_queue.login import forget_expired_sign_in
 from oh_queue.models import (
     ApiKey,
     Assignment,
@@ -233,6 +234,20 @@ def emit_group_event(group, event_type):
     add_response("group_event", {"type": event_type, "group": group_json(group)})
 
 
+def current_user_state():
+    """Who's signed in, for the page."""
+    state = {}
+    if forget_expired_sign_in():
+        # The page tells them once, and shows them signed out.
+        state["sign_in_expired"] = SIGN_IN_EXPIRED
+    state["current_user"] = (
+        {**user_json(current_user), "isAdmin": current_user.is_admin}
+        if current_user.is_authenticated
+        else None
+    )
+    return state
+
+
 def emit_state(attrs, entity=None):
     state = {}
     if "tickets" in attrs and not current_user.is_authenticated:
@@ -290,11 +305,7 @@ def emit_state(attrs, entity=None):
                 groups.append(entity)
         state["groups"] = [group_json(group) for group in groups]
     if "current_user" in attrs:
-        state["current_user"] = (
-            {**user_json(current_user), "isAdmin": current_user.is_admin}
-            if current_user.is_authenticated
-            else None
-        )
+        state.update(current_user_state())
     if "presence" in attrs:
         since = utcnow() - datetime.timedelta(seconds=30)
         online = Heartbeat.recent(get_course(), since)
@@ -474,7 +485,12 @@ def socket_redirect(**kwargs):
     return {"redirect": page_path(**kwargs)}
 
 
+SIGN_IN_EXPIRED = "Your sign-in expired, so you've been signed out. Log in again to keep going."
+
+
 def socket_unauthorized():
+    if forget_expired_sign_in():
+        return socket_error(SIGN_IN_EXPIRED)
     return socket_error("You don't have permission to do that")
 
 

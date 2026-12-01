@@ -126,6 +126,11 @@ export class App extends React.Component {
     if (Object.hasOwn(data, "current_user")) {
       this.state.currentUser = data.current_user;
     }
+    // Sent once, when the server signs someone out because their sign-in
+    // expired (login.py); the navbar now offers Login.
+    if (data.sign_in_expired) {
+      addMessage(this.state, data.sign_in_expired, "warning");
+    }
     if (Object.hasOwn(data, "groups")) {
       this.state.groups = Array.from(data.groups).sort((a, b) => a.id - b.id);
     }

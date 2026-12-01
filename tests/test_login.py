@@ -1,14 +1,16 @@
 """Signing in with bCourses, roles in each course. The dev login is in test_dev_login.py."""
 
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 from authlib.integrations.base_client import OAuthError
+from flask_login.utils import encode_cookie
 
 from oh_queue import canvas_service
-from oh_queue.login import _safe_next
+from oh_queue.login import DEFAULT_SIGN_IN_MAX_AGE, _safe_next
 from oh_queue.models import MAX_OFFERING_CANVAS_ID, ChatMessage, Heartbeat, Ticket, TicketStatus, User, db, utcnow
 from tests.conftest import AUTHORIZE, COURSE, canvas_sign_in, log_in, role
 
@@ -268,3 +270,90 @@ def test_sign_in_records_pronouns_as_shared_in_canvas(client):
     for blank in ("", " "):
         canvas_sign_in(client, "ta@example.edu", {"101": role(is_staff=True)}, pronouns=blank)
         assert current_user(client)["pronouns"] is None
+
+
+def test_sign_in_records_its_time_and_sets_no_remember_cookie(client):
+    log_in(client)
+    with client.session_transaction() as session:
+        assert abs(session["signed_in_at"] - time.time()) < 5
+        assert session.get("_remember") != "set"
+    assert client.get_cookie("remember_token") is None
+
+
+def test_sign_ins_expire_so_roles_are_refreshed_from_canvas(client):
+    log_in(client)
+    assert current_user(client) is not None
+    with client.session_transaction() as session:
+        session["signed_in_at"] = time.time() - DEFAULT_SIGN_IN_MAX_AGE - 60
+    assert current_user(client) is None
+    assert "/login/" in client.get("/offerings").headers["Location"]
+
+
+def test_sessions_and_remember_cookies_without_a_sign_in_time_are_refused(app, client):
+    log_in(client, "ta@example.edu")
+    with client.session_transaction() as session:
+        del session["signed_in_at"]
+    assert current_user(client) is None
+
+    # A remember cookie set before this change, in a browser with no session.
+    with app.app_context():
+        user = User.query.filter_by(email="ta@example.edu").one()
+    with client.session_transaction() as session:
+        session.clear()
+    with app.test_request_context():
+        client.set_cookie("remember_token", encode_cookie(user.get_id()))
+    assert current_user(client) is None
+
+
+def test_logging_out_deletes_a_remember_cookie_left_from_before(app, client):
+    log_in(client, "ta@example.edu")
+    with app.app_context():
+        user = User.query.filter_by(email="ta@example.edu").one()
+    with app.test_request_context():
+        client.set_cookie("remember_token", encode_cookie(user.get_id()))
+    client.post("/logout/")
+    assert client.get_cookie("remember_token") is None
+    with client.session_transaction() as session:
+        assert "signed_in_at" not in session
+
+
+def expire_sign_in(client):
+    with client.session_transaction() as session:
+        session["signed_in_at"] = time.time() - DEFAULT_SIGN_IN_MAX_AGE - 60
+
+
+def connect_state(client):
+    response = client.post(COURSE + "/api/connect", json={"url": "http://localhost/"}).get_json()
+    return dict(response["updates"])["state"]
+
+
+def test_an_open_page_is_told_once_when_the_sign_in_expires(client):
+    log_in(client)
+    assert "sign_in_expired" not in connect_state(client)
+    expire_sign_in(client)
+    state = connect_state(client)
+    assert state["current_user"] is None
+    assert "Log in again" in state["sign_in_expired"]
+    # Signed out now, so the next check-in says nothing more.
+    assert "sign_in_expired" not in connect_state(client)
+
+
+def test_an_action_after_the_sign_in_expires_says_to_log_in_again(client):
+    log_in(client)
+    expire_sign_in(client)
+    response = client.post(COURSE + "/api/refresh_magic_word", json={}).get_json()["action"]
+    assert "Log in again" in response["messages"][0]["text"]
+    # Then it's an ordinary refusal: they're signed out.
+    response = client.post(COURSE + "/api/refresh_magic_word", json={}).get_json()["action"]
+    assert "permission" in response["messages"][0]["text"]
+
+
+def test_a_remember_cookie_from_before_is_deleted_the_first_time_its_refused(app, client):
+    log_in(client, "ta@example.edu")
+    with app.app_context():
+        user = User.query.filter_by(email="ta@example.edu").one()
+    client.delete_cookie("session")
+    with app.test_request_context():
+        client.set_cookie("remember_token", encode_cookie(user.get_id()))
+    assert current_user(client) is None
+    assert client.get_cookie("remember_token") is None

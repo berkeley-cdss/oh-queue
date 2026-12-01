@@ -28,6 +28,11 @@ if ENV != "dev":
     SESSION_COOKIE_SECURE = True
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
+    # Sign-ins expire after login.DEFAULT_SIGN_IN_MAX_AGE, or after the session's
+    # 2 hours without a request, and Flask-Login's remember cookie is no longer
+    # set. Any left in browsers are refused and deleted the first time they're
+    # sent (see login.load_user); until then they get the same protection as
+    # the session cookie.
     REMEMBER_COOKIE_SECURE = True
     REMEMBER_COOKIE_HTTPONLY = True
     REMEMBER_COOKIE_SAMESITE = "Lax"
