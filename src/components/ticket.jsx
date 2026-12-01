@@ -56,9 +56,9 @@ export let Ticket = ({ state, ticket, independent }) => {
     if (isStaff(state)) {
       status =
         capitalize(staffName) +
-        " (Started helping " +
+        " started helping " +
         ticketTimeSinceAssigned(ticket) +
-        ") in " +
+        " in " +
         location.name;
     } else {
       status = ticketStatus(state, ticket) + " in " + location.name;
