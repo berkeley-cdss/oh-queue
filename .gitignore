@@ -4,6 +4,8 @@ venv/
 **/.DS_Store
 **/__pycache__
 *.db
+# and copies of them, such as app.db.bak-before-a-migration
+*.db.*
 .coverage
 coverage.xml
 pytest-coverage.txt

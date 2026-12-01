@@ -20,6 +20,8 @@ __pycache__/
 
 # Local databases and exports
 *.db
+# and copies of them, such as app.db.bak-before-a-migration
+*.db.*
 *.sql
 
 # Tests and dev-only files
