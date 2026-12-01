@@ -165,9 +165,9 @@ def test_students_cant_move_a_ticket_or_group_to_a_hidden_location(app, queue):
     hidden = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
     for name, payload in (("update_ticket", {"id": queue["bob_ticket"], "location_id": hidden}),
                           ("update_group", {"id": queue["group"], "location_id": hidden})):
-        response = queue["bob"].post(f"{COURSE}/api/{name}", json=payload)
-        assert response.status_code == 400
-        assert "Unknown location" in response.get_json()["message"]
+        # A warning, as the create form gets, not an error that reloads the page.
+        response = api(queue["bob"], name, payload)
+        assert response["messages"][0]["text"] == f"Unknown location (id: {hidden})"
     assert location_links(queue["bob"])["Old Zoom"] == ""
     with app.app_context():
         assert db.session.get(Group, queue["group"]).location_id != hidden
@@ -194,18 +194,39 @@ def test_students_can_keep_a_ticket_in_a_location_hidden_since(app, queue):
     assert response.get_json()["action"]["description"] == "new"
 
 
-def test_two_groups_at_once_dont_break_the_queue(app, queue):
-    # Older data can have someone present in two groups.
-    from oh_queue.models import GroupAttendanceStatus, GroupStatus, GroupAttendance, User
-
+def test_students_cant_join_a_group_in_a_hidden_location(app, queue):
     hidden = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
+    api(queue["staff"], "update_group", {"id": queue["group"], "location_id": hidden})
+    response = api(queue["alice"], "join_group", queue["group"])
+    assert response["messages"][0]["text"] == "That group's location is closed, so it can't be joined."
+    assert location_links(queue["alice"])["Old Zoom"] == ""
+    assert [a["user"]["name"] for a in state(queue["bob"])["groups"][0]["attendees"]] == ["Bob Student"]
+
+
+def add_present_group(app, email, location_id, status):
+    """A group with ``email`` present in it, as older data can have alongside
+    their current group."""
+    from oh_queue.models import GroupAttendance, GroupAttendanceStatus, GroupStatus, User
+
     with app.app_context():
-        bob = User.query.filter_by(email="bob@example.edu").one()
-        group = Group(group_status=GroupStatus.active, location_id=hidden, question="5", course="cs61a")
-        db.session.add_all([group, GroupAttendance(group=group, user=bob, course="cs61a",
+        user = User.query.filter_by(email=email).one()
+        group = Group(group_status=getattr(GroupStatus, status), location_id=location_id, question="5",
+                      course="cs61a")
+        db.session.add_all([group, GroupAttendance(group=group, user=user, course="cs61a",
                                                    group_attendance_status=GroupAttendanceStatus.present)])
         db.session.commit()
+
+
+def test_two_groups_at_once_dont_break_the_queue(app, queue):
+    hidden = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
+    add_present_group(app, "bob@example.edu", hidden, "active")
     assert location_links(queue["bob"])["Old Zoom"] == "https://zoom.example.edu/hidden"
+
+
+def test_a_closed_group_doesnt_give_its_location_link(app, queue):
+    hidden = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
+    add_present_group(app, "bob@example.edu", hidden, "resolved")
+    assert location_links(queue["bob"])["Old Zoom"] == ""
 
 
 def test_group_members_see_their_group_in_full(queue):
