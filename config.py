@@ -31,7 +31,10 @@ MAX_CONTENT_LENGTH = 1024 * 1024
 if ENV != "dev":
     # The __Host- prefix makes browsers refuse the cookie unless this site set
     # it, Secure and for the whole site, so another berkeley.edu subdomain
-    # can't put a session ID of its choosing in someone's browser.
+    # can't put a session ID of its choosing in someone's browser. (Browsers
+    # ignore Flask-Session's deletion of the cookie when a session empties,
+    # since it isn't marked Secure, so the cookie stays; its stored session is
+    # deleted, so it's given a new ID the next time it's sent.)
     SESSION_COOKIE_NAME = "__Host-session"
     SESSION_COOKIE_SECURE = True
     SESSION_COOKIE_HTTPONLY = True
