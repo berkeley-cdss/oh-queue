@@ -18,12 +18,17 @@ export function ChatBox({ currentUser, id, mode, messages }) {
     if (!typed.trim()) {
       return;
     }
-    app.makeRequest("send_chat_message", {
-      content: typed,
-      mode,
-      id,
-    });
-    setTyped("");
+    const sent = typed;
+    app.makeRequest(
+      "send_chat_message",
+      { content: sent, mode, id },
+      (response) => {
+        // Kept if refused, so it isn't lost, or if more was typed meanwhile.
+        if (!response?.messages) {
+          setTyped((current) => (current === sent ? "" : current));
+        }
+      },
+    );
   };
 
   const scrollDown = () => {

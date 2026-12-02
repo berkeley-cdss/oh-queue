@@ -1338,6 +1338,8 @@ def update_config(data):
         config = {k: v for k, v in zip(data["keys"], data["values"]) if v is not None}
     elif "key" in data:
         config = {data["key"]: data["value"]}
+    if not all(isinstance(value, str) for value in config.values()):
+        return socket_error("Settings must be text.", category="warning")
     too_long = text_error(config, CONFIG_TEXT)
     if too_long:
         return too_long

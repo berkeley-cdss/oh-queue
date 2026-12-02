@@ -156,6 +156,15 @@ def test_description_template_is_limited(app, people):
     assert ticket_count(app) == 0
 
 
+def test_settings_must_be_text(app, people):
+    staff = people["staff"]
+    for value in (None, ["true"], 1):
+        assert "must be text" in warning(api(staff, "update_config", {"key": "is_queue_open", "value": value}))
+    assert "must be text" in warning(api(staff, "update_config", {"keys": ["is_queue_open"], "values": [True]}))
+    with app.app_context():
+        assert ConfigEntry.query.filter_by(key="is_queue_open").one().value == "true"
+
+
 def test_null_is_refused_where_the_column_needs_text(app, people):
     alice, staff = people["alice"], people["staff"]
     redirect = api(alice, "create", {**people["ids"], "question": "1", "description": "bug"})["redirect"]

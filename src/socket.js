@@ -39,6 +39,21 @@ export async function post(endpoint, data, skipTimeout) {
     const isJson = (resp.headers.get("Content-Type") || "").includes(
       "application/json",
     );
+    // Too big to send (MAX_CONTENT_LENGTH): a warning, as the request's
+    // answer, rather than seeming offline.
+    if (resp.status === 413) {
+      return {
+        action: {
+          messages: [
+            {
+              category: "danger",
+              text: "That's too much to send at once. Try something shorter.",
+            },
+          ],
+        },
+        updates: [],
+      };
+    }
     if (
       resp.status === 403 ||
       resp.status === 404 ||

@@ -22,9 +22,10 @@ export function AdminItemsManager({ children, columns, itemType, items }) {
 
     setIsLoading(true);
 
-    app.makeRequest(`add_${itemType}`, { name: input }, (success) => {
+    app.makeRequest(`add_${itemType}`, { name: input }, (response) => {
       setIsLoading(false);
-      if (success) {
+      // A refusal is a response too, with a warning in its messages.
+      if (response && !response.messages) {
         setInput("");
       }
     });
