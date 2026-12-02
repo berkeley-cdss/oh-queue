@@ -83,6 +83,11 @@ def test_production_requires(missing):
     assert f"Set {missing}." in error
 
 
+def test_the_jobs_secret_is_stripped():
+    assert load_config({"ENV": "dev", "JOBS_SECRET": " secret\n"}, "JOBS_SECRET") == (0, "['secret']")
+    assert load_config({"ENV": "dev", "JOBS_SECRET": " \n"}, "JOBS_SECRET") == (0, "[None]")
+
+
 def test_admin_override_course_is_optional():
     assert load_config({"ENV": "dev"}, "ADMIN_OVERRIDE_CANVAS_COURSE_ID") == (0, "[None]")
     assert load_config(
