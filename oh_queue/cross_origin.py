@@ -10,9 +10,10 @@ Sec-Fetch-Site and Origin, which pages can't set, so a request that changes
 something is refused unless they say it came from the queue itself. This is
 the check Go's http.CrossOriginProtection makes; it needs no token in each form.
 
-A request with neither header didn't come from a browser (or came from one too
-old to send them), so it carries no cookie a page elsewhere could borrow, and
-is let through: scripts using an API key, for example.
+A request with neither header didn't come from a browser, so it carries no
+cookie a page elsewhere could borrow, and is let through: scripts using an API
+key, for example. (Or it came from a browser too old to send them, such as
+Firefox before 70, which this doesn't protect.)
 """
 
 import flask

@@ -63,6 +63,7 @@ def test_cross_origin_form_posts_are_refused(app, admin, headers):
     assert_refused(admin.post("/logout/", headers=headers))
     assert current_user(admin) is not None
     assert_refused(admin.post("/dev_login/", data={"user_id": "123456"}, headers=headers))
+    assert current_user(admin)["name"] == "Admin"
 
 
 @pytest.mark.parametrize("headers", FORGED)
