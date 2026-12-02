@@ -39,8 +39,6 @@ If your database was seeded before the fake Canvas, it still has the old seeded 
 
 The app runs on Google Cloud Run, like seating and sections, from the `Dockerfile`: one non-root gunicorn worker with threads, with a health check at `/health`. The image builds the frontend with Vite (`yarn build`, into `oh_queue/static/dist/`), and Flask adds the bundle to the course page (`oh_queue/vite.py`). It connects to Cloud SQL as the service account it runs as (`CLOUD_SQL_INSTANCE`, `DB_USER`, `DB_NAME`), so no database password is stored, and gets its other secrets from Secret Manager.
 
-A scheduler (such as Cloud Scheduler) should POST to `/jobs/clear_inactive_groups` every few minutes, which ends groups nobody has had open for 3 minutes. It must send `Authorization: Bearer <JOBS_SECRET>`; with no `JOBS_SECRET` set, jobs are refused.
-
 Each pull request from a branch in this repository is deployed as a preview on the staging project (`.github/workflows/pr-staging.yml`), and the preview's URL is commented on the PR. Previews share the staging database and never run migrations; see [docs/migrations.md](docs/migrations.md).
 
 ## Running tests

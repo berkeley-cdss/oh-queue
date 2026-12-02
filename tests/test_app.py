@@ -99,6 +99,8 @@ def test_students_cant_change_settings(client):
     "/api/update_appointment",
     "/api/update_appointments",
     "/jobs/auto_activate_appointments",
+    # Abandoned groups are closed by open pages' check-ins instead.
+    "/jobs/clear_inactive_groups",
     # The per-course sites' login routes and debug page.
     "/oauth/canvas_login",
     "/oauth/canvas_authorized",
@@ -110,11 +112,6 @@ def test_removed_endpoints(client, path):
     if path.startswith("/api/"):
         path = COURSE + path
     assert client.post(path, json={}).status_code in (404, 405)
-
-
-def test_clear_inactive_groups_job_runs(client, jobs_secret):
-    client.get(COURSE + "/")
-    assert client.post("/jobs/clear_inactive_groups", headers=jobs_secret).status_code == 200
 
 
 def make_ticket(client):

@@ -4,6 +4,7 @@ import functools
 import inspect
 import random
 import re
+import threading
 import time
 from operator import or_
 from urllib.parse import urlparse
@@ -720,6 +721,42 @@ def requires_group_access(f):
     return wrapper
 
 
+# A group whose members all close the queue, rather than leaving the group, is
+# closed once none of them has had the course's queue open for this long: long
+# enough for a laptop to sleep or someone to step out, short enough that the
+# group is gone within the same office hours.
+ABANDONED_GROUP_AGE = datetime.timedelta(hours=1)
+# How often, in seconds, each course looks for abandoned groups, when an open
+# page checks in (connect), so no scheduler is needed. Per server instance;
+# instances that both look just find nothing the second time.
+ABANDONED_GROUP_CHECK_INTERVAL = 5 * 60
+_abandoned_groups_checked = {}
+_abandoned_groups_lock = threading.Lock()
+
+
+def close_abandoned_groups():
+    """Close the course's groups none of whose members has had the queue open
+    for ABANDONED_GROUP_AGE, at most every ABANDONED_GROUP_CHECK_INTERVAL.
+    Groups younger than that are left alone, whoever has checked in."""
+    course = get_course()
+    now = time.monotonic()
+    with _abandoned_groups_lock:
+        checked = _abandoned_groups_checked.get(course)
+        if checked is not None and now - checked < ABANDONED_GROUP_CHECK_INTERVAL:
+            return
+        _abandoned_groups_checked[course] = now
+    cutoff = utcnow() - ABANDONED_GROUP_AGE
+    recent = {user.id for user in Heartbeat.recent(course, cutoff)}
+    groups = Group.query.filter(Group.course == course, Group.group_status == GroupStatus.active,
+                                Group.created < cutoff)
+    for group in groups:
+        if not any(attendance.group_attendance_status == GroupAttendanceStatus.present
+                   and attendance.user_id in recent for attendance in group.attendees):
+            # Not emitted: everyone's next check-in gets the groups as they are.
+            delete_group_worker(group, emit=False)
+    db.session.commit()
+
+
 @api("connect")
 def connect(data=None):
     if current_user.is_authenticated:
@@ -729,6 +766,7 @@ def connect(data=None):
         except IntegrityError:
             # Another tab made this person's first heartbeat in the course just now.
             db.session.rollback()
+    close_abandoned_groups()
 
     entity_type = None
 

@@ -17,17 +17,7 @@ from flask_compress import Compress
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from oh_queue.vite import vite_tags
-from oh_queue.jobs import job
-from oh_queue.models import (
-    Group,
-    GroupAttendance,
-    GroupAttendanceStatus,
-    GroupStatus,
-    Heartbeat,
-    db,
-    TicketStatus,
-    utcnow,
-)
+from oh_queue.models import db, TicketStatus
 
 logging.basicConfig(level=logging.INFO)
 
@@ -75,24 +65,6 @@ def health():
 
 # Import views, which need the app set up first
 import oh_queue.views  # noqa: E402
-
-
-@job(app, "clear_inactive_groups")
-def clear_inactive_groups():
-    active_groups = Group.query.filter_by(group_status=GroupStatus.active).all()
-    for group in active_groups:
-        recent = {
-            user.id for user in Heartbeat.recent(group.course, utcnow() - timedelta(minutes=3))
-        }
-        for attendance in group.attendees:
-            if (
-                attendance.group_attendance_status == GroupAttendanceStatus.present
-                and attendance.user_id in recent
-            ):
-                break
-        else:
-            oh_queue.views.delete_group_worker(group, emit=False)
-    db.session.commit()
 
 
 # Caching
