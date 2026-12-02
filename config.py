@@ -24,6 +24,10 @@ def required(name, dev_default=None):
 DEBUG = ENV == "dev"
 SECRET_KEY = required("SECRET_KEY", dev_default="DEV")
 
+# The largest request body Flask accepts; bigger ones get a 413. Far more than
+# any form here sends, but it stops someone posting megabytes of text.
+MAX_CONTENT_LENGTH = 1024 * 1024
+
 if ENV != "dev":
     SESSION_COOKIE_SECURE = True
     SESSION_COOKIE_HTTPONLY = True

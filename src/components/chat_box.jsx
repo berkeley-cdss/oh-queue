@@ -3,6 +3,8 @@ import React from "react";
 import { SendFill } from "react-bootstrap-icons";
 import { app } from "../app_instance";
 import { notifyUser } from "../common";
+import { MAX_TEXT_LENGTH } from "../limits";
+import { CharacterCount } from "./character_count";
 
 export function ChatBox({ currentUser, id, mode, messages }) {
   const [typed, setTyped] = React.useState("");
@@ -17,12 +19,17 @@ export function ChatBox({ currentUser, id, mode, messages }) {
     if (!typed.trim()) {
       return;
     }
-    app.makeRequest("send_chat_message", {
-      content: typed,
-      mode,
-      id,
-    });
-    setTyped("");
+    const sent = typed;
+    app.makeRequest(
+      "send_chat_message",
+      { content: sent, mode, id },
+      (response) => {
+        // Kept if refused, so it isn't lost, or if more was typed meanwhile.
+        if (!response?.messages) {
+          setTyped((current) => (current === sent ? "" : current));
+        }
+      },
+    );
   };
 
   const scrollDown = () => {
@@ -106,6 +113,8 @@ export function ChatBox({ currentUser, id, mode, messages }) {
             className="form-control"
             aria-label="Message"
             placeholder="Type a message..."
+            maxLength={MAX_TEXT_LENGTH}
+            aria-describedby={`chat-${mode}-${id}-count`}
             onChange={handleChange}
             value={typed}
           />
@@ -117,6 +126,11 @@ export function ChatBox({ currentUser, id, mode, messages }) {
             <SendFill aria-hidden="true" />
           </button>
         </form>
+        <CharacterCount
+          id={`chat-${mode}-${id}-count`}
+          length={typed.length}
+          max={MAX_TEXT_LENGTH}
+        />
       </div>
     </section>
   );

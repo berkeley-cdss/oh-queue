@@ -1,6 +1,7 @@
 import classNames from "classnames";
 import React from "react";
 import { app } from "../app_instance";
+import { MAX_TEXT_LENGTH } from "../limits";
 
 export function AdminItemsManager({ children, columns, itemType, items }) {
   const [input, setInput] = React.useState("");
@@ -21,9 +22,10 @@ export function AdminItemsManager({ children, columns, itemType, items }) {
 
     setIsLoading(true);
 
-    app.makeRequest(`add_${itemType}`, { name: input }, (success) => {
+    app.makeRequest(`add_${itemType}`, { name: input }, (response) => {
       setIsLoading(false);
-      if (success) {
+      // A refusal is a response too, with a warning in its messages.
+      if (response && !response.messages) {
         setInput("");
       }
     });
@@ -65,6 +67,7 @@ export function AdminItemsManager({ children, columns, itemType, items }) {
                   className={inputClassNames}
                   type="text"
                   minLength="1"
+                  maxLength={MAX_TEXT_LENGTH}
                   aria-label={`Name of a new ${itemType}`}
                   placeholder="Add new entry"
                   disabled={isLoading}

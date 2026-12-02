@@ -23,6 +23,7 @@ import {
   ticketQuestion,
   ticketStatus,
 } from "../state";
+import { MAX_DESCRIPTION_LENGTH } from "../limits";
 
 export function TicketLayout({ loadTicket, state, socket }) {
   let id = +useParams().id;
@@ -126,6 +127,7 @@ export function TicketLayout({ loadTicket, state, socket }) {
                     ' "I have a SyntaxError in my ___ function. I’ve tried using ____ and ____."'
                 }
                 description={description}
+                maxLength={MAX_DESCRIPTION_LENGTH}
                 onChange={setDescription}
                 onSubmit={handleDescriptionSubmit}
               />

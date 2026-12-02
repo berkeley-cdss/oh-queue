@@ -546,11 +546,64 @@ def page_path(ticket_id=None, group_id=None):
     return "/"
 
 
-def socket_error(message, category="danger", ticket_id=None):
+def socket_error(message, category="danger", ticket_id=None, group_id=None):
     return {
         "messages": [{"category": category, "text": message}],
-        "redirect": page_path(ticket_id=ticket_id),
+        "redirect": page_path(ticket_id=ticket_id, group_id=group_id),
     }
+
+
+# The longest a ticket's description may be. Every ticket's description goes to
+# each staff member whenever their queue refreshes, so one huge description
+# would slow the queue down for the whole course. The forms' copies of these
+# limits are in src/limits.ts.
+MAX_DESCRIPTION_LENGTH = 5000
+# The length of the other text columns: questions, a group's description, chat
+# messages, and the names of assignments and locations.
+MAX_TEXT_LENGTH = 255
+
+# The text fields that can be set on each kind of thing: field -> (what the
+# warning calls it, its longest length, whether it may be null).
+TICKET_TEXT = {
+    "question": ("question", MAX_TEXT_LENGTH, False),
+    "description": ("description", MAX_DESCRIPTION_LENGTH, True),
+}
+GROUP_TEXT = {
+    "question": ("question", MAX_TEXT_LENGTH, False),
+    "description": ("description", MAX_TEXT_LENGTH, False),
+}
+NAME_TEXT = {"name": ("name", MAX_TEXT_LENGTH, False)}
+CHAT_TEXT = {"content": ("message", MAX_TEXT_LENGTH, False)}
+# The description template is filled in for students who leave their
+# description blank, so it has a ticket description's limit, and so do the
+# other long messages staff write for everyone to see.
+CONFIG_TEXT = {
+    "default_description": ("description template", MAX_DESCRIPTION_LENGTH, False),
+    "welcome": ("welcome message", MAX_DESCRIPTION_LENGTH, False),
+    "ticket_prompt": ("ticket prompt", MAX_DESCRIPTION_LENGTH, False),
+}
+
+
+def text_error(data, fields, **page):
+    """The warning for a field of ``data`` that isn't text (or is null where
+    its column can't be) or is too long, so it gets a message instead of a 500
+    from the database, or None. Fields not in ``data`` are fine. ``page`` is
+    where the warning leaves the user (see page_path)."""
+    for field, (label, limit, nullable) in fields.items():
+        if field not in data:
+            continue
+        value = data[field]
+        if value is None and nullable:
+            continue
+        if not isinstance(value, str):
+            return socket_error(f"The {label} must be text.", category="warning", **page)
+        if len(value) > limit:
+            return socket_error(
+                f"That {label} is too long: it can be at most {limit} characters.",
+                category="warning",
+                **page,
+            )
+    return None
 
 
 def socket_redirect(**kwargs):
@@ -815,6 +868,9 @@ def create(form):
             category="warning",
             ticket_id=my_ticket.id,
         )
+    too_long = text_error(form, TICKET_TEXT)
+    if too_long:
+        return too_long
     assignment_id = form.get("assignment_id")
     location_id = form.get("location_id")
     question = form.get("question")
@@ -823,6 +879,10 @@ def create(form):
         .one()
         .value
     )
+    # The default too, in case it was saved before descriptions had a limit.
+    too_long = text_error({"description": description}, TICKET_TEXT)
+    if too_long:
+        return too_long
 
     call_link = form.get("call-link", "")
     doc_link = form.get("doc-link", "")
@@ -1163,7 +1223,9 @@ def apply_ticket_update(data, ticket=None):
 @api("update_ticket")
 @requires_ticket_access
 def update_ticket(data, ticket):
-    refused = refused_location(data, ticket.location_id)
+    refused = refused_location(data, ticket.location_id) or text_error(
+        data, TICKET_TEXT, ticket_id=ticket.id
+    )
     if refused:
         return refused
     apply_ticket_update(data, ticket)
@@ -1181,6 +1243,10 @@ def update_tickets(arr):
     ).all()
     ticket_dict = {ticket.id: ticket for ticket in tickets}
     for data in arr:
+        too_long = text_error(data, TICKET_TEXT)
+        if too_long:
+            return too_long
+    for data in arr:
         apply_ticket_update(data, ticket_dict[data["id"]])
     db.session.commit()
     return emit_state(["tickets"])
@@ -1189,6 +1255,9 @@ def update_tickets(arr):
 @api("add_assignment")
 @is_staff
 def add_assignment(data):
+    too_long = text_error(data, NAME_TEXT)
+    if too_long:
+        return too_long
     name = data["name"]
     assignment = Assignment(name=name, course=get_course())
     db.session.add(assignment)
@@ -1202,6 +1271,9 @@ def add_assignment(data):
 @api("update_assignment")
 @is_staff
 def update_assignment(data):
+    too_long = text_error(data, NAME_TEXT)
+    if too_long:
+        return too_long
     assignment = Assignment.query.filter_by(course=get_course(), id=data["id"]).one()
     if "name" in data:
         assignment.name = data["name"]
@@ -1216,6 +1288,9 @@ def update_assignment(data):
 @api("add_location")
 @is_staff
 def add_location(data):
+    too_long = text_error(data, NAME_TEXT)
+    if too_long:
+        return too_long
     name = data["name"]
     if name == "Online":
         return
@@ -1235,6 +1310,9 @@ def update_location(data):
     link = add_scheme(data["link"]) if "link" in data else location.link
     if link_too_long(link):
         return link_too_long_error()
+    too_long = text_error(data, NAME_TEXT)
+    if too_long:
+        return too_long
     if "name" in data:
         location.name = data["name"]
     if "visible" in data:
@@ -1260,6 +1338,11 @@ def update_config(data):
         config = {k: v for k, v in zip(data["keys"], data["values"]) if v is not None}
     elif "key" in data:
         config = {data["key"]: data["value"]}
+    if not all(isinstance(value, str) for value in config.values()):
+        return socket_error("Settings must be text.", category="warning")
+    too_long = text_error(config, CONFIG_TEXT)
+    if too_long:
+        return too_long
     if "queue_magic_word_mode" in config:
         if config["queue_magic_word_mode"] == "timed_numeric":
             config["queue_magic_word_data"] = (
@@ -1304,6 +1387,9 @@ def send_chat_message(data):
     content = data.get("content")
     if not event_id or not content:
         return socket_error("Messages need a ticket or group and some text")
+    too_long = text_error(data, CHAT_TEXT)
+    if too_long:
+        return too_long
 
     message = ChatMessage(user=current_user, course=get_course(), body=content)
 
@@ -1444,6 +1530,9 @@ def create_group(form):
     if party_enabled.value != "true":
         return socket_error("Party mode is not enabled.", category="warning")
 
+    too_long = text_error(form, GROUP_TEXT)
+    if too_long:
+        return too_long
     assignment_id = form.get("assignment_id")
     location_id = form.get("location_id")
     question = form.get("question")
@@ -1570,7 +1659,9 @@ def apply_group_update(data, group=None):
 @api("update_group")
 @requires_group_access
 def update_group(data, group):
-    refused = refused_location(data, group.location_id)
+    refused = refused_location(data, group.location_id) or text_error(
+        data, GROUP_TEXT, group_id=group.id
+    )
     if refused:
         return refused
     apply_group_update(data, group)
@@ -1587,6 +1678,10 @@ def update_groups(arr):
         Group.id.in_(group_ids), Group.course == get_course()
     ).all()
     group_dict = {group.id: group for group in groups}
+    for data in arr:
+        too_long = text_error(data, GROUP_TEXT)
+        if too_long:
+            return too_long
     for data in arr:
         apply_group_update(data, group_dict[data["id"]])
     db.session.commit()

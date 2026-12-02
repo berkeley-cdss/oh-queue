@@ -1,5 +1,6 @@
 import React from "react";
 import { SelectPicker } from "./select_picker";
+import { MAX_TEXT_LENGTH } from "../limits";
 
 export function UpdateAssignmentBox({ state, elem, onSubmit }) {
   const { assignments } = state;
@@ -31,6 +32,7 @@ export function UpdateAssignmentBox({ state, elem, onSubmit }) {
           name="question"
           aria-label="Question"
           placeholder="Question"
+          maxLength={MAX_TEXT_LENGTH}
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
         />

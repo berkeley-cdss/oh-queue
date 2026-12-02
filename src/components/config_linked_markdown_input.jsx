@@ -1,6 +1,8 @@
 import React from "react";
 import { Markdown } from "./markdown";
 import { ConfigLinked } from "./config_linked_form";
+import { CharacterCount } from "./character_count";
+import { MAX_DESCRIPTION_LENGTH } from "../limits";
 
 export function ConfigLinkedMarkdownInput({
   title,
@@ -26,6 +28,13 @@ export function ConfigLinkedMarkdownInput({
               placeholder={placeholder}
               value={value}
               onChange={onChange}
+              maxLength={MAX_DESCRIPTION_LENGTH}
+              aria-describedby={`${id}-count`}
+            />
+            <CharacterCount
+              id={`${id}-count`}
+              length={(value || "").length}
+              max={MAX_DESCRIPTION_LENGTH}
             />
           </div>
           <p className="form-label fw-bold">{title} Preview:</p>

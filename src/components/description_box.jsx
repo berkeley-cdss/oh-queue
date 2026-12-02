@@ -1,5 +1,6 @@
 import React from "react";
 import { isStaff } from "../state";
+import { CharacterCount } from "./character_count";
 
 export function DescriptionBox({
   editable,
@@ -9,6 +10,7 @@ export function DescriptionBox({
   prompt,
   placeholder,
   description,
+  maxLength,
   onChange,
   onSubmit,
 }) {
@@ -33,7 +35,14 @@ export function DescriptionBox({
           value={description || ""}
           onChange={(e) => onChange(e.target.value)}
           rows="5"
+          maxLength={maxLength}
+          aria-describedby={`${id}-count`}
           placeholder={placeholder}
+        />
+        <CharacterCount
+          id={`${id}-count`}
+          length={(description || "").length}
+          max={maxLength}
         />
         {description !== ticket.description ? (
           <button

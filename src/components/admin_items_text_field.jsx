@@ -1,5 +1,6 @@
 import React from "react";
 import { app } from "../app_instance";
+import { MAX_TEXT_LENGTH } from "../limits";
 
 export function AdminItemsTextField({ itemType, placeholder, propType, item }) {
   const [saving, setSaving] = React.useState(false);
@@ -20,6 +21,7 @@ export function AdminItemsTextField({ itemType, placeholder, propType, item }) {
           type="text"
           aria-label={`${placeholder} of ${itemType} ${item.id}`}
           placeholder={placeholder}
+          maxLength={MAX_TEXT_LENGTH}
           data-item-id={item.id}
           defaultValue={item[propType]}
         />
