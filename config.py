@@ -29,6 +29,10 @@ SECRET_KEY = required("SECRET_KEY", dev_default="DEV")
 MAX_CONTENT_LENGTH = 1024 * 1024
 
 if ENV != "dev":
+    # The __Host- prefix makes browsers refuse the cookie unless this site set
+    # it, Secure and for the whole site, so another berkeley.edu subdomain
+    # can't put a session ID of its choosing in someone's browser.
+    SESSION_COOKIE_NAME = "__Host-session"
     SESSION_COOKIE_SECURE = True
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
