@@ -574,9 +574,14 @@ GROUP_TEXT = {
 }
 NAME_TEXT = {"name": ("name", MAX_TEXT_LENGTH, False)}
 CHAT_TEXT = {"content": ("message", MAX_TEXT_LENGTH, False)}
-# Filled in for students who leave their description blank, so it has a
-# ticket description's limit.
-CONFIG_TEXT = {"default_description": ("description template", MAX_DESCRIPTION_LENGTH, False)}
+# The description template is filled in for students who leave their
+# description blank, so it has a ticket description's limit, and so do the
+# other long messages staff write for everyone to see.
+CONFIG_TEXT = {
+    "default_description": ("description template", MAX_DESCRIPTION_LENGTH, False),
+    "welcome": ("welcome message", MAX_DESCRIPTION_LENGTH, False),
+    "ticket_prompt": ("ticket prompt", MAX_DESCRIPTION_LENGTH, False),
+}
 
 
 def text_error(data, fields, **page):

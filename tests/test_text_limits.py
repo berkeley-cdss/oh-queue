@@ -123,6 +123,21 @@ def test_huge_requests_are_refused(people):
     assert response.status_code == 413
 
 
+@pytest.mark.parametrize("key", ["default_description", "welcome", "ticket_prompt"])
+def test_long_messages_from_staff_are_limited(app, people, key):
+    staff = people["staff"]
+    with app.app_context():
+        before = ConfigEntry.query.filter_by(key=key).one().value
+    too_long = "m" * (MAX_DESCRIPTION_LENGTH + 1)
+    assert "too long" in warning(api(staff, "update_config", {"key": key, "value": too_long}))
+    assert "too long" in warning(api(staff, "update_config", {"keys": [key, "is_queue_open"], "values": [too_long, "true"]}))
+    # (Saving several keys skips nulls, so only saving one can send one.)
+    assert "must be text" in warning(api(staff, "update_config", {"key": key, "value": None}))
+    assert "messages" not in api(staff, "update_config", {"key": key, "value": "m" * MAX_DESCRIPTION_LENGTH})
+    with app.app_context():
+        assert ConfigEntry.query.filter_by(key=key).one().value == "m" * MAX_DESCRIPTION_LENGTH != before
+
+
 def test_description_template_is_limited(app, people):
     staff, alice = people["staff"], people["alice"]
     too_long = "d" * (MAX_DESCRIPTION_LENGTH + 1)

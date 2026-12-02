@@ -1,5 +1,6 @@
 import React from "react";
 import { ConfigLinked } from "./config_linked_form";
+import { CharacterCount } from "./character_count";
 
 export function ConfigLinkedText({
   config,
@@ -36,7 +37,15 @@ export function ConfigLinkedText({
               placeholder={placeholder}
               rows={lines}
               maxLength={maxLength}
+              aria-describedby={maxLength ? `${id}-count` : undefined}
             />
+            {maxLength && (
+              <CharacterCount
+                id={`${id}-count`}
+                length={(value || "").length}
+                max={maxLength}
+              />
+            )}
           </div>
           {submitButton}
         </form>
