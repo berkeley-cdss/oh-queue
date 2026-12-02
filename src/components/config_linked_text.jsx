@@ -9,6 +9,7 @@ export function ConfigLinkedText({
   title,
   label,
   optional,
+  maxLength,
 }) {
   const id = React.useId();
   const Input = lines > 1 ? "textarea" : "input";
@@ -34,6 +35,7 @@ export function ConfigLinkedText({
               onChange={onChange}
               placeholder={placeholder}
               rows={lines}
+              maxLength={maxLength}
             />
           </div>
           {submitButton}

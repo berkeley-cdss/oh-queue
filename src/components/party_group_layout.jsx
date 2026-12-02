@@ -22,6 +22,7 @@ import {
   ticketStatus,
   ticketTimeAgo,
 } from "../state";
+import { MAX_TEXT_LENGTH } from "../limits";
 
 export function PartyGroupLayout({ state, loadGroup, socket }) {
   const groupID = +useParams().id;
@@ -204,6 +205,7 @@ export function PartyGroupLayout({ state, loadGroup, socket }) {
                 state={state}
                 ticket={group}
                 description={description}
+                maxLength={MAX_TEXT_LENGTH}
                 prompt="Encourage others to join the group!"
                 placeholder="Hi! Anyone else want to work on this problem with me?"
                 onChange={setDescription}

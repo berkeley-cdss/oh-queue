@@ -3,7 +3,7 @@
 
 import pytest
 
-from oh_queue.models import Assignment, ChatMessage, Group, Location, Ticket, db
+from oh_queue.models import Assignment, ChatMessage, ConfigEntry, Group, Location, Ticket, db
 from oh_queue.views import MAX_DESCRIPTION_LENGTH, MAX_TEXT_LENGTH
 from tests.conftest import COURSE, log_in
 
@@ -121,3 +121,40 @@ def test_huge_requests_are_refused(people):
     form = {**people["ids"], "question": "1", "description": "d" * (1024 * 1024)}
     response = people["alice"].post(f"{COURSE}/api/create", json=form)
     assert response.status_code == 413
+
+
+def test_description_template_is_limited(app, people):
+    staff, alice = people["staff"], people["alice"]
+    too_long = "d" * (MAX_DESCRIPTION_LENGTH + 1)
+    for request in ({"key": "default_description", "value": too_long},
+                    {"keys": ["default_description"], "values": [too_long]}):
+        assert "too long" in warning(api(staff, "update_config", request))
+    with app.app_context():
+        assert ConfigEntry.query.filter_by(key="default_description").one().value == ""
+
+    # One saved before the limit isn't stored for a student who leaves theirs blank.
+    with app.app_context():
+        ConfigEntry.query.filter_by(key="default_description").one().value = too_long
+        db.session.commit()
+    form = {**people["ids"], "question": "1", "description": ""}
+    assert "too long" in warning(api(alice, "create", form))
+    assert ticket_count(app) == 0
+
+
+def test_null_is_refused_where_the_column_needs_text(app, people):
+    alice, staff = people["alice"], people["staff"]
+    redirect = api(alice, "create", {**people["ids"], "question": "1", "description": "bug"})["redirect"]
+    ticket_id = int(redirect.strip("/").split("/")[-1])
+    assert "must be text" in warning(api(alice, "update_ticket", {"id": ticket_id, "question": None}))
+    # A ticket's description may be empty.
+    assert api(alice, "update_ticket", {"id": ticket_id, "description": None})["description"] is None
+
+    api(staff, "update_config", {"key": "party_enabled", "value": "true"})
+    api(alice, "create_group", {**people["ids"], "question": "2"})
+    with app.app_context():
+        group_id = Group.query.one().id
+    assert "must be text" in warning(api(alice, "update_group", {"id": group_id, "description": None}))
+    assert "must be text" in warning(api(staff, "update_assignment", {"id": people["ids"]["assignment_id"], "name": None}))
+    with app.app_context():
+        assert db.session.get(Ticket, ticket_id).question == "1"
+        assert db.session.get(Group, group_id).description

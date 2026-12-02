@@ -563,26 +563,32 @@ MAX_DESCRIPTION_LENGTH = 5000
 MAX_TEXT_LENGTH = 255
 
 # The text fields that can be set on each kind of thing: field -> (what the
-# warning calls it, its longest length).
+# warning calls it, its longest length, whether it may be null).
 TICKET_TEXT = {
-    "question": ("question", MAX_TEXT_LENGTH),
-    "description": ("description", MAX_DESCRIPTION_LENGTH),
+    "question": ("question", MAX_TEXT_LENGTH, False),
+    "description": ("description", MAX_DESCRIPTION_LENGTH, True),
 }
 GROUP_TEXT = {
-    "question": ("question", MAX_TEXT_LENGTH),
-    "description": ("description", MAX_TEXT_LENGTH),
+    "question": ("question", MAX_TEXT_LENGTH, False),
+    "description": ("description", MAX_TEXT_LENGTH, False),
 }
-NAME_TEXT = {"name": ("name", MAX_TEXT_LENGTH)}
-CHAT_TEXT = {"content": ("message", MAX_TEXT_LENGTH)}
+NAME_TEXT = {"name": ("name", MAX_TEXT_LENGTH, False)}
+CHAT_TEXT = {"content": ("message", MAX_TEXT_LENGTH, False)}
+# Filled in for students who leave their description blank, so it has a
+# ticket description's limit.
+CONFIG_TEXT = {"default_description": ("description template", MAX_DESCRIPTION_LENGTH, False)}
 
 
 def text_error(data, fields, **page):
-    """The warning for a field of ``data`` that isn't text or is too long, so
-    it gets a message instead of a 500 from the database, or None. ``page`` is
+    """The warning for a field of ``data`` that isn't text (or is null where
+    its column can't be) or is too long, so it gets a message instead of a 500
+    from the database, or None. Fields not in ``data`` are fine. ``page`` is
     where the warning leaves the user (see page_path)."""
-    for field, (label, limit) in fields.items():
-        value = data.get(field)
-        if value is None:
+    for field, (label, limit, nullable) in fields.items():
+        if field not in data:
+            continue
+        value = data[field]
+        if value is None and nullable:
             continue
         if not isinstance(value, str):
             return socket_error(f"The {label} must be text.", category="warning", **page)
@@ -868,6 +874,10 @@ def create(form):
         .one()
         .value
     )
+    # The default too, in case it was saved before descriptions had a limit.
+    too_long = text_error({"description": description}, TICKET_TEXT)
+    if too_long:
+        return too_long
 
     call_link = form.get("call-link", "")
     doc_link = form.get("doc-link", "")
@@ -1323,6 +1333,9 @@ def update_config(data):
         config = {k: v for k, v in zip(data["keys"], data["values"]) if v is not None}
     elif "key" in data:
         config = {data["key"]: data["value"]}
+    too_long = text_error(config, CONFIG_TEXT)
+    if too_long:
+        return too_long
     if "queue_magic_word_mode" in config:
         if config["queue_magic_word_mode"] == "timed_numeric":
             config["queue_magic_word_data"] = (

@@ -9,6 +9,7 @@ export function DescriptionBox({
   prompt,
   placeholder,
   description,
+  maxLength,
   onChange,
   onSubmit,
 }) {
@@ -33,6 +34,7 @@ export function DescriptionBox({
           value={description || ""}
           onChange={(e) => onChange(e.target.value)}
           rows="5"
+          maxLength={maxLength}
           placeholder={placeholder}
         />
         {description !== ticket.description ? (

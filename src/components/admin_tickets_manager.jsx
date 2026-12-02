@@ -2,6 +2,7 @@ import React from "react";
 import { AdminMagicWordForm } from "./admin_magic_word_form";
 import { ConfigLinkedText } from "./config_linked_text";
 import { ConfigLinkedToggle } from "./config_linked_toggle";
+import { MAX_DESCRIPTION_LENGTH } from "../limits";
 
 export function AdminTicketsManager({ state: { config } }) {
   return (
@@ -67,6 +68,7 @@ export function AdminTicketsManager({ state: { config } }) {
         config={config}
         configKey="default_description"
         lines={10}
+        maxLength={MAX_DESCRIPTION_LENGTH}
         optional
       />
     </React.Fragment>
