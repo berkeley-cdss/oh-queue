@@ -104,6 +104,7 @@ export function RequestForm(props) {
             name="question"
             aria-label="Question"
             placeholder="Question"
+            maxLength={255}
             required
             disabled={disabled}
           />
@@ -199,6 +200,7 @@ export function RequestForm(props) {
               id="description-box"
               className="form-control description-box"
               rows="5"
+              maxLength={5000}
               required
               value={description}
               onChange={(e) => setDescription(e.target.value)}

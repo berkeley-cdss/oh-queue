@@ -106,6 +106,7 @@ export function ChatBox({ currentUser, id, mode, messages }) {
             className="form-control"
             aria-label="Message"
             placeholder="Type a message..."
+            maxLength={255}
             onChange={handleChange}
             value={typed}
           />

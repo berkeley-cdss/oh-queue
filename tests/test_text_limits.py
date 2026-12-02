@@ -1,0 +1,123 @@
+"""Text that's too long, or isn't text, gets a warning instead of being saved
+(or of a 500 from the database), and request bodies are capped at 1 MB."""
+
+import pytest
+
+from oh_queue.models import Assignment, ChatMessage, Group, Location, Ticket, db
+from oh_queue.views import MAX_DESCRIPTION_LENGTH, MAX_TEXT_LENGTH
+from tests.conftest import COURSE, log_in
+
+
+def api(client, name, payload):
+    return client.post(f"{COURSE}/api/{name}", json=payload).get_json()["action"]
+
+
+def warning(response):
+    return " ".join(m["text"] for m in (response or {}).get("messages", []))
+
+
+@pytest.fixture()
+def people(app):
+    staff, alice = app.test_client(), app.test_client()
+    log_in(staff, "ta@example.edu", "TA Person", is_staff=True)
+    log_in(alice, "alice@example.edu", "Alice Student", is_staff=False)
+    with app.app_context():
+        assignment = Assignment(name="Hog", visible=True, course="cs61a")
+        location = Location(name="Cory", visible=True, online=False, link="", course="cs61a")
+        db.session.add_all([assignment, location])
+        db.session.commit()
+        ids = {"assignment_id": assignment.id, "location_id": location.id}
+    api(staff, "update_config", {"key": "party_enabled", "value": "true"})
+    api(staff, "update_config", {"key": "allow_private_party_tickets", "value": "true"})
+    return {"staff": staff, "alice": alice, "ids": ids}
+
+
+def ticket_count(app):
+    with app.app_context():
+        return Ticket.query.count()
+
+
+@pytest.mark.parametrize(
+    "field, value, message",
+    [
+        ("question", "q" * (MAX_TEXT_LENGTH + 1), "too long"),
+        ("description", "d" * (MAX_DESCRIPTION_LENGTH + 1), "too long"),
+        ("question", ["not", "text"], "must be text"),
+        ("description", {"not": "text"}, "must be text"),
+    ],
+)
+def test_create_refuses_bad_text(app, people, field, value, message):
+    form = {**people["ids"], "question": "1", "description": "bug", field: value}
+    assert message in warning(api(people["alice"], "create", form))
+    assert ticket_count(app) == 0
+
+
+def test_create_accepts_text_at_the_limits(app, people):
+    form = {**people["ids"], "question": "q" * MAX_TEXT_LENGTH, "description": "d" * MAX_DESCRIPTION_LENGTH}
+    assert "redirect" in api(people["alice"], "create", form)
+    assert ticket_count(app) == 1
+
+
+def test_update_ticket_refuses_long_description(app, people):
+    redirect = api(people["alice"], "create", {**people["ids"], "question": "1", "description": "bug"})["redirect"]
+    ticket_id = int(redirect.strip("/").split("/")[-1])
+    too_long = "d" * (MAX_DESCRIPTION_LENGTH + 1)
+
+    response = api(people["alice"], "update_ticket", {"id": ticket_id, "description": too_long})
+    assert "too long" in warning(response)
+    # The warning leaves the student on their ticket.
+    assert response["redirect"] == f"/tickets/{ticket_id}/"
+
+    response = api(people["staff"], "update_tickets", [{"id": ticket_id, "description": too_long}])
+    assert "too long" in warning(response)
+    with app.app_context():
+        assert db.session.get(Ticket, ticket_id).description == "bug"
+
+
+def test_groups_refuse_long_text(app, people):
+    long_question = "q" * (MAX_TEXT_LENGTH + 1)
+    assert "too long" in warning(api(people["alice"], "create_group", {**people["ids"], "question": long_question}))
+    with app.app_context():
+        assert Group.query.count() == 0
+
+    api(people["alice"], "create_group", {**people["ids"], "question": "2"})
+    with app.app_context():
+        group_id = Group.query.one().id
+    long_description = "d" * (MAX_TEXT_LENGTH + 1)
+    response = api(people["alice"], "update_group", {"id": group_id, "description": long_description})
+    assert "too long" in warning(response)
+    assert response["redirect"] == f"/groups/{group_id}/"
+    response = api(people["staff"], "update_groups", [{"id": group_id, "question": long_question}])
+    assert "too long" in warning(response)
+    with app.app_context():
+        assert db.session.get(Group, group_id).question == "2"
+
+
+def test_chat_refuses_long_message(app, people):
+    redirect = api(people["alice"], "create", {**people["ids"], "question": "1", "description": "bug"})["redirect"]
+    ticket_id = int(redirect.strip("/").split("/")[-1])
+    message = {"mode": "ticket", "id": ticket_id, "content": "m" * (MAX_TEXT_LENGTH + 1)}
+    assert "too long" in warning(api(people["alice"], "send_chat_message", message))
+    with app.app_context():
+        assert ChatMessage.query.count() == 0
+
+
+def test_names_refuse_long_text(app, people):
+    long_name = "n" * (MAX_TEXT_LENGTH + 1)
+    staff, ids = people["staff"], people["ids"]
+    with app.app_context():
+        locations = Location.query.count()
+    assert "too long" in warning(api(staff, "add_assignment", {"name": long_name}))
+    assert "too long" in warning(api(staff, "add_location", {"name": long_name}))
+    assert "too long" in warning(api(staff, "update_assignment", {"id": ids["assignment_id"], "name": long_name}))
+    assert "too long" in warning(api(staff, "update_location", {"id": ids["location_id"], "name": long_name}))
+    with app.app_context():
+        assert Assignment.query.count() == 1 and Location.query.count() == locations
+        assert db.session.get(Assignment, ids["assignment_id"]).name == "Hog"
+        assert db.session.get(Location, ids["location_id"]).name == "Cory"
+
+
+def test_huge_requests_are_refused(people):
+    form = {**people["ids"], "question": "1", "description": "d" * (1024 * 1024)}
+    response = people["alice"].post(f"{COURSE}/api/create", json=form)
+    assert response.status_code == 413

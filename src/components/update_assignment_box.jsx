@@ -31,6 +31,7 @@ export function UpdateAssignmentBox({ state, elem, onSubmit }) {
           name="question"
           aria-label="Question"
           placeholder="Question"
+          maxLength={255}
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
         />
