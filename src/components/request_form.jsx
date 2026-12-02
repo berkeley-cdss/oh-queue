@@ -3,6 +3,7 @@ import React from "react";
 import Modal from "react-bootstrap/Modal";
 import { app } from "../app_instance";
 import { SelectPicker } from "./select_picker";
+import { CharacterCount } from "./character_count";
 import { MAX_DESCRIPTION_LENGTH, MAX_TEXT_LENGTH } from "../limits";
 
 export function RequestForm(props) {
@@ -202,6 +203,7 @@ export function RequestForm(props) {
               className="form-control description-box"
               rows="5"
               maxLength={MAX_DESCRIPTION_LENGTH}
+              aria-describedby="description-count"
               required
               value={description}
               onChange={(e) => setDescription(e.target.value)}
@@ -209,6 +211,11 @@ export function RequestForm(props) {
                 state.config.default_description ||
                 'It would be helpful if you could describe your issue. For example, "I have a SyntaxError in my ___ function. I\'ve tried using ____ and ____."'
               }
+            />
+            <CharacterCount
+              id="description-count"
+              length={description.length}
+              max={MAX_DESCRIPTION_LENGTH}
             />
           </Modal.Body>
           <Modal.Footer>
