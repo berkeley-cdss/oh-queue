@@ -48,6 +48,9 @@ def test_unknown_settings_are_refused(app, staff, payload):
     ({"keys": ["is_queue_open"], "values": ["false", "true"]}, "Send each setting's key and value."),
     ({"keys": [["is_queue_open"]], "values": ["false"]}, "Setting names must be text."),
     ({"key": ["is_queue_open"], "value": "false"}, "Setting names must be text."),
+    ({"keys": ["is_queue_open"]}, "Send each setting's key and value."),
+    ({"key": "is_queue_open"}, "Send each setting's key and value."),
+    (["is_queue_open", "false"], "Send each setting's key and value."),
 ])
 def test_malformed_requests_are_refused(app, staff, payload, message):
     assert warning(api(staff, "update_config", payload)) == message
@@ -64,7 +67,7 @@ def test_toggles_are_true_or_false(app, staff, value):
 
 
 @pytest.mark.parametrize("value", ["soon", "-1", "1.5", "", " 5", "²", "١", str(MAX_JUGGLING_DELAY + 1),
-                                   "9" * 30])
+                                   "9" * 30, "9" * 5000, "0" * 5000])
 def test_the_juggling_delay_is_a_whole_number_of_minutes(app, staff, value):
     response = api(staff, "update_config", {"key": "juggling_delay", "value": value})
     assert "juggling delay must be a whole number of minutes" in warning(response)
@@ -104,6 +107,20 @@ def test_a_text_magic_word_cant_be_empty(app, staff):
     response = api(staff, "update_config", {"key": "queue_magic_word_data", "value": ""})
     assert warning(response) == "Type the magic word students should use."
     assert setting(app, "queue_magic_word_data") == "oski"
+
+
+def test_a_text_magic_word_isnt_the_last_modes_data(app, staff):
+    # After the time-based mode, the data is its seed, which nobody knows.
+    magic_word_form(staff, "timed_numeric", "")
+    response = api(staff, "update_config", {"key": "queue_magic_word_mode", "value": "text"})
+    assert warning(response) == "Type the magic word students should use."
+    assert setting(app, "queue_magic_word_mode") == "timed_numeric"
+
+
+def test_an_empty_request_changes_nothing(app, staff):
+    response = staff.post(f"{COURSE}/api/update_config", json={})
+    assert response.status_code == 200
+    assert not warning(response.get_json()["action"])
 
 
 def test_the_time_based_magic_words_seed_is_made_by_the_server(app, staff):

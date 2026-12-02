@@ -1362,7 +1362,9 @@ def config_error(config):
     if "juggling_delay" in config:
         delay = config["juggling_delay"]
         # isdecimal, not isdigit: int() refuses some digits, like superscripts.
-        if not (delay.isascii() and delay.isdecimal()) or int(delay) > MAX_JUGGLING_DELAY:
+        # The length first: int() refuses strings of more than 4,300 digits.
+        if (not (delay.isascii() and delay.isdecimal()) or len(delay) > len(str(MAX_JUGGLING_DELAY))
+                or int(delay) > MAX_JUGGLING_DELAY):
             return socket_error(f"The juggling delay must be a whole number of minutes from 0 to "
                                 f"{MAX_JUGGLING_DELAY}.", category="warning")
     mode = config.get("queue_magic_word_mode")
@@ -1375,7 +1377,12 @@ def config_error(config):
             return socket_error("The time-based magic word is made by the queue, so it can't be set.",
                                 category="warning")
     if mode == "text":
-        word = config.get("queue_magic_word_data", config_value("queue_magic_word_data"))
+        if "queue_magic_word_data" in config:
+            word = config["queue_magic_word_data"]
+        else:
+            # The saved data is a word only if the mode was already text: in
+            # the other modes it's a time-based seed, or left over.
+            word = config_value("queue_magic_word_data") if config_value("queue_magic_word_mode") == "text" else ""
         if not word.strip():
             return socket_error("Type the magic word students should use.", category="warning")
     if "party_name" in config and not config["party_name"].strip():
@@ -1385,16 +1392,22 @@ def config_error(config):
 
 @api("update_config")
 @is_staff
-def update_config(data):
+def update_config(data=None):
+    # The api decorator passes nothing for an empty body.
+    data = data or {}
     config = {}
+    if not isinstance(data, dict):
+        return socket_error("Send each setting's key and value.", category="warning")
     if "keys" in data:
-        keys, values = data["keys"], data["values"]
+        keys, values = data["keys"], data.get("values")
         if not isinstance(keys, list) or not isinstance(values, list) or len(keys) != len(values):
             return socket_error("Send each setting's key and value.", category="warning")
         if not all(isinstance(key, str) for key in keys):
             return socket_error("Setting names must be text.", category="warning")
         config = {k: v for k, v in zip(keys, values) if v is not None}
     elif "key" in data:
+        if "value" not in data:
+            return socket_error("Send each setting's key and value.", category="warning")
         if not isinstance(data["key"], str):
             return socket_error("Setting names must be text.", category="warning")
         config = {data["key"]: data["value"]}
