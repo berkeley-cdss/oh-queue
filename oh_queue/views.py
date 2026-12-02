@@ -829,14 +829,9 @@ def check_magic_word(magic_word):
 # Wrong magic words one person may send before they're refused for a while, so
 # a script can't try codes until one works (timed_numeric has 10,000, three of
 # which work at a time). Kept per server instance, like the API key limit.
-# Overridable with the MAGIC_WORD_FAILURE_LIMIT and MAGIC_WORD_FAILURE_WINDOW
-# config values (seconds).
-DEFAULT_MAGIC_WORD_FAILURE_LIMIT = 5
-DEFAULT_MAGIC_WORD_FAILURE_WINDOW = 15 * 60
-app.extensions["magic_word_failures"] = FailureLimiter(
-    app.config.get("MAGIC_WORD_FAILURE_LIMIT", DEFAULT_MAGIC_WORD_FAILURE_LIMIT),
-    app.config.get("MAGIC_WORD_FAILURE_WINDOW", DEFAULT_MAGIC_WORD_FAILURE_WINDOW),
-)
+MAGIC_WORD_FAILURE_LIMIT = 5
+MAGIC_WORD_FAILURE_WINDOW = 15 * 60
+app.extensions["magic_word_failures"] = FailureLimiter(MAGIC_WORD_FAILURE_LIMIT, MAGIC_WORD_FAILURE_WINDOW)
 
 
 def wait_text(seconds):
@@ -888,8 +883,12 @@ def create(form):
     if retry_after:
         return socket_error(f"Too many wrong magic words. Try again in {wait_text(retry_after)}.",
                             category="warning")
-    if not check_magic_word(form.get("magic_word")):
-        failures.record(str(current_user.id))
+    magic_word = form.get("magic_word")
+    if not check_magic_word(magic_word):
+        # No magic word isn't a guess: a page opened before staff turned the
+        # magic word on has nowhere to type one.
+        if magic_word:
+            failures.record(str(current_user.id))
         return socket_error("Invalid magic_word", category="warning")
     my_ticket = Ticket.for_user(current_user)
     if my_ticket:

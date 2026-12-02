@@ -5,7 +5,7 @@ import time
 import pytest
 
 from oh_queue.models import Assignment, Location, Ticket, db
-from oh_queue.views import DEFAULT_MAGIC_WORD_FAILURE_LIMIT, DEFAULT_MAGIC_WORD_FAILURE_WINDOW, wait_text
+from oh_queue.views import MAGIC_WORD_FAILURE_LIMIT, MAGIC_WORD_FAILURE_WINDOW, wait_text
 from tests.conftest import COURSE, log_in
 
 
@@ -38,40 +38,53 @@ def create(people, who, magic_word):
     return api(people[who], "create", {**people["ids"], "magic_word": magic_word})
 
 
+def created(response):
+    """Whether create made the ticket: refusals also redirect, but with a message."""
+    return "redirect" in response and not warning(response)
+
+
 def tickets(app):
     with app.app_context():
         return Ticket.query.count()
 
 
 def test_wrong_magic_words_are_limited(app, people):
-    for _ in range(DEFAULT_MAGIC_WORD_FAILURE_LIMIT):
+    for _ in range(MAGIC_WORD_FAILURE_LIMIT):
         assert warning(create(people, "alice", "wrong")) == "Invalid magic_word"
     # Even the right word is refused until the oldest wrong one is 15 minutes old.
     assert warning(create(people, "alice", "oski")) == "Too many wrong magic words. Try again in 15 minutes."
     assert tickets(app) == 0
     # Other students aren't held up.
-    assert "redirect" in create(people, "bob", "oski")
+    assert created(create(people, "bob", "oski"))
     assert tickets(app) == 1
 
 
 def test_people_can_try_again_after_the_window(app, people, monkeypatch):
-    for _ in range(DEFAULT_MAGIC_WORD_FAILURE_LIMIT):
+    for _ in range(MAGIC_WORD_FAILURE_LIMIT):
         create(people, "alice", "wrong")
-    later = time.monotonic() + DEFAULT_MAGIC_WORD_FAILURE_WINDOW + 1
+    later = time.monotonic() + MAGIC_WORD_FAILURE_WINDOW + 1
     monkeypatch.setattr(time, "monotonic", lambda: later)
-    assert "redirect" in create(people, "alice", "oski")
+    assert created(create(people, "alice", "oski"))
+    assert tickets(app) == 1
 
 
 def test_the_right_magic_word_works_until_the_limit(app, people):
-    for _ in range(DEFAULT_MAGIC_WORD_FAILURE_LIMIT - 1):
+    for _ in range(MAGIC_WORD_FAILURE_LIMIT - 1):
         create(people, "alice", "wrong")
-    assert "redirect" in create(people, "alice", "oski")
+    assert created(create(people, "alice", "oski"))
     assert tickets(app) == 1
+
+
+@pytest.mark.parametrize("missing", [None, ""])
+def test_no_magic_word_isnt_counted(app, people, missing):
+    for _ in range(MAGIC_WORD_FAILURE_LIMIT + 1):
+        assert warning(create(people, "alice", missing)) == "Invalid magic_word"
+    assert created(create(people, "alice", "oski"))
 
 
 def test_timed_numeric_codes_are_limited(app, people):
     api(people["staff"], "update_config", {"key": "queue_magic_word_mode", "value": "timed_numeric"})
-    for _ in range(DEFAULT_MAGIC_WORD_FAILURE_LIMIT):
+    for _ in range(MAGIC_WORD_FAILURE_LIMIT):
         # Never one of the codes, which are all digits.
         assert warning(create(people, "alice", "wrong")) == "Invalid magic_word"
     assert "Too many wrong magic words" in warning(create(people, "alice", "wrong"))
