@@ -581,7 +581,20 @@ CONFIG_TEXT = {
     "default_description": ("description template", MAX_DESCRIPTION_LENGTH, False),
     "welcome": ("welcome message", MAX_DESCRIPTION_LENGTH, False),
     "ticket_prompt": ("ticket prompt", MAX_DESCRIPTION_LENGTH, False),
+    "party_name": ("party name", MAX_TEXT_LENGTH, False),
+    "queue_magic_word_data": ("magic word", MAX_TEXT_LENGTH, False),
 }
+# Settings that are on or off.
+CONFIG_TOGGLES = {
+    "is_queue_open", "description_required", "online_active", "students_set_online_link",
+    "students_set_online_doc", "party_enabled", "allow_private_party_tickets", "show_presence",
+    "enable_shuffle", "send_ticket_notifications",
+}
+MAGIC_WORD_MODES = {"none", "text", "timed_numeric"}
+# The longest juggling delay, in minutes: a day. The form's copy is in src/limits.ts.
+MAX_JUGGLING_DELAY = 24 * 60
+# Every setting update_config changes; init_config makes them all.
+CONFIG_KEYS = set(CONFIG_TEXT) | CONFIG_TOGGLES | {"queue_magic_word_mode", "juggling_delay"}
 
 
 def text_error(data, fields, **page):
@@ -1330,24 +1343,69 @@ def update_location(data):
     return location_json(location)
 
 
+def config_value(key):
+    return ConfigEntry.query.filter_by(course=get_course(), key=key).one().value
+
+
+def config_error(config):
+    """The warning for settings that aren't valid, which would break the
+    course's queue until fixed, or None."""
+    unknown = sorted(key for key in config if key not in CONFIG_KEYS)
+    if unknown:
+        return socket_error(f"There's no setting called {unknown[0]!r}.", category="warning")
+    too_long = text_error(config, CONFIG_TEXT)
+    if too_long:
+        return too_long
+    for key in CONFIG_TOGGLES & config.keys():
+        if config[key] not in ("true", "false"):
+            return socket_error(f"The {key} setting must be true or false.", category="warning")
+    if "juggling_delay" in config:
+        delay = config["juggling_delay"]
+        # isdecimal, not isdigit: int() refuses some digits, like superscripts.
+        if not (delay.isascii() and delay.isdecimal()) or int(delay) > MAX_JUGGLING_DELAY:
+            return socket_error(f"The juggling delay must be a whole number of minutes from 0 to "
+                                f"{MAX_JUGGLING_DELAY}.", category="warning")
+    mode = config.get("queue_magic_word_mode")
+    if mode is not None and mode not in MAGIC_WORD_MODES:
+        return socket_error("The magic word must be none, text or timed_numeric.", category="warning")
+    if mode is None and "queue_magic_word_data" in config:
+        mode = config_value("queue_magic_word_mode")
+        if mode == "timed_numeric":
+            # The data is the time-based code's seed, which the server makes.
+            return socket_error("The time-based magic word is made by the queue, so it can't be set.",
+                                category="warning")
+    if mode == "text":
+        word = config.get("queue_magic_word_data", config_value("queue_magic_word_data"))
+        if not word.strip():
+            return socket_error("Type the magic word students should use.", category="warning")
+    if "party_name" in config and not config["party_name"].strip():
+        return socket_error("The party name can't be empty.", category="warning")
+    return None
+
+
 @api("update_config")
 @is_staff
 def update_config(data):
     config = {}
     if "keys" in data:
-        config = {k: v for k, v in zip(data["keys"], data["values"]) if v is not None}
+        keys, values = data["keys"], data["values"]
+        if not isinstance(keys, list) or not isinstance(values, list) or len(keys) != len(values):
+            return socket_error("Send each setting's key and value.", category="warning")
+        if not all(isinstance(key, str) for key in keys):
+            return socket_error("Setting names must be text.", category="warning")
+        config = {k: v for k, v in zip(keys, values) if v is not None}
     elif "key" in data:
+        if not isinstance(data["key"], str):
+            return socket_error("Setting names must be text.", category="warning")
         config = {data["key"]: data["value"]}
     if not all(isinstance(value, str) for value in config.values()):
         return socket_error("Settings must be text.", category="warning")
-    too_long = text_error(config, CONFIG_TEXT)
-    if too_long:
-        return too_long
-    if "queue_magic_word_mode" in config:
-        if config["queue_magic_word_mode"] == "timed_numeric":
-            config["queue_magic_word_data"] = (
-                format(random.randrange(2**64), "x") + ":60:0:9999"
-            )
+    error = config_error(config)
+    if error:
+        return error
+    if config.get("queue_magic_word_mode") == "timed_numeric":
+        # Whatever the form sent (it shows the current code) is replaced by a new seed.
+        config["queue_magic_word_data"] = format(random.randrange(2**64), "x") + ":60:0:9999"
     for key, value in config.items():
         entry = ConfigEntry.query.filter_by(key=key, course=get_course()).one()
         entry.value = value

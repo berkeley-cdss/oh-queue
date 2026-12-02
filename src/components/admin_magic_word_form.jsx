@@ -1,6 +1,7 @@
 import React from "react";
 import { app } from "../app_instance";
 import { ConfigLinked } from "./config_linked_form";
+import { MAX_TEXT_LENGTH } from "../limits";
 
 export function AdminMagicWordForm({ config }) {
   const [, setKey] = React.useState(0);
@@ -81,6 +82,7 @@ export function InnerAdminMagicWordForm({
           value={data}
           onChange={onDataChange}
           required="required"
+          maxLength={MAX_TEXT_LENGTH}
         />
       </div>,
     );

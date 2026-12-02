@@ -2,6 +2,7 @@ import React from "react";
 import { AdminOptionsManager } from "./admin_options_manager";
 import { ConfigLinkedText } from "./config_linked_text";
 import { ConfigLinkedToggle } from "./config_linked_toggle";
+import { MAX_TEXT_LENGTH } from "../limits";
 
 export function AdminPartyManager({ state }) {
   return (
@@ -14,6 +15,7 @@ export function AdminPartyManager({ state }) {
               config={state.config}
               configKey="party_name"
               label="Name of the party queue"
+              maxLength={MAX_TEXT_LENGTH}
             />
           </td>
         </tr>
