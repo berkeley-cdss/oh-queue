@@ -48,8 +48,13 @@ def test_the_course_pages_inline_script_has_this_responses_nonce(client, manifes
     assert nonces[0] != nonces[1]
 
 
-def test_pages_without_inline_scripts_have_no_nonce(client):
+def test_pages_without_inline_scripts_have_no_nonce(client, manifest):  # noqa: F811
     assert policy(client.get("/"))["script-src"] == ["'self'"]
+    # Not even after a page with one, in the same app context.
+    log_in(client)
+    with client.application.app_context():
+        assert "'nonce-" in " ".join(policy(client.get(COURSE + "/"))["script-src"])
+        assert policy(client.get("/"))["script-src"] == ["'self'"]
 
 
 def test_images_may_come_from_https_for_staff_markdown(client):

@@ -18,26 +18,29 @@
 import secrets
 
 import flask
-from flask import current_app, g
+from flask import current_app, request
 
 from oh_queue.vite import dev_server
 
 HSTS_MAX_AGE = 365 * 24 * 60 * 60
+NONCE_KEY = "oh_queue.csp_nonce"
 
 
 def csp_nonce() -> str:
-    """This response's nonce for inline scripts, made the first time it's asked for."""
-    if "csp_nonce" not in g:
-        g.csp_nonce = secrets.token_urlsafe(16)
-    return g.csp_nonce
+    """This response's nonce for inline scripts, made the first time it's asked
+    for. Kept on the request, not in g, which requests share when an app
+    context is already pushed."""
+    if NONCE_KEY not in request.environ:
+        request.environ[NONCE_KEY] = secrets.token_urlsafe(16)
+    return request.environ[NONCE_KEY]
 
 
 def content_security_policy() -> str:
     server = dev_server()
     extra = f" {server}" if server else ""
     script_src = "'self'" + extra
-    if "csp_nonce" in g:
-        script_src += f" 'nonce-{g.csp_nonce}'"
+    if NONCE_KEY in request.environ:
+        script_src += f" 'nonce-{request.environ[NONCE_KEY]}'"
     directives = {
         "default-src": "'self'",
         "script-src": script_src,
