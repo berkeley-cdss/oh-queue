@@ -2,6 +2,7 @@ import datetime
 import enum
 import functools
 import inspect
+import math
 import random
 import re
 import time
@@ -11,7 +12,7 @@ from urllib.parse import urlparse
 from flask import Blueprint, abort, g, jsonify, render_template, request, url_for
 from flask_login import current_user
 from oh_queue import app, db
-from oh_queue.api_keys import audit_log, authenticate, create_key, record_use, refuse_request
+from oh_queue.api_keys import FailureLimiter, audit_log, authenticate, create_key, record_use, refuse_request
 from oh_queue.login import forget_expired_sign_in
 from oh_queue.models import (
     ApiKey,
@@ -825,6 +826,27 @@ def check_magic_word(magic_word):
     return get_magic_word(mode, data) == magic_word
 
 
+# Wrong magic words one person may send before they're refused for a while, so
+# a script can't try codes until one works (timed_numeric has 10,000, three of
+# which work at a time). Kept per server instance, like the API key limit.
+# Overridable with the MAGIC_WORD_FAILURE_LIMIT and MAGIC_WORD_FAILURE_WINDOW
+# config values (seconds).
+DEFAULT_MAGIC_WORD_FAILURE_LIMIT = 5
+DEFAULT_MAGIC_WORD_FAILURE_WINDOW = 15 * 60
+app.extensions["magic_word_failures"] = FailureLimiter(
+    app.config.get("MAGIC_WORD_FAILURE_LIMIT", DEFAULT_MAGIC_WORD_FAILURE_LIMIT),
+    app.config.get("MAGIC_WORD_FAILURE_WINDOW", DEFAULT_MAGIC_WORD_FAILURE_WINDOW),
+)
+
+
+def wait_text(seconds):
+    """How long to wait, for a person: "45 seconds", "1 minute", "12 minutes"."""
+    if seconds < 60:
+        return f"{seconds} second{'' if seconds == 1 else 's'}"
+    minutes = math.ceil(seconds / 60)
+    return f"{minutes} minute{'' if minutes == 1 else 's'}"
+
+
 @api("refresh_magic_word")
 @is_staff
 def refresh_magic_word():
@@ -859,7 +881,15 @@ def create(form):
     )
     if not is_open or (party_enabled and not private_party_tickets_allowed):
         return socket_error("The queue is closed", category="warning")
+    # Checked before the magic word, so a limited person can't keep guessing.
+    # Per user, not per course, so being in several courses doesn't give more tries.
+    failures = app.extensions["magic_word_failures"]
+    retry_after = failures.retry_after(str(current_user.id))
+    if retry_after:
+        return socket_error(f"Too many wrong magic words. Try again in {wait_text(retry_after)}.",
+                            category="warning")
     if not check_magic_word(form.get("magic_word")):
+        failures.record(str(current_user.id))
         return socket_error("Invalid magic_word", category="warning")
     my_ticket = Ticket.for_user(current_user)
     if my_ticket:
