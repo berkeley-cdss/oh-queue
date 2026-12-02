@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import classNames from "classnames";
 import { Trash } from "react-bootstrap-icons";
-import Swal from "sweetalert2";
+import Swal from "sweetalert2/dist/sweetalert2.esm.js";
 import { app } from "../app_instance";
 import {
   getMyTicket,

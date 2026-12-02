@@ -1,0 +1,68 @@
+"""Security headers on every response.
+
+- Content-Security-Policy: scripts, styles, fonts and requests come only from
+  the site itself, so text that slipped past React's escaping couldn't run a
+  script or send data elsewhere. The course page's one inline script carries a
+  nonce made for each response. Images may also come from any https address,
+  since course staff's markdown (the welcome message and ticket prompt) can
+  show them. frame-ancestors 'none' stops other sites from framing the queue.
+  In development, Vite's dev server (VITE_DEV_SERVER) may serve scripts,
+  styles, fonts and images, and its hot reload connects back to it.
+- X-Content-Type-Options: nosniff, so browsers go by each response's type.
+- Referrer-Policy: other sites are told only the queue's address, not which
+  page (a ticket's, say) a link was followed from.
+- Strict-Transport-Security, outside development: browsers that have seen the
+  site use https for it from then on.
+"""
+
+import secrets
+
+import flask
+from flask import current_app, g
+
+from oh_queue.vite import dev_server
+
+HSTS_MAX_AGE = 365 * 24 * 60 * 60
+
+
+def csp_nonce() -> str:
+    """This response's nonce for inline scripts, made the first time it's asked for."""
+    if "csp_nonce" not in g:
+        g.csp_nonce = secrets.token_urlsafe(16)
+    return g.csp_nonce
+
+
+def content_security_policy() -> str:
+    server = dev_server()
+    extra = f" {server}" if server else ""
+    script_src = "'self'" + extra
+    if "csp_nonce" in g:
+        script_src += f" 'nonce-{g.csp_nonce}'"
+    directives = {
+        "default-src": "'self'",
+        "script-src": script_src,
+        # Vite's dev server adds the app's styles as <style> elements.
+        "style-src": "'self'" + (f"{extra} 'unsafe-inline'" if server else ""),
+        "img-src": "'self' data: https:" + extra,
+        "font-src": "'self'" + extra,
+        # Its hot reload connects to it by websocket.
+        "connect-src": "'self'" + (f"{extra} {server.replace('http', 'ws', 1)}" if server else ""),
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "form-action": "'self'",
+        "frame-ancestors": "'none'",
+    }
+    return "; ".join(f"{name} {value}" for name, value in directives.items())
+
+
+def add_security_headers(app: flask.Flask):
+    app.jinja_env.globals["csp_nonce"] = csp_nonce
+
+    @app.after_request
+    def security_headers(response):
+        response.headers["Content-Security-Policy"] = content_security_policy()
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        if current_app.config["ENV"] != "dev":
+            response.headers["Strict-Transport-Security"] = f"max-age={HSTS_MAX_AGE}; includeSubDomains"
+        return response

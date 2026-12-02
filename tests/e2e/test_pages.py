@@ -385,3 +385,32 @@ def test_admin_makes_an_api_key_a_script_can_use(site, app):
         body = json.load(response)
     assert body["success"] and [a["name"] for a in body["data"]] == ["Hog"]
     assert site.console_errors() == []
+
+
+def test_leaving_a_group_with_your_ticket_asks_first(site, app):
+    # The dialog is sweetalert2's, whose styles must come from the bundle: the
+    # Content-Security-Policy refuses the <style> element it would add itself.
+    site.log_in(STUDENT)
+    site.visit(COURSE + "/")
+    with app.app_context():
+        ConfigEntry.query.filter_by(course="cs61a", key="party_enabled").one().value = "true"
+        student = User.query.filter_by(email=STUDENT.email).one()
+        group = Group(question="3", description="", assignment_id=1, location_id=1, course="cs61a",
+                      group_status=GroupStatus.active)
+        ticket = Ticket(user=student, status=TicketStatus.pending, question="3", description="",
+                        assignment_id=1, location_id=1, course="cs61a")
+        db.session.add_all([group, ticket])
+        db.session.flush()
+        db.session.add(GroupAttendance(group_id=group.id, user_id=student.id, course="cs61a",
+                                       group_attendance_status=GroupAttendanceStatus.present))
+        group.ticket_id = ticket.id
+        db.session.commit()
+        group_id = group.id
+    site.visit(f"{COURSE}/groups/{group_id}")
+    site.button("Leave Group").click()
+    site.wait(lambda: "Are you sure?" in site.text())
+    site.button("Cancel").click()
+    site.wait(lambda: "Are you sure?" not in site.text())
+    with app.app_context():
+        assert GroupAttendance.query.one().group_attendance_status == GroupAttendanceStatus.present
+    assert site.console_errors() == []
