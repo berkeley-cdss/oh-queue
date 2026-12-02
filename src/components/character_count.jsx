@@ -7,13 +7,16 @@ const SHOW_FROM = 0.8;
  * cuts off pasted text past maxLength without saying so, so this is how
  * people find out. The text box should name it in aria-describedby. */
 export function CharacterCount({ id, length, max }) {
-  const near = length >= max * SHOW_FROM;
+  // Nothing until then, not an empty line taking up space (an
+  // aria-describedby naming an id that isn't there is ignored).
+  if (length < max * SHOW_FROM) {
+    return null;
+  }
   const full = length >= max;
   return (
     <div id={id} className={classNames("form-text", { "text-danger": full })}>
-      {near &&
-        `${length.toLocaleString()} / ${max.toLocaleString()} characters` +
-          (full ? ". Anything longer is cut off." : "")}
+      {`${length.toLocaleString()} / ${max.toLocaleString()} characters` +
+        (full ? ". Anything longer is cut off." : "")}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { SendFill } from "react-bootstrap-icons";
 import { app } from "../app_instance";
 import { notifyUser } from "../common";
 import { MAX_TEXT_LENGTH } from "../limits";
+import { CharacterCount } from "./character_count";
 
 export function ChatBox({ currentUser, id, mode, messages }) {
   const [typed, setTyped] = React.useState("");
@@ -113,6 +114,7 @@ export function ChatBox({ currentUser, id, mode, messages }) {
             aria-label="Message"
             placeholder="Type a message..."
             maxLength={MAX_TEXT_LENGTH}
+            aria-describedby={`chat-${mode}-${id}-count`}
             onChange={handleChange}
             value={typed}
           />
@@ -124,6 +126,11 @@ export function ChatBox({ currentUser, id, mode, messages }) {
             <SendFill aria-hidden="true" />
           </button>
         </form>
+        <CharacterCount
+          id={`chat-${mode}-${id}-count`}
+          length={typed.length}
+          max={MAX_TEXT_LENGTH}
+        />
       </div>
     </section>
   );
