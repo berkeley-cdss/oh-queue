@@ -8,7 +8,7 @@ import time
 from operator import or_
 from urllib.parse import urlparse
 
-from flask import Blueprint, g, jsonify, render_template, request, url_for
+from flask import Blueprint, abort, g, jsonify, render_template, request, url_for
 from flask_login import current_user
 from oh_queue import app, db
 from oh_queue.api_keys import audit_log, authenticate, create_key, record_use, refuse_request
@@ -124,14 +124,83 @@ def assignment_json(assignment):
     return {"id": assignment.id, "name": assignment.name, "visible": assignment.visible}
 
 
-def location_json(location):
+def location_json(location, show_link=True):
     return {
         "id": location.id,
         "name": location.name,
         "visible": location.visible,
         "online": location.online,
-        "link": location.link,
+        # Usually the room's meeting link (see can_see_location_links).
+        "link": location.link if show_link else "",
     }
+
+
+def group_location_ids(group):
+    """The locations whose links a group's members see: the group's own, and
+    its live ticket's, which staff can move separately."""
+    ids = {group.location_id}
+    if group.ticket and group.ticket.status in active_statuses:
+        ids.add(group.ticket.location_id)
+    return ids
+
+
+def own_location_ids():
+    """The locations of the current user's live tickets and group, whose links
+    they keep seeing after staff hide the location."""
+    tickets = Ticket.query.filter(
+        Ticket.course == get_course(),
+        Ticket.user_id == current_user.id,
+        Ticket.status.in_(active_statuses),
+    )
+    ids = {ticket.location_id for ticket in tickets}
+    attendances = GroupAttendance.query.filter_by(
+        user_id=current_user.id,
+        course=get_course(),
+        group_attendance_status=GroupAttendanceStatus.present,
+    ).options(joinedload(GroupAttendance.group).joinedload(Group.ticket))
+    for attendance in attendances:
+        # Older data can leave someone present in a closed group.
+        if attendance.group.group_status == GroupStatus.active:
+            ids |= group_location_ids(attendance.group)
+    return ids
+
+
+def can_see_location_links():
+    """Which locations' links the current user may see, as a function of the
+    location: staff see every link; students see visible locations' links and
+    their own tickets' and group's; signed-out visitors see none."""
+    if not current_user.is_authenticated:
+        return lambda location: False
+    if current_user.is_staff:
+        return lambda location: True
+    own = own_location_ids()
+    return lambda location: location.visible or location.id in own
+
+
+def usable_location(location_id, current_id=None):
+    """The course's location with this id, if the current user may put a ticket
+    or group there, or join a group there: staff anywhere, students only in
+    visible locations or the one it's already in, so they can't reach a hidden
+    location's link (own_location_ids)."""
+    location = Location.query.filter_by(course=get_course(), id=location_id).one_or_none()
+    if location and not (current_user.is_staff or location.visible or location.id == current_id):
+        return None
+    return location
+
+
+def refused_location(data, current_id):
+    """The warning for an update moving a ticket or group to a location the
+    current user can't use, or None."""
+    if "location_id" in data and usable_location(data["location_id"], current_id) is None:
+        return socket_error("Unknown location (id: {})".format(data["location_id"]), category="warning")
+    return None
+
+
+def updated_location(location_id, current_id):
+    location = usable_location(location_id, current_id)
+    if location is None:
+        abort(400, "Unknown location (id: {})".format(location_id))
+    return location
 
 
 def get_online_location():
@@ -281,11 +350,14 @@ def emit_state(attrs, entity=None):
             assignment_json(assignment) for assignment in assignments
         ]
     if "locations" in attrs:
+        # First: it commits, which would make each location below load again.
+        online_location = get_online_location()
         locations = Location.query.filter(
             Location.course == get_course(), Location.name != "Online"
         ).all()
-        state["locations"] = [location_json(location) for location in locations]
-        state["locations"].append(location_json(get_online_location()))
+        locations.append(online_location)
+        can_see_link = can_see_location_links()
+        state["locations"] = [location_json(location, can_see_link(location)) for location in locations]
     if "config" in attrs:
         state["config"] = config_json()
     if "groups" in attrs:
@@ -755,9 +827,7 @@ def create(form):
     call_link = form.get("call-link", "")
     doc_link = form.get("doc-link", "")
 
-    location = Location.query.filter_by(
-        course=get_course(), id=location_id
-    ).one_or_none()
+    location = usable_location(location_id)
     if not location:
         return socket_error(
             "Unknown location (id: {})".format(location_id), category="warning"
@@ -1078,9 +1148,7 @@ def apply_ticket_update(data, ticket=None):
     if "description" in data:
         ticket.description = data["description"]
     if "location_id" in data:
-        ticket.location = Location.query.filter_by(
-            course=get_course(), id=data["location_id"]
-        ).one()
+        ticket.location = updated_location(data["location_id"], ticket.location_id)
     if "assignment_id" in data:
         ticket.assignment = Assignment.query.filter_by(
             course=get_course(), id=data["assignment_id"]
@@ -1095,6 +1163,9 @@ def apply_ticket_update(data, ticket=None):
 @api("update_ticket")
 @requires_ticket_access
 def update_ticket(data, ticket):
+    refused = refused_location(data, ticket.location_id)
+    if refused:
+        return refused
     apply_ticket_update(data, ticket)
     db.session.commit()
     emit_event(ticket, TicketEventType.update)
@@ -1380,9 +1451,7 @@ def create_group(form):
     call_link = form.get("call-link", "")
     doc_link = form.get("doc-link", "")
 
-    location = Location.query.filter_by(
-        course=get_course(), id=location_id
-    ).one_or_none()
+    location = usable_location(location_id)
     if not location:
         return socket_error(
             "Unknown location (id: {})".format(location_id), category="warning"
@@ -1454,6 +1523,9 @@ def join_group(group_id):
     group = Group.query.filter_by(
         id=group_id, course=get_course(), group_status=GroupStatus.active
     ).one()
+    # Joining gives the links of the group's locations (own_location_ids).
+    if not is_member_of(group) and not all(map(usable_location, group_location_ids(group))):
+        return socket_error("That group's location is closed, so it can't be joined.", category="warning")
     leave_current_groups()
     attendance = GroupAttendance(
         group=group,
@@ -1492,14 +1564,15 @@ def apply_group_update(data, group=None):
     if "question" in data:
         group.question = data["question"]
     if "location_id" in data:
-        group.location = Location.query.filter_by(
-            course=get_course(), id=data["location_id"]
-        ).one()
+        group.location = updated_location(data["location_id"], group.location_id)
 
 
 @api("update_group")
 @requires_group_access
 def update_group(data, group):
+    refused = refused_location(data, group.location_id)
+    if refused:
+        return refused
     apply_group_update(data, group)
     db.session.commit()
     emit_group_event(group, "update_group")
