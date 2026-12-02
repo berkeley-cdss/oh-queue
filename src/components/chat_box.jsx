@@ -3,6 +3,7 @@ import React from "react";
 import { SendFill } from "react-bootstrap-icons";
 import { app } from "../app_instance";
 import { notifyUser } from "../common";
+import { MAX_TEXT_LENGTH } from "../limits";
 
 export function ChatBox({ currentUser, id, mode, messages }) {
   const [typed, setTyped] = React.useState("");
@@ -106,7 +107,7 @@ export function ChatBox({ currentUser, id, mode, messages }) {
             className="form-control"
             aria-label="Message"
             placeholder="Type a message..."
-            maxLength={255}
+            maxLength={MAX_TEXT_LENGTH}
             onChange={handleChange}
             value={typed}
           />

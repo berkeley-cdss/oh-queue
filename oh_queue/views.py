@@ -555,7 +555,8 @@ def socket_error(message, category="danger", ticket_id=None, group_id=None):
 
 # The longest a ticket's description may be. Every ticket's description goes to
 # each staff member whenever their queue refreshes, so one huge description
-# would slow the queue down for the whole course.
+# would slow the queue down for the whole course. The forms' copies of these
+# limits are in src/limits.ts.
 MAX_DESCRIPTION_LENGTH = 5000
 # The length of the other text columns: questions, a group's description, chat
 # messages, and the names of assignments and locations.

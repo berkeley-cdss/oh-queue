@@ -3,6 +3,7 @@ import React from "react";
 import Modal from "react-bootstrap/Modal";
 import { app } from "../app_instance";
 import { SelectPicker } from "./select_picker";
+import { MAX_DESCRIPTION_LENGTH, MAX_TEXT_LENGTH } from "../limits";
 
 export function RequestForm(props) {
   let state = props.state;
@@ -104,7 +105,7 @@ export function RequestForm(props) {
             name="question"
             aria-label="Question"
             placeholder="Question"
-            maxLength={255}
+            maxLength={MAX_TEXT_LENGTH}
             required
             disabled={disabled}
           />
@@ -200,7 +201,7 @@ export function RequestForm(props) {
               id="description-box"
               className="form-control description-box"
               rows="5"
-              maxLength={5000}
+              maxLength={MAX_DESCRIPTION_LENGTH}
               required
               value={description}
               onChange={(e) => setDescription(e.target.value)}
