@@ -63,6 +63,13 @@ def app():
 
 
 @pytest.fixture()
+def jobs_secret(app, monkeypatch):
+    """Set JOBS_SECRET; returns the headers that run a job with it."""
+    monkeypatch.setitem(app.config, "JOBS_SECRET", "jobs-secret")
+    return {"Authorization": "Bearer jobs-secret"}
+
+
+@pytest.fixture()
 def app_context(app):
     """For tests that call the app's code directly, not through requests."""
     with app.app_context():

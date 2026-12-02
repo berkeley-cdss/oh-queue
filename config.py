@@ -110,5 +110,9 @@ TRUSTED_PROXY_HOPS = int(os.getenv("TRUSTED_PROXY_HOPS") or 0)
 if TRUSTED_PROXY_HOPS < 0:
     raise RuntimeError(f"TRUSTED_PROXY_HOPS must be 0 or more, not {TRUSTED_PROXY_HOPS}")
 
+# What the scheduler sends to run the jobs at /jobs/<name> (oh_queue/jobs.py),
+# as "Authorization: Bearer <secret>". Without it, no job runs.
+JOBS_SECRET = os.getenv("JOBS_SECRET") or None
+
 HOST = os.getenv("HOST", "127.0.0.1")
 PORT = int(os.getenv("PORT", "3000"))

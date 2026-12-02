@@ -249,7 +249,7 @@ def make_group(app, course, *members):
         return group.id
 
 
-def test_groups_close_once_everyone_in_them_has_left_the_course_s_queue(app, two_courses):
+def test_groups_close_once_everyone_in_them_has_left_the_course_s_queue(app, two_courses, jobs_secret):
     student = app.test_client()
     canvas_sign_in(student, "student@example.edu", {"101": role(is_student=True), "202": role(is_student=True)})
     connect(student, COURSE)
@@ -261,7 +261,7 @@ def test_groups_close_once_everyone_in_them_has_left_the_course_s_queue(app, two
                               time=utcnow() - datetime.timedelta(minutes=4))
         db.session.add(heartbeat)
         db.session.commit()
-    assert student.post("/jobs/clear_inactive_groups").status_code == 200
+    assert student.post("/jobs/clear_inactive_groups", headers=jobs_secret).status_code == 200
     with app.app_context():
         assert db.session.get(Group, open_here).group_status == GroupStatus.active
         assert db.session.get(Group, open_elsewhere).group_status == GroupStatus.resolved

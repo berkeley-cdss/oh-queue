@@ -112,9 +112,9 @@ def test_removed_endpoints(client, path):
     assert client.post(path, json={}).status_code in (404, 405)
 
 
-def test_clear_inactive_groups_job_runs(client):
+def test_clear_inactive_groups_job_runs(client, jobs_secret):
     client.get(COURSE + "/")
-    assert client.post("/jobs/clear_inactive_groups").status_code == 200
+    assert client.post("/jobs/clear_inactive_groups", headers=jobs_secret).status_code == 200
 
 
 def make_ticket(client):
