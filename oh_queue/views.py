@@ -747,8 +747,9 @@ def close_abandoned_groups():
         _abandoned_groups_checked[course] = now
     cutoff = utcnow() - ABANDONED_GROUP_AGE
     recent = {user.id for user in Heartbeat.recent(course, cutoff)}
+    # A group with no creation time (copied from the old sites) counts as old.
     groups = Group.query.filter(Group.course == course, Group.group_status == GroupStatus.active,
-                                Group.created < cutoff)
+                                or_(Group.created.is_(None), Group.created < cutoff))
     for group in groups:
         if not any(attendance.group_attendance_status == GroupAttendanceStatus.present
                    and attendance.user_id in recent for attendance in group.attendees):

@@ -428,7 +428,10 @@ GroupStatus = enum.Enum("GroupStatus", "active resolved")
 class Group(db.Model):
     __tablename__ = "group"
     id = db.Column(db.Integer, primary_key=True)
-    created = db.Column(db.DateTime, default=db.func.now(), index=True)
+    # Made here with utcnow, not by the database, so it's on the same clock as
+    # the heartbeats it's compared with (views.close_abandoned_groups) whatever
+    # the database's time zone.
+    created = db.Column(db.DateTime, default=utcnow, index=True)
 
     question = db.Column(db.String(255), nullable=False)
     description = db.Column(db.String(255), nullable=False, default="")

@@ -288,6 +288,28 @@ def test_groups_close_once_nobody_in_them_has_had_the_queue_open_for_an_hour(app
     assert group_status(app, elsewhere) == GroupStatus.active
 
 
+def test_groups_with_no_creation_time_can_be_closed(app):
+    student = app.test_client()
+    log_in(student, "student@example.edu", is_staff=False)
+    group_id = make_group(app, "cs61a", "student@example.edu")
+    with app.app_context():
+        db.session.get(Group, group_id).created = None
+        db.session.commit()
+    set_heartbeat(app, "student@example.edu", "cs61a", ABANDONED_GROUP_AGE * 2)
+    app.test_client().post(COURSE + "/api/connect", json={})
+    assert group_status(app, group_id) == GroupStatus.resolved
+
+
+def test_new_groups_get_their_creation_time_in_utc(app_context):
+    location = Location(name="Cory", visible=True, online=False, link="", course="cs61a")
+    db.session.add(location)
+    db.session.flush()
+    group = Group(question="1", location_id=location.id, course="cs61a", group_status=GroupStatus.active)
+    db.session.add(group)
+    db.session.commit()
+    assert abs(group.created - utcnow()) < datetime.timedelta(minutes=1)
+
+
 def test_new_groups_arent_closed_before_anyone_checks_in(app):
     student = app.test_client()
     log_in(student, "student@example.edu", is_staff=False)
