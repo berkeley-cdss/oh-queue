@@ -826,12 +826,25 @@ def check_magic_word(magic_word):
     return get_magic_word(mode, data) == magic_word
 
 
-# Wrong magic words one person may send before they're refused for a while, so
+# Wrong magic words one person may send in a course before they're refused there for a while, so
 # a script can't try codes until one works (timed_numeric has 10,000, three of
 # which work at a time). Kept per server instance, like the API key limit.
 MAGIC_WORD_FAILURE_LIMIT = 5
 MAGIC_WORD_FAILURE_WINDOW = 15 * 60
 app.extensions["magic_word_failures"] = FailureLimiter(MAGIC_WORD_FAILURE_LIMIT, MAGIC_WORD_FAILURE_WINDOW)
+
+
+def magic_word_client():
+    """Whose wrong magic words these are: each person's are counted in each
+    course, since every course has its own magic word, and forgotten when
+    staff change it (forget_magic_word_failures)."""
+    return f"{get_course()}:{current_user.id}"
+
+
+def forget_magic_word_failures():
+    """Let everyone in the course try the new magic word: words typed for the
+    old one, or while it was changing, don't count against it."""
+    app.extensions["magic_word_failures"].forget(f"{get_course()}:")
 
 
 def wait_text(seconds):
@@ -877,9 +890,8 @@ def create(form):
     if not is_open or (party_enabled and not private_party_tickets_allowed):
         return socket_error("The queue is closed", category="warning")
     # Checked before the magic word, so a limited person can't keep guessing.
-    # Per user, not per course, so being in several courses doesn't give more tries.
     failures = app.extensions["magic_word_failures"]
-    retry_after = failures.retry_after(str(current_user.id))
+    retry_after = failures.retry_after(magic_word_client())
     if retry_after:
         return socket_error(f"Too many wrong magic words. Try again in {wait_text(retry_after)}.",
                             category="warning")
@@ -888,7 +900,7 @@ def create(form):
         # No magic word isn't a guess: a page opened before staff turned the
         # magic word on has nowhere to type one.
         if magic_word:
-            failures.record(str(current_user.id))
+            failures.record(magic_word_client())
         return socket_error("Invalid magic_word", category="warning")
     my_ticket = Ticket.for_user(current_user)
     if my_ticket:
@@ -1381,6 +1393,8 @@ def update_config(data):
         entry = ConfigEntry.query.filter_by(key=key, course=get_course()).one()
         entry.value = value
     db.session.commit()
+    if config.keys() & {"queue_magic_word_mode", "queue_magic_word_data"}:
+        forget_magic_word_failures()
 
     emit_state(["config", "locations"])
 

@@ -121,6 +121,12 @@ class FailureLimiter:
             self.failures.setdefault(client, deque(maxlen=self.limit)).append(now)
             self.failures.move_to_end(client)
 
+    def forget(self, prefix: str):
+        """Forget the failures of every client whose name starts with ``prefix``."""
+        with self.lock:
+            for client in [client for client in self.failures if client.startswith(prefix)]:
+                del self.failures[client]
+
 
 def init_api_keys(app: Flask):
     app.extensions["api_key_failures"] = FailureLimiter(

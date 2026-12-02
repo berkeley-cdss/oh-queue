@@ -1,12 +1,13 @@
-"""Wrong magic words are limited per person, so a script can't try codes until one works."""
+"""Wrong magic words are limited per person in each course, so a script can't try codes until one works."""
 
 import time
+import zlib
 
 import pytest
 
-from oh_queue.models import Assignment, Location, Ticket, db
+from oh_queue.models import Assignment, Location, Offering, Ticket, db
 from oh_queue.views import MAGIC_WORD_FAILURE_LIMIT, MAGIC_WORD_FAILURE_WINDOW, wait_text
-from tests.conftest import COURSE, log_in
+from tests.conftest import COURSE, canvas_sign_in, log_in, role
 
 
 def api(client, name, payload):
@@ -95,3 +96,40 @@ def test_timed_numeric_codes_are_limited(app, people):
 ])
 def test_wait_text(seconds, text):
     assert wait_text(seconds) == text
+
+
+def test_changing_the_magic_word_lets_everyone_try_again(app, people):
+    for _ in range(MAGIC_WORD_FAILURE_LIMIT):
+        create(people, "alice", "wrong")
+    api(people["staff"], "update_config", {"key": "queue_magic_word_data", "value": "bear"})
+    assert created(create(people, "alice", "bear"))
+
+
+def test_other_settings_dont_let_people_try_again(app, people):
+    for _ in range(MAGIC_WORD_FAILURE_LIMIT):
+        create(people, "alice", "wrong")
+    api(people["staff"], "update_config", {"key": "is_queue_open", "value": "true"})
+    assert "Too many wrong magic words" in warning(create(people, "alice", "oski"))
+
+
+def test_each_course_counts_its_own_wrong_words(app, people):
+    """Alice is also in Data 8, whose magic word is unrelated to CS 61A's."""
+    for _ in range(MAGIC_WORD_FAILURE_LIMIT):
+        create(people, "alice", "wrong")
+    with app.app_context():
+        db.session.add(Offering(canvas_id=202, key="202", name="DATA C8 - LEC 001", code="DATA C8"))
+        db.session.commit()
+    data8 = app.test_client()
+    canvas_sign_in(data8, "alice@example.edu", {"101": role(is_student=True), "202": role(is_student=True)},
+                   canvas_user_id=zlib.crc32(b"alice@example.edu"))
+    assert data8.get("/offerings/202/").status_code == 200
+    with app.app_context():
+        db.session.add_all([Assignment(name="Lab 1", visible=True, course="202"),
+                            Location(name="Moffitt", visible=True, online=False, link="", course="202")])
+        db.session.commit()
+        ids = {"assignment_id": Assignment.query.filter_by(course="202").one().id,
+               "location_id": Location.query.filter_by(course="202").one().id}
+    response = data8.post("/offerings/202/api/create", json={**ids, "question": "1", "description": ""})
+    assert created(response.get_json()["action"])
+    # Still limited in CS 61A.
+    assert "Too many wrong magic words" in warning(create(people, "alice", "oski"))
