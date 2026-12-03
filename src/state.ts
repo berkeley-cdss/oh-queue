@@ -207,14 +207,13 @@ export function ticketStatus(state: State, ticket: Ticket): string {
     );
   } else if (ticket.status === "resolved") {
     const { helper, resolver } = ticket;
+    const name = (user: User) =>
+      user.id === state.currentUser?.id ? "you" : user.name;
     const helped =
       helper && helper.id !== resolver?.id
-        ? ` (helped by ${nameWithPronouns(helper)})`
+        ? ` (helped by ${name(helper)})`
         : "";
-    return (
-      (resolver ? "Resolved by " + nameWithPronouns(resolver) : "Resolved") +
-      helped
-    );
+    return (resolver ? "Resolved by " + name(resolver) : "Resolved") + helped;
   } else if (ticket.status === "deleted") {
     return "Deleted";
   } else if (ticket.status === "juggled") {
