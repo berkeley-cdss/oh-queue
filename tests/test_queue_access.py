@@ -395,7 +395,7 @@ def test_breakout_rooms_are_saved_as_typed(app, queue, breakout_location, room, 
 
     api(queue["alice"], "delete", [queue["alice_ticket"]])
     response = api(queue["alice"], "create", {"assignment_id": assignment_id(app), "location_id": breakout_location,
-                                               "question": "q", "call-link": room})
+                                              "question": "q", "call-link": room})
     assert "messages" not in response
     with app.app_context():
         ticket = Ticket.query.filter_by(location_id=breakout_location).one()
@@ -409,7 +409,7 @@ def test_breakout_rooms_cant_be_other_kinds_of_link(app, queue, breakout_locatio
 
     api(queue["alice"], "delete", [queue["alice_ticket"]])
     response = api(queue["alice"], endpoint, {"assignment_id": assignment_id(app), "location_id": breakout_location,
-                                               "question": "q", "call-link": room})
+                                              "question": "q", "call-link": room})
     assert response["messages"][0]["text"] == "Type the breakout room's name or number, not a link."
     with app.app_context():
         assert Ticket.query.filter_by(location_id=breakout_location).count() == 0
@@ -419,7 +419,7 @@ def test_breakout_rooms_cant_be_other_kinds_of_link(app, queue, breakout_locatio
 def test_a_call_link_must_be_text(app, queue, breakout_location):
     api(queue["alice"], "delete", [queue["alice_ticket"]])
     response = api(queue["alice"], "create", {"assignment_id": assignment_id(app), "location_id": breakout_location,
-                                               "question": "q", "call-link": ["6"]})
+                                              "question": "q", "call-link": ["6"]})
     assert response["messages"][0]["text"] == "The call link must be text."
 
 
