@@ -159,7 +159,7 @@ def test_the_right_magic_word_works_until_the_limit(app, people):
 @pytest.mark.parametrize("missing", [None, ""])
 def test_no_magic_word_isnt_counted(app, people, missing):
     for _ in range(MAGIC_WORD_FAILURE_LIMIT + 1):
-        assert warning(create(people, "alice", missing)) == "Invalid magic_word"
+        assert warning(create(people, "alice", missing)) == views.MISSING_MAGIC_WORD
     assert created(create(people, "alice", "oski"))
 
 
@@ -239,20 +239,25 @@ def members(app, group_id):
                 if a.group_attendance_status == GroupAttendanceStatus.present}
 
 
-@pytest.mark.parametrize("magic_word", [None, "", "wrong"])
-def test_making_a_group_needs_the_magic_word(app, party, magic_word):
+@pytest.mark.parametrize("magic_word, message", [(None, views.MISSING_MAGIC_WORD), ("", views.MISSING_MAGIC_WORD),
+                                                 ("wrong", "Invalid magic_word")])
+def test_making_a_group_needs_the_magic_word(app, party, magic_word, message):
     response = api(party["bob"], "create_group", {**party["ids"], "magic_word": magic_word})
-    assert warning(response) == "Invalid magic_word"
+    assert warning(response) == message
     with app.app_context():
         from oh_queue.models import Group
 
         assert Group.query.count() == 1
 
 
-@pytest.mark.parametrize("payload", [lambda g: g, lambda g: {"id": g}, lambda g: {"id": g, "magic_word": "wrong"}])
-def test_joining_a_group_needs_the_magic_word(app, party, payload):
-    # Including a bare id, as pages opened before this change send.
-    assert warning(api(party["bob"], "join_group", payload(party["group"]))) == "Invalid magic_word"
+@pytest.mark.parametrize("payload, message", [
+    # A bare id, as pages opened before this change send.
+    (lambda g: g, views.MISSING_MAGIC_WORD),
+    (lambda g: {"id": g}, views.MISSING_MAGIC_WORD),
+    (lambda g: {"id": g, "magic_word": "wrong"}, "Invalid magic_word"),
+])
+def test_joining_a_group_needs_the_magic_word(app, party, payload, message):
+    assert warning(api(party["bob"], "join_group", payload(party["group"]))) == message
     assert members(app, party["group"]) == {"alice@example.edu"}
     response = api(party["bob"], "join_group", {"id": party["group"], "magic_word": "oski"})
     assert not warning(response)
@@ -294,4 +299,15 @@ def test_a_group_in_a_location_closed_since_cant_ask_for_help(app, party):
 def test_joining_a_closed_group_says_so(app, party):
     api(party["staff"], "delete_group", party["group"])
     response = api(party["bob"], "join_group", {"id": party["group"], "magic_word": "oski"})
+    assert warning(response) == "That group has closed."
+
+
+def test_staff_join_groups_without_the_magic_word(app, party):
+    assert not warning(api(party["staff"], "join_group", {"id": party["group"]}))
+    assert "ta@example.edu" in members(app, party["group"])
+
+
+@pytest.mark.parametrize("group_id", [[1], {"x": 1}, "1", True, None])
+def test_joining_a_group_by_something_other_than_its_id_is_refused(app, party, group_id):
+    response = api(party["bob"], "join_group", {"id": group_id, "magic_word": "oski"})
     assert warning(response) == "That group has closed."

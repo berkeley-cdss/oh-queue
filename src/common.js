@@ -105,7 +105,8 @@ export function joinGroup(state, groupID) {
   const join = (magicWord) =>
     app.makeRequest("join_group", { id: groupID, magic_word: magicWord }, true);
   const mode = state.config.queue_magic_word_mode;
-  if (!mode || mode === "none") {
+  // Staff join groups to help, without the magic word.
+  if (!mode || mode === "none" || isStaff(state)) {
     join(undefined);
     return;
   }

@@ -901,6 +901,9 @@ def wait_text(seconds):
     return f"{minutes} minute{'' if minutes == 1 else 's'}"
 
 
+MISSING_MAGIC_WORD = "Type the magic word. If there's nowhere to type it, reload the page."
+
+
 def magic_word_error(magic_word):
     """The warning for a wrong magic word, or for someone who has typed too
     many lately, or None if it's right (or the course has none). Needed to
@@ -921,6 +924,9 @@ def magic_word_error(magic_word):
         return socket_error(f"Too many wrong magic words. Try again in {wait_text(retry_after)}.",
                             category="warning")
     if not check_magic_word(magic_word):
+        if not magic_word:
+            # As from a page opened before the magic word was needed.
+            return socket_error(MISSING_MAGIC_WORD, category="warning")
         return socket_error("Invalid magic_word", category="warning")
     if attempt is not None:
         forget_magic_word_attempt(attempt)
@@ -945,12 +951,7 @@ def create(form):
         .value
         == "true"
     )
-    party_enabled = (
-        ConfigEntry.query.filter_by(course=get_course(), key="party_enabled")
-        .one()
-        .value
-        == "true"
-    )
+    party_on = party_enabled()
     private_party_tickets_allowed = (
         ConfigEntry.query.filter_by(
             course=get_course(), key="allow_private_party_tickets"
@@ -959,7 +960,7 @@ def create(form):
         .value
         == "true"
     )
-    if not is_open or (party_enabled and not private_party_tickets_allowed):
+    if not is_open or (party_on and not private_party_tickets_allowed):
         return socket_error("The queue is closed", category="warning")
     refused = magic_word_error(form.get("magic_word"))
     if refused:
@@ -1741,10 +1742,7 @@ def process_call_link(link, location):
 @api("create_group")
 @logged_in
 def create_group(form):
-    party_enabled = ConfigEntry.query.filter_by(
-        course=get_course(), key="party_enabled"
-    ).one()
-    if party_enabled.value != "true":
+    if not party_enabled():
         return socket_error("Party mode is not enabled.", category="warning")
     refused = magic_word_error(form.get("magic_word"))
     if refused:
@@ -1836,16 +1834,19 @@ def join_group(data):
     group_id = data.get("id")
     if not party_enabled():
         return socket_error("Party mode is not enabled.", category="warning")
-    group = Group.query.filter_by(
-        id=group_id, course=get_course(), group_status=GroupStatus.active
-    ).one_or_none()
+    group = None
+    if isinstance(group_id, int) and not isinstance(group_id, bool):
+        group = Group.query.filter_by(
+            id=group_id, course=get_course(), group_status=GroupStatus.active
+        ).one_or_none()
     if group is None:
         return socket_error("That group has closed.", category="warning")
     if not is_member_of(group):
         # Joining gives the links of the group's locations (own_location_ids).
         if not all(map(usable_location, group_location_ids(group))):
             return socket_error("That group's location is closed, so it can't be joined.", category="warning")
-        refused = magic_word_error(data.get("magic_word"))
+        # Staff join groups to help, as they take tickets, without one.
+        refused = None if current_user.is_staff else magic_word_error(data.get("magic_word"))
         if refused:
             return refused
     leave_current_groups()
