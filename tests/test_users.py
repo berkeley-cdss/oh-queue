@@ -359,6 +359,28 @@ def test_each_course_looks_for_abandoned_groups_every_few_minutes(app, monkeypat
     assert group_status(app, group_id) == GroupStatus.resolved
 
 
+def test_a_failed_look_doesnt_fail_the_check_in_and_is_tried_again(app, monkeypatch):
+    student = app.test_client()
+    log_in(student, "student@example.edu", is_staff=False)
+    group_id = make_group(app, "cs61a", "student@example.edu")
+    set_heartbeat(app, "student@example.edu", "cs61a", ABANDONED_GROUP_AGE * 2)
+    oh_queue_views._abandoned_groups_checked.clear()
+    real = oh_queue_views.delete_group_worker
+
+    def fail(group, *, emit):
+        raise RuntimeError("database hiccup")
+
+    monkeypatch.setattr(oh_queue_views, "delete_group_worker", fail)
+    response = app.test_client().post(COURSE + "/api/connect", json={})
+    assert response.status_code == 200
+    assert response.get_json()["updates"]
+    assert group_status(app, group_id) == GroupStatus.active
+    # The next check-in looks again, without waiting for the interval.
+    monkeypatch.setattr(oh_queue_views, "delete_group_worker", real)
+    app.test_client().post(COURSE + "/api/connect", json={})
+    assert group_status(app, group_id) == GroupStatus.resolved
+
+
 # Merging two rows for one person
 
 

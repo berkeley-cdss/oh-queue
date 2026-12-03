@@ -747,6 +747,18 @@ def close_abandoned_groups():
         if checked is not None and now - checked < ABANDONED_GROUP_CHECK_INTERVAL:
             return
         _abandoned_groups_checked[course] = now
+    try:
+        _close_abandoned_groups(course)
+    except Exception:
+        # The page's check-in goes on without it, and the next one tries again.
+        db.session.rollback()
+        with _abandoned_groups_lock:
+            if _abandoned_groups_checked.get(course) == now:
+                del _abandoned_groups_checked[course]
+        app.logger.exception("Couldn't close %s's abandoned groups", course)
+
+
+def _close_abandoned_groups(course):
     cutoff = utcnow() - ABANDONED_GROUP_AGE
     recent = {user.id for user in Heartbeat.recent(course, cutoff)}
     # A group with no creation time (copied from the old sites) counts as old.
