@@ -460,3 +460,42 @@ def test_a_closed_group_someone_is_still_in_comes_with_its_hidden_location(app, 
     add_present_group(app, "bob@example.edu", hidden, "resolved")
     assert location_links(queue["bob"])["Old Zoom"] == ""
     assert "Old Zoom" not in location_links(queue["alice"])
+
+
+def test_students_cant_put_a_ticket_or_group_under_a_hidden_assignment(app, queue):
+    hidden = add_hidden_assignment(app)
+    for name, payload in (("update_ticket", {"id": queue["bob_ticket"], "assignment_id": hidden}),
+                          ("update_group", {"id": queue["group"], "assignment_id": hidden})):
+        response = api(queue["bob"], name, payload)
+        assert response["messages"][0]["text"] == f"Unknown assignment (id: {hidden})"
+    with app.app_context():
+        location_id = Location.query.filter_by(name="Cory").one().id
+    api(queue["alice"], "delete", [queue["alice_ticket"]])
+    for name in ("create", "create_group"):
+        response = api(queue["alice"], name, {"assignment_id": hidden, "location_id": location_id, "question": "4"})
+        assert response["messages"][0]["text"] == f"Unknown assignment (id: {hidden})"
+    assert "Midterm review" not in assignment_names(queue["alice"])
+    assert "Midterm review" not in assignment_names(queue["bob"])
+
+
+def test_students_can_keep_a_ticket_under_an_assignment_hidden_since(app, queue):
+    hidden = add_hidden_assignment(app)
+    api(queue["staff"], "update_ticket", {"id": queue["alice_ticket"], "assignment_id": hidden})
+    # The ticket's form sends its assignment along with its question.
+    response = api(queue["alice"], "update_ticket", {"id": queue["alice_ticket"], "assignment_id": hidden,
+                                                     "question": "new"})
+    assert response["question"] == "new"
+
+
+def test_the_tickets_sent_come_with_their_assignments_and_locations(app, queue, monkeypatch):
+    # As when a ticket changes between being read and its assignments being
+    # looked up: whatever is sent has its names.
+    from oh_queue import views
+
+    assignment = add_hidden_assignment(app)
+    location = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
+    api(queue["staff"], "update_ticket", {"id": queue["alice_ticket"], "assignment_id": assignment,
+                                          "location_id": location})
+    monkeypatch.setattr(views, "ids_in_use", lambda: (set(), set()))
+    assert "Midterm review" in assignment_names(queue["bob"])
+    assert location_links(queue["bob"])["Old Zoom"] == ""

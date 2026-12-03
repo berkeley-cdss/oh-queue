@@ -209,7 +209,7 @@ def ids_in_use():
     return assignments, locations
 
 
-def shown_to_current_user():
+def shown_to_current_user(sent=()):
     """Which of the course's assignments and locations the current user is
     sent, as a function of the row: staff get every one; students get visible
     ones, and hidden ones used by any ticket or group they can be sent
@@ -218,6 +218,9 @@ def shown_to_current_user():
     if current_user.is_authenticated and current_user.is_staff:
         return lambda row: True
     assignments, locations = ids_in_use() if current_user.is_authenticated else (set(), set())
+    # And those of the tickets and groups (as JSON) sent with them.
+    assignments |= {item["assignment_id"] for item in sent}
+    locations |= {item["location_id"] for item in sent}
     return lambda row: row.visible or row.id in (assignments if isinstance(row, Assignment) else locations)
 
 
@@ -230,6 +233,32 @@ def usable_location(location_id, current_id=None):
     if location and not (current_user.is_staff or location.visible or location.id == current_id):
         return None
     return location
+
+
+def usable_assignment(assignment_id, current_id=None):
+    """The course's assignment with this id, if the current user may put a
+    ticket or group under it: staff any, students only visible ones or the one
+    it's already under, so they can't learn a hidden one's name (see
+    shown_to_current_user)."""
+    assignment = Assignment.query.filter_by(course=get_course(), id=assignment_id).one_or_none()
+    if assignment and not (current_user.is_staff or assignment.visible or assignment.id == current_id):
+        return None
+    return assignment
+
+
+def refused_assignment(data, current_id):
+    """The warning for an update moving a ticket or group to an assignment the
+    current user can't use, or None."""
+    if "assignment_id" in data and usable_assignment(data["assignment_id"], current_id) is None:
+        return socket_error("Unknown assignment (id: {})".format(data["assignment_id"]), category="warning")
+    return None
+
+
+def updated_assignment(assignment_id, current_id):
+    assignment = usable_assignment(assignment_id, current_id)
+    if assignment is None:
+        abort(400, "Unknown assignment (id: {})".format(assignment_id))
+    return assignment
 
 
 def refused_location(data, current_id):
@@ -362,13 +391,15 @@ def current_user_state():
     return state
 
 
-def assignments_and_locations_state(attrs):
+def assignments_and_locations_state(attrs, sent):
     """The course's assignments and locations, if ``attrs`` asks for them, as
-    the current user is sent them (shown_to_current_user)."""
+    the current user is sent them (shown_to_current_user), including those of
+    the tickets and groups being ``sent`` with them, whatever has changed
+    since those were read."""
     state = {}
     if "assignments" not in attrs and "locations" not in attrs:
         return state
-    shown = shown_to_current_user()
+    shown = shown_to_current_user(sent.get("tickets", []) + sent.get("groups", []))
     if "assignments" in attrs:
         assignments = Assignment.query.filter_by(course=get_course()).all()
         state["assignments"] = [
@@ -414,7 +445,6 @@ def emit_state(attrs, entity=None):
             if can_view_ticket(entity):
                 tickets.append(entity)
         state["tickets"] = [ticket_json(ticket) for ticket in tickets]
-    state.update(assignments_and_locations_state(attrs))
     if "config" in attrs:
         state["config"] = config_json()
     if "groups" in attrs:
@@ -433,6 +463,8 @@ def emit_state(attrs, entity=None):
             if has_group_access(entity):
                 groups.append(entity)
         state["groups"] = [group_json(group) for group in groups]
+    # After the tickets and groups, so it can count theirs as used.
+    state.update(assignments_and_locations_state(attrs, state))
     if "current_user" in attrs:
         state.update(current_user_state())
     if "presence" in attrs:
@@ -1049,9 +1081,7 @@ def create(form):
     if assignment_id is None or location_id is None or not question:
         return socket_error("You must fill out all the fields", category="warning")
 
-    assignment = Assignment.query.filter_by(
-        course=get_course(), id=assignment_id
-    ).one_or_none()
+    assignment = usable_assignment(assignment_id)
     if not assignment:
         return socket_error(
             "Unknown assignment (id: {})".format(assignment_id), category="warning"
@@ -1357,9 +1387,7 @@ def apply_ticket_update(data, ticket=None):
     if "location_id" in data:
         ticket.location = updated_location(data["location_id"], ticket.location_id)
     if "assignment_id" in data:
-        ticket.assignment = Assignment.query.filter_by(
-            course=get_course(), id=data["assignment_id"]
-        ).one()
+        ticket.assignment = updated_assignment(data["assignment_id"], ticket.assignment_id)
     if "question" in data:
         ticket.question = data["question"]
     if current_user.is_staff:
@@ -1370,7 +1398,7 @@ def apply_ticket_update(data, ticket=None):
 @api("update_ticket")
 @requires_ticket_access
 def update_ticket(data, ticket):
-    refused = refused_location(data, ticket.location_id) or text_error(
+    refused = refused_location(data, ticket.location_id) or refused_assignment(data, ticket.assignment_id) or text_error(
         data, TICKET_TEXT, ticket_id=ticket.id
     )
     if refused:
@@ -1811,9 +1839,7 @@ def create_group(form):
     if assignment_id is None or location_id is None or not question:
         return socket_error("You must fill out all the fields", category="warning")
 
-    assignment = Assignment.query.filter_by(
-        course=get_course(), id=assignment_id
-    ).one_or_none()
+    assignment = usable_assignment(assignment_id)
     if not assignment:
         return socket_error(
             "Unknown assignment (id: {})".format(assignment_id), category="warning"
@@ -1904,9 +1930,7 @@ def apply_group_update(data, group=None):
     if "description" in data:
         group.description = data["description"]
     if "assignment_id" in data:
-        group.assignment = Assignment.query.filter_by(
-            course=get_course(), id=data["assignment_id"]
-        ).one()
+        group.assignment = updated_assignment(data["assignment_id"], group.assignment_id)
     if "question" in data:
         group.question = data["question"]
     if "location_id" in data:
@@ -1916,7 +1940,7 @@ def apply_group_update(data, group=None):
 @api("update_group")
 @requires_group_access
 def update_group(data, group):
-    refused = refused_location(data, group.location_id) or text_error(
+    refused = refused_location(data, group.location_id) or refused_assignment(data, group.assignment_id) or text_error(
         data, GROUP_TEXT, group_id=group.id
     )
     if refused:
