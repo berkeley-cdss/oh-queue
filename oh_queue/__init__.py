@@ -65,7 +65,8 @@ Session(app)
 # errors from its first query (see schema_check.py).
 check_schema_before_requests(app, MIGRATIONS_DIR)
 
-# After the schema check, so a database it refuses isn't queried.
+# Expired sessions are deleted now and then (see session_cleanup.py). The
+# schema check runs first, as a URL value preprocessor.
 clean_up_sessions_on_requests(app)
 
 
