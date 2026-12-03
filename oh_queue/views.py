@@ -86,9 +86,27 @@ def message_json(message: ChatMessage):
     }
 
 
-def public_ticket_json(ticket):
+def ticket_resolver(ticket):
+    """Who resolved the ticket, from its last resolve event: the helper isn't
+    always who closed it (a student can resolve their own ticket)."""
+    if ticket.status != TicketStatus.resolved:
+        return None
+    event = (
+        TicketEvent.query.filter_by(
+            ticket_id=ticket.id, event_type=TicketEventType.resolve
+        )
+        .order_by(desc(TicketEvent.time), desc(TicketEvent.id))
+        .first()
+    )
+    return event and event.user
+
+
+def public_ticket_json(ticket, resolver=...):
     """Someone else's ticket, as the queue lists it: no student, description,
-    chat or links. A field added here goes to everyone."""
+    chat or links. A field added here goes to everyone, so it names who
+    resolved the ticket only when that was staff, not a student."""
+    if resolver is ...:
+        resolver = ticket_resolver(ticket)
     return {
         "id": ticket.id,
         "status": ticket.status.name,
@@ -102,6 +120,7 @@ def public_ticket_json(ticket):
         "assignment_id": ticket.assignment_id,
         "question": ticket.question,
         "helper": ticket.helper and public_user_json(ticket.helper),
+        "resolver": resolver and resolver.is_staff and public_user_json(resolver) or None,
         "group_id": ticket.group.id if ticket.group else None,
         "messages": [],
     }
@@ -110,9 +129,11 @@ def public_ticket_json(ticket):
 def ticket_json(ticket):
     if not can_view_ticket(ticket):
         return public_ticket_json(ticket)
+    resolver = ticket_resolver(ticket)
     return {
-        **public_ticket_json(ticket),
+        **public_ticket_json(ticket, resolver),
         "user": user_json(ticket.user),
+        "resolver": resolver and public_user_json(resolver),
         "rerequest_threshold": ticket.rerequest_threshold
         and ticket.rerequest_threshold.isoformat(),
         "description": ticket.description,

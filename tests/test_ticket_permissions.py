@@ -219,3 +219,36 @@ def test_chatting_on_something_missing_is_refused_not_an_error(people, mode):
 def test_a_chat_message_missing_its_ticket_or_text_is_an_error_message(people, payload):
     response = api(people["alice"], "send_chat_message", payload)
     assert response["messages"][0]["category"] == "danger"
+
+
+def test_a_resolved_ticket_names_who_resolved_it_not_just_its_helper(app, people):
+    from flask import g
+
+    from oh_queue.models import Offering
+    from oh_queue.views import public_ticket_json
+
+    def public_resolver():
+        with app.test_request_context():
+            g.offering = Offering.query.filter_by(key="cs61a").one()
+            return public_ticket_json(db.session.get(Ticket, ticket))["resolver"]
+
+    ticket, _ = solo_ticket(app, people)
+    api(people["staff"], "assign", [ticket])
+    api(people["alice"], "resolve", {"ticket_ids": [ticket]})
+
+    loaded = api(people["staff"], "load_ticket", ticket)
+    assert loaded["helper"]["name"] == "TA Person"
+    assert loaded["resolver"]["name"] == "Alice Student"
+    # Someone who can't see the ticket isn't told which student closed it.
+    assert public_resolver() is None
+
+    # Resolved again by staff, the last resolve is the one that counts.
+    api(people["staff"], "resolve", {"ticket_ids": [ticket]})
+    assert api(people["staff"], "load_ticket", ticket)["resolver"]["name"] == "TA Person"
+    assert public_resolver()["name"] == "TA Person"
+
+
+def test_an_open_ticket_has_no_resolver(app, people):
+    ticket, _ = solo_ticket(app, people)
+    api(people["staff"], "assign", [ticket])
+    assert api(people["staff"], "load_ticket", ticket)["resolver"] is None

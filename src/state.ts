@@ -36,6 +36,9 @@ export type Ticket = {
   question: string;
   description: string | null;
   helper: User | null;
+  // Who resolved it, which may not be the helper. Null unless it's resolved,
+  // and for a ticket that isn't yours, unless staff resolved it.
+  resolver: User | null;
   call_url: string;
   doc_url: string;
   group_id: number;
@@ -203,11 +206,15 @@ export function ticketStatus(state: State, ticket: Ticket): string {
       (isTicketHelper(state, ticket) ? "you" : nameWithPronouns(ticket.helper))
     );
   } else if (ticket.status === "resolved") {
-    if (ticket.helper) {
-      return "Resolved by " + nameWithPronouns(ticket.helper);
-    } else {
-      return "Resolved";
-    }
+    const { helper, resolver } = ticket;
+    const helped =
+      helper && helper.id !== resolver?.id
+        ? ` (helped by ${nameWithPronouns(helper)})`
+        : "";
+    return (
+      (resolver ? "Resolved by " + nameWithPronouns(resolver) : "Resolved") +
+      helped
+    );
   } else if (ticket.status === "deleted") {
     return "Deleted";
   } else if (ticket.status === "juggled") {
