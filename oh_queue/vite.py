@@ -17,7 +17,7 @@ DIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "dist"
 MANIFEST = os.path.join(DIST, ".vite", "manifest.json")
 
 # From Vite's backend integration guide, for @vitejs/plugin-react's fast refresh.
-REFRESH_PREAMBLE = """<script type="module">
+REFRESH_PREAMBLE = """<script type="module" nonce="{nonce}">
   import RefreshRuntime from "{server}/static/dist/@react-refresh";
   RefreshRuntime.injectIntoGlobalHook(window);
   window.$RefreshReg$ = () => {{}};
@@ -43,12 +43,20 @@ def _read_manifest():
     return _manifest
 
 
-def vite_tags():
+def dev_server():
+    """Vite's dev server's address, if the page loads the app from it."""
     server = os.environ.get("VITE_DEV_SERVER", "").rstrip("/")
-    if server and current_app.config["ENV"] == "dev":
+    return server if server and current_app.config["ENV"] == "dev" else None
+
+
+def vite_tags():
+    server = dev_server()
+    if server:
+        from oh_queue.security_headers import csp_nonce
+
         server = escape(server)
         return Markup(
-            REFRESH_PREAMBLE.format(server=server)
+            REFRESH_PREAMBLE.format(server=server, nonce=csp_nonce())
             + f'\n<script type="module" src="{server}/static/dist/@vite/client"></script>'
             + f'\n<script type="module" src="{server}/static/dist/{ENTRY}"></script>'
         )

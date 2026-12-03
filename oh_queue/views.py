@@ -2,8 +2,10 @@ import datetime
 import enum
 import functools
 import inspect
+import math
 import random
 import re
+import threading
 import time
 from operator import or_
 from urllib.parse import urlparse
@@ -24,6 +26,7 @@ from oh_queue.models import (
     GroupStatus,
     Heartbeat,
     Location,
+    MagicWordFailure,
     Ticket,
     TicketEvent,
     TicketEventType,
@@ -243,7 +246,8 @@ def public_group_json(group: Group):
     goes to every signed-in student."""
     return {
         "id": group.id,
-        "created": group.created.isoformat(),
+        # None for groups copied from the old sites without one.
+        "created": group.created.isoformat() if group.created else None,
         # The group's page lists its members for students deciding whether
         # to join.
         "attendees": [
@@ -733,6 +737,62 @@ def requires_group_access(f):
     return wrapper
 
 
+# A group whose members all close the queue, rather than leaving the group, is
+# closed once none of them has had the course's queue open for this long: long
+# enough for a laptop to sleep or someone to step out, short enough that the
+# group is gone within the same office hours.
+ABANDONED_GROUP_AGE = datetime.timedelta(hours=1)
+# How often, in seconds, each course looks for abandoned groups, when an open
+# page checks in (connect), so no scheduler is needed. Per server instance;
+# instances that both look just find nothing the second time.
+ABANDONED_GROUP_CHECK_INTERVAL = 5 * 60
+# How soon, in seconds, a course looks again after a look failed: soon enough
+# that a one-off error doesn't hold groups open for long, without repeating a
+# lasting one on every check-in.
+ABANDONED_GROUP_RETRY_INTERVAL = 60
+_abandoned_groups_checked = {}
+_abandoned_groups_lock = threading.Lock()
+
+
+def close_abandoned_groups():
+    """Close the course's groups none of whose members has had the queue open
+    for ABANDONED_GROUP_AGE, at most every ABANDONED_GROUP_CHECK_INTERVAL.
+    Groups younger than that are left alone, whoever has checked in."""
+    course = get_course()
+    now = time.monotonic()
+    with _abandoned_groups_lock:
+        checked = _abandoned_groups_checked.get(course)
+        if checked is not None and now - checked < ABANDONED_GROUP_CHECK_INTERVAL:
+            return
+        _abandoned_groups_checked[course] = now
+    try:
+        _close_abandoned_groups(course)
+    except Exception:
+        # The page's check-in goes on without it, and the course looks again
+        # after ABANDONED_GROUP_RETRY_INTERVAL.
+        db.session.rollback()
+        with _abandoned_groups_lock:
+            if _abandoned_groups_checked.get(course) == now:
+                _abandoned_groups_checked[course] = (
+                    now - ABANDONED_GROUP_CHECK_INTERVAL + ABANDONED_GROUP_RETRY_INTERVAL
+                )
+        app.logger.exception("Couldn't close %s's abandoned groups", course)
+
+
+def _close_abandoned_groups(course):
+    cutoff = utcnow() - ABANDONED_GROUP_AGE
+    recent = {user.id for user in Heartbeat.recent(course, cutoff)}
+    # A group with no creation time (copied from the old sites) counts as old.
+    groups = Group.query.filter(Group.course == course, Group.group_status == GroupStatus.active,
+                                or_(Group.created.is_(None), Group.created < cutoff))
+    for group in groups:
+        if not any(attendance.group_attendance_status == GroupAttendanceStatus.present
+                   and attendance.user_id in recent for attendance in group.attendees):
+            # Not emitted: everyone's next check-in gets the groups as they are.
+            delete_group_worker(group, emit=False)
+    db.session.commit()
+
+
 @api("connect")
 def connect(data=None):
     if current_user.is_authenticated:
@@ -742,6 +802,7 @@ def connect(data=None):
         except IntegrityError:
             # Another tab made this person's first heartbeat in the course just now.
             db.session.rollback()
+    close_abandoned_groups()
 
     entity_type = None
 
@@ -838,6 +899,73 @@ def check_magic_word(magic_word):
     return get_magic_word(mode, data) == magic_word
 
 
+# Wrong magic words one person may send in a course before they're refused there for a while, so
+# a script can't try codes until one works (timed_numeric has 10,000, three of
+# which work at a time).
+MAGIC_WORD_FAILURE_LIMIT = 5
+MAGIC_WORD_FAILURE_WINDOW = datetime.timedelta(minutes=15)
+
+
+def magic_word_retry_after(now, attempt=None):
+    """Seconds until the current user may try a magic word in this course: 0
+    if they may now. They're refused while their latest
+    MAGIC_WORD_FAILURE_LIMIT wrong words, besides ``attempt``, are all from the
+    last MAGIC_WORD_FAILURE_WINDOW."""
+    query = MagicWordFailure.query.filter(
+        MagicWordFailure.course == get_course(),
+        MagicWordFailure.user_id == current_user.id,
+        MagicWordFailure.time > now - MAGIC_WORD_FAILURE_WINDOW,
+    )
+    if attempt is not None:
+        query = query.filter(MagicWordFailure.id != attempt.id)
+    times = [
+        at for (at,) in query.with_entities(MagicWordFailure.time)
+        .order_by(MagicWordFailure.time.desc())
+        .limit(MAGIC_WORD_FAILURE_LIMIT)
+    ]
+    if len(times) < MAGIC_WORD_FAILURE_LIMIT:
+        return 0
+    # Requests sent at once can count a guess from just after ``now``, which
+    # would make the wait a little longer than the window.
+    wait = min(times[-1] + MAGIC_WORD_FAILURE_WINDOW - now, MAGIC_WORD_FAILURE_WINDOW)
+    return max(math.ceil(wait.total_seconds()), 1)
+
+
+def start_magic_word_attempt(now):
+    """Count a magic word as wrong before it's checked, and commit it, so
+    requests sent at once each see the others' and at most
+    MAGIC_WORD_FAILURE_LIMIT of them are checked. Also forgets everyone's
+    wrong words that have left the window."""
+    MagicWordFailure.query.filter(MagicWordFailure.time <= now - MAGIC_WORD_FAILURE_WINDOW).delete(
+        synchronize_session=False
+    )
+    attempt = MagicWordFailure(course=get_course(), user_id=current_user.id, time=now)
+    db.session.add(attempt)
+    db.session.commit()
+    return attempt
+
+
+def forget_magic_word_attempt(attempt):
+    """The word was right, or wasn't checked: it doesn't count."""
+    db.session.delete(attempt)
+    db.session.commit()
+
+
+def forget_magic_word_failures():
+    """Let everyone in the course try the new magic word: words typed for the
+    old one, or while it was changing, don't count against it. Committed with
+    the new word."""
+    MagicWordFailure.query.filter_by(course=get_course()).delete(synchronize_session=False)
+
+
+def wait_text(seconds):
+    """How long to wait, for a person: "45 seconds", "1 minute", "12 minutes"."""
+    if seconds < 60:
+        return f"{seconds} second{'' if seconds == 1 else 's'}"
+    minutes = math.ceil(seconds / 60)
+    return f"{minutes} minute{'' if minutes == 1 else 's'}"
+
+
 @api("refresh_magic_word")
 @is_staff
 def refresh_magic_word():
@@ -872,8 +1000,26 @@ def create(form):
     )
     if not is_open or (party_enabled and not private_party_tickets_allowed):
         return socket_error("The queue is closed", category="warning")
-    if not check_magic_word(form.get("magic_word")):
+    # Checked before the magic word, so a limited person can't keep guessing.
+    now = utcnow()
+    retry_after = magic_word_retry_after(now)
+    magic_word = form.get("magic_word")
+    # No magic word isn't a guess: a page opened before staff turned the
+    # magic word on has nowhere to type one.
+    attempt = None
+    if not retry_after and magic_word:
+        attempt = start_magic_word_attempt(now)
+        # Checked again with the attempt counted, for requests sent at once.
+        retry_after = magic_word_retry_after(now, attempt)
+        if retry_after:
+            forget_magic_word_attempt(attempt)
+    if retry_after:
+        return socket_error(f"Too many wrong magic words. Try again in {wait_text(retry_after)}.",
+                            category="warning")
+    if not check_magic_word(magic_word):
         return socket_error("Invalid magic_word", category="warning")
+    if attempt is not None:
+        forget_magic_word_attempt(attempt)
     my_ticket = Ticket.for_user(current_user)
     if my_ticket:
         return socket_error(
@@ -1422,6 +1568,8 @@ def update_config(data=None):
     for key, value in config.items():
         entry = ConfigEntry.query.filter_by(key=key, course=get_course()).one()
         entry.value = value
+    if config.keys() & {"queue_magic_word_mode", "queue_magic_word_data"}:
+        forget_magic_word_failures()
     db.session.commit()
 
     emit_state(["config", "locations"])

@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import classNames from "classnames";
 import { Trash } from "react-bootstrap-icons";
-import Swal from "sweetalert2";
+import Swal from "sweetalert2/dist/sweetalert2.esm.js";
 import { app } from "../app_instance";
 import {
   getMyTicket,
@@ -97,7 +97,7 @@ export function GroupCard({ group, state }) {
             <i>No description</i>
           </p>
         )}
-        <p>Created {ticketTimeAgo(group)}.</p>
+        {group.created && <p>Created {ticketTimeAgo(group)}.</p>}
         {state.currentUser &&
           (inGroup ? (
             <Link className="btn btn-primary" to={`/groups/${group.id}`}>
