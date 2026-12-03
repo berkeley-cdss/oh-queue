@@ -55,6 +55,14 @@ def forget_expired_sign_in() -> bool:
     return True
 
 
+def _new_session_id():
+    """Give the session a new ID, and delete the old one's stored data, so a
+    session ID someone had before signing in or out (one another site set in
+    their browser, say) doesn't carry over. An empty session is left alone:
+    nothing is stored under its ID, so Flask-Session already gave it a new one."""
+    current_app.session_interface.regenerate(session)
+
+
 def _after_login():
     return redirect(session.pop(AFTER_LOGIN_KEY, None) or url_for("offerings"))
 
@@ -88,6 +96,7 @@ def sign_in(canvas_id: str, email: str, name: str, courses: dict, is_global_admi
     user.canvas_synced_at = int(time.time())
     user.is_global_admin = is_global_admin
     db.session.commit()
+    _new_session_id()
     # No remember cookie: it holds no time, so it would sign the user back in
     # with roles from their last sign-in for as long as the browser keeps it.
     login_user(user)
@@ -198,4 +207,5 @@ def create_login_client(app: flask.Flask):
     def logout():
         session.pop(SIGNED_IN_AT_KEY, None)
         logout_user()
+        _new_session_id()
         return redirect(url_for("index"))

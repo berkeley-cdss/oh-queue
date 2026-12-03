@@ -65,9 +65,9 @@ def test_production_never_mocks_canvas():
 
 
 def test_production_starts_with_everything_set():
-    code, values = load_config(PRODUCTION, "DEBUG", "SESSION_COOKIE_SECURE")
+    code, values = load_config(PRODUCTION, "DEBUG", "SESSION_COOKIE_SECURE", "SESSION_COOKIE_NAME")
     assert code == 0
-    assert values == "[False, True]"
+    assert values == "[False, True, '__Host-session']"
 
 
 def test_courses_come_from_offerings_not_settings():
