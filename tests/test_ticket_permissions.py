@@ -252,3 +252,52 @@ def test_an_open_ticket_has_no_resolver(app, people):
     ticket, _ = solo_ticket(app, people)
     api(people["staff"], "assign", [ticket])
     assert api(people["staff"], "load_ticket", ticket)["resolver"] is None
+
+
+def test_the_last_resolve_counts_even_if_its_time_is_earlier(app, people):
+    """An event's time is when its transaction began, so a resolve saved
+    after another can carry an earlier time."""
+    import datetime
+
+    from oh_queue.models import TicketEvent, TicketEventType
+
+    ticket, _ = solo_ticket(app, people)
+    api(people["staff"], "assign", [ticket])
+    api(people["alice"], "resolve", {"ticket_ids": [ticket]})
+    api(people["staff"], "resolve", {"ticket_ids": [ticket]})
+    with app.app_context():
+        events = TicketEvent.query.filter_by(ticket_id=ticket, event_type=TicketEventType.resolve).order_by(
+            TicketEvent.id).all()
+        events[-1].time = events[0].time - datetime.timedelta(seconds=5)
+        db.session.commit()
+    assert api(people["staff"], "load_ticket", ticket)["resolver"]["name"] == "TA Person"
+
+
+def test_a_users_tickets_find_their_resolvers_in_one_query(app, people):
+    from sqlalchemy import event
+
+    tickets = []
+    for resolver in ("alice", "staff", "alice"):
+        ticket, _ = solo_ticket(app, people)
+        api(people["staff"], "assign", [ticket])
+        api(people[resolver], "resolve", {"ticket_ids": [ticket]})
+        tickets.append(ticket)
+    with app.app_context():
+        alice = db.session.get(Ticket, tickets[0]).user_id
+
+    statements = []
+
+    def record(conn, cursor, statement, *args):
+        statements.append(statement)
+
+    with app.app_context():
+        engine = db.engine
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        result = api(people["staff"], "get_user", alice)
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+    resolvers = {t["id"]: t["resolver"]["name"] for t in result["tickets"]}
+    assert resolvers == {tickets[0]: "Alice Student", tickets[1]: "TA Person", tickets[2]: "Alice Student"}
+    assert sum("ticket_event" in statement for statement in statements) == 1
