@@ -68,6 +68,8 @@ def add_security_headers(app: flask.Flask):
         response.headers["Content-Security-Policy"] = content_security_policy()
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        if current_app.config["ENV"] != "dev":
+        # Only production is known to be served over https, and a browser
+        # keeps HSTS for a year, so not when ENV is unset.
+        if current_app.config["ENV"] == "prod":
             response.headers["Strict-Transport-Security"] = f"max-age={HSTS_MAX_AGE}; includeSubDomains"
         return response

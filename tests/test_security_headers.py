@@ -29,6 +29,12 @@ def test_every_response_has_them(client, path):
     assert "Strict-Transport-Security" not in response.headers
 
 
+def test_no_hsts_when_env_is_unset(client, monkeypatch):
+    monkeypatch.setitem(client.application.config, "ENV", "")
+    response = client.get("/")
+    assert "Strict-Transport-Security" not in response.headers
+
+
 def test_api_responses_have_them(client):
     log_in(client)
     response = client.post(COURSE + "/api/connect", json={"url": "http://localhost/"})
