@@ -54,8 +54,8 @@ export function RequestForm(props) {
 
   let magicWordInput = false;
   if (
+    // In party mode too, which needs it to make a group.
     state.config &&
-    !party_enabled &&
     state.config.queue_magic_word_mode &&
     state.config.queue_magic_word_mode !== "none"
   ) {

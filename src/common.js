@@ -1,3 +1,5 @@
+import Swal from "sweetalert2/dist/sweetalert2.esm.js";
+import { app } from "./app_instance";
 import { isStaff } from "./state";
 
 // Shown notifications, by tag, so they can be closed.
@@ -95,4 +97,28 @@ export function firstWebLink(...links) {
 // links typed by students and TAs lead to pages the queue doesn't control.
 export function openLink(link) {
   window.open(link, "_blank", "noopener,noreferrer");
+}
+
+// Joins a group, first asking for the magic word if the course has one: the
+// queue needs it to join a group, as to make a ticket or a group.
+export function joinGroup(state, groupID) {
+  const join = (magicWord) =>
+    app.makeRequest("join_group", { id: groupID, magic_word: magicWord }, true);
+  const mode = state.config.queue_magic_word_mode;
+  if (!mode || mode === "none") {
+    join(undefined);
+    return;
+  }
+  Swal.fire({
+    titleText: "Magic word",
+    input: "password",
+    inputAttributes: { "aria-label": "Magic word", autocomplete: "off" },
+    showCancelButton: true,
+    confirmButtonText: "Join",
+    inputValidator: (value) => (value ? null : "Type the magic word."),
+  }).then((result) => {
+    if (result.isConfirmed) {
+      join(result.value);
+    }
+  });
 }

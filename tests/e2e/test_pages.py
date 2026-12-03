@@ -414,3 +414,30 @@ def test_leaving_a_group_with_your_ticket_asks_first(site, app):
     with app.app_context():
         assert GroupAttendance.query.one().group_attendance_status == GroupAttendanceStatus.present
     assert site.console_errors() == []
+
+
+def test_joining_a_group_asks_for_the_magic_word(site, app):
+    group_id = add_group(app)
+    site.log_in(STUDENT)
+    # Opening the course makes its settings.
+    site.visit(COURSE + "/")
+    with app.app_context():
+        for key, value in (("party_enabled", "true"), ("queue_magic_word_mode", "text"),
+                           ("queue_magic_word_data", "oski")):
+            ConfigEntry.query.filter_by(course="cs61a", key=key).one().value = value
+        db.session.commit()
+    site.visit(f"{COURSE}/groups/{group_id}")
+    site.button("Join Group").click()
+    site.wait(lambda: site.driver.find_element(By.CSS_SELECTOR, ".swal2-input"))
+    # Cancelling joins nothing.
+    site.button("Cancel").click()
+    site.wait(lambda: "Magic word" not in site.text())
+    site.button("Join Group").click()
+    field = site.wait(lambda: site.driver.find_element(By.CSS_SELECTOR, ".swal2-input"))
+    field.send_keys("oski")
+    site.button("Join").click()
+    site.button("Leave Group")
+    with app.app_context():
+        student = User.query.filter_by(email=STUDENT.email).one()
+        assert GroupAttendance.query.filter_by(group_id=group_id, user_id=student.id).one()
+    assert site.console_errors() == []

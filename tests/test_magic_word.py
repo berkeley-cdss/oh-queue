@@ -213,3 +213,85 @@ def test_each_course_counts_its_own_wrong_words(app, people):
     assert created(response.get_json()["action"])
     # Still limited in CS 61A.
     assert "Too many wrong magic words" in warning(create(people, "alice", "oski"))
+
+
+# Party mode: making or joining a group needs the magic word, as making a ticket does.
+
+
+@pytest.fixture()
+def party(app, people):
+    api(people["staff"], "update_config", {"key": "party_enabled", "value": "true"})
+    response = api(people["alice"], "create_group", {**people["ids"], "magic_word": "oski"})
+    assert "messages" not in response, response
+    with app.app_context():
+        from oh_queue.models import Group
+
+        people["group"] = Group.query.one().id
+    return people
+
+
+def members(app, group_id):
+    from oh_queue.models import Group, GroupAttendanceStatus
+
+    with app.app_context():
+        group = db.session.get(Group, group_id)
+        return {a.user.email for a in group.attendees
+                if a.group_attendance_status == GroupAttendanceStatus.present}
+
+
+@pytest.mark.parametrize("magic_word", [None, "", "wrong"])
+def test_making_a_group_needs_the_magic_word(app, party, magic_word):
+    response = api(party["bob"], "create_group", {**party["ids"], "magic_word": magic_word})
+    assert warning(response) == "Invalid magic_word"
+    with app.app_context():
+        from oh_queue.models import Group
+
+        assert Group.query.count() == 1
+
+
+@pytest.mark.parametrize("payload", [lambda g: g, lambda g: {"id": g}, lambda g: {"id": g, "magic_word": "wrong"}])
+def test_joining_a_group_needs_the_magic_word(app, party, payload):
+    # Including a bare id, as pages opened before this change send.
+    assert warning(api(party["bob"], "join_group", payload(party["group"]))) == "Invalid magic_word"
+    assert members(app, party["group"]) == {"alice@example.edu"}
+    response = api(party["bob"], "join_group", {"id": party["group"], "magic_word": "oski"})
+    assert not warning(response)
+    assert members(app, party["group"]) == {"alice@example.edu", "bob@example.edu"}
+
+
+def test_wrong_magic_words_for_groups_count_toward_the_same_limit(app, party):
+    for _ in range(MAGIC_WORD_FAILURE_LIMIT - 1):
+        api(party["bob"], "join_group", {"id": party["group"], "magic_word": "wrong"})
+    api(party["bob"], "create_group", {**party["ids"], "magic_word": "wrong"})
+    assert warning(create(party, "bob", "oski")).startswith("Too many wrong magic words.")
+    assert warning(api(party["bob"], "join_group", {"id": party["group"], "magic_word": "oski"})).startswith(
+        "Too many wrong magic words.")
+
+
+def test_members_need_no_magic_word_for_their_groups_ticket(app, party):
+    assert not warning(api(party["alice"], "create_group_ticket", {"id": party["group"]}))
+    assert tickets(app) == 1
+
+
+def test_groups_cant_be_joined_or_ask_for_help_once_party_mode_is_off(app, party):
+    api(party["staff"], "update_config", {"key": "party_enabled", "value": "false"})
+    response = api(party["bob"], "join_group", {"id": party["group"], "magic_word": "oski"})
+    assert warning(response) == "Party mode is not enabled."
+    assert warning(api(party["alice"], "create_group_ticket", {"id": party["group"]})) == "Party mode is not enabled."
+    assert tickets(app) == 0
+
+
+def test_a_group_in_a_location_closed_since_cant_ask_for_help(app, party):
+    with app.app_context():
+        location = Location.query.filter_by(name="Cory").one()
+        location.visible = False
+        db.session.commit()
+    response = api(party["alice"], "create_group_ticket", {"id": party["group"]})
+    assert warning(response) == "The group's location is closed. Move the group to an open one first."
+    assert tickets(app) == 0
+
+
+def test_joining_a_closed_group_says_so(app, party):
+    api(party["staff"], "delete_group", party["group"])
+    response = api(party["bob"], "join_group", {"id": party["group"], "magic_word": "oski"})
+    assert warning(response) == "That group has closed."

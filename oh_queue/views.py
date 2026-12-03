@@ -901,6 +901,32 @@ def wait_text(seconds):
     return f"{minutes} minute{'' if minutes == 1 else 's'}"
 
 
+def magic_word_error(magic_word):
+    """The warning for a wrong magic word, or for someone who has typed too
+    many lately, or None if it's right (or the course has none). Needed to
+    make a ticket, and in party mode to make or join a group."""
+    # Checked before the magic word, so a limited person can't keep guessing.
+    now = utcnow()
+    retry_after = magic_word_retry_after(now)
+    # No magic word isn't a guess: a page opened before staff turned the
+    # magic word on has nowhere to type one.
+    attempt = None
+    if not retry_after and magic_word:
+        attempt = start_magic_word_attempt(now)
+        # Checked again with the attempt counted, for requests sent at once.
+        retry_after = magic_word_retry_after(now, attempt)
+        if retry_after:
+            forget_magic_word_attempt(attempt)
+    if retry_after:
+        return socket_error(f"Too many wrong magic words. Try again in {wait_text(retry_after)}.",
+                            category="warning")
+    if not check_magic_word(magic_word):
+        return socket_error("Invalid magic_word", category="warning")
+    if attempt is not None:
+        forget_magic_word_attempt(attempt)
+    return None
+
+
 @api("refresh_magic_word")
 @is_staff
 def refresh_magic_word():
@@ -935,26 +961,9 @@ def create(form):
     )
     if not is_open or (party_enabled and not private_party_tickets_allowed):
         return socket_error("The queue is closed", category="warning")
-    # Checked before the magic word, so a limited person can't keep guessing.
-    now = utcnow()
-    retry_after = magic_word_retry_after(now)
-    magic_word = form.get("magic_word")
-    # No magic word isn't a guess: a page opened before staff turned the
-    # magic word on has nowhere to type one.
-    attempt = None
-    if not retry_after and magic_word:
-        attempt = start_magic_word_attempt(now)
-        # Checked again with the attempt counted, for requests sent at once.
-        retry_after = magic_word_retry_after(now, attempt)
-        if retry_after:
-            forget_magic_word_attempt(attempt)
-    if retry_after:
-        return socket_error(f"Too many wrong magic words. Try again in {wait_text(retry_after)}.",
-                            category="warning")
-    if not check_magic_word(magic_word):
-        return socket_error("Invalid magic_word", category="warning")
-    if attempt is not None:
-        forget_magic_word_attempt(attempt)
+    refused = magic_word_error(form.get("magic_word"))
+    if refused:
+        return refused
     my_ticket = Ticket.for_user(current_user)
     if my_ticket:
         return socket_error(
@@ -1424,6 +1433,10 @@ def update_location(data):
     return location_json(location)
 
 
+def party_enabled():
+    return config_value("party_enabled") == "true"
+
+
 def config_value(key):
     return ConfigEntry.query.filter_by(course=get_course(), key=key).one().value
 
@@ -1733,6 +1746,9 @@ def create_group(form):
     ).one()
     if party_enabled.value != "true":
         return socket_error("Party mode is not enabled.", category="warning")
+    refused = magic_word_error(form.get("magic_word"))
+    if refused:
+        return refused
 
     too_long = text_error(form, GROUP_TEXT)
     if too_long:
@@ -1812,13 +1828,26 @@ def load_group(group_id):
 
 @api("join_group")
 @logged_in
-def join_group(group_id):
+def join_group(data):
+    # The group's id, with the magic word if the course has one: {"id": ..., "magic_word": ...}.
+    # Pages opened before the magic word was needed send just the id.
+    if not isinstance(data, dict):
+        data = {"id": data}
+    group_id = data.get("id")
+    if not party_enabled():
+        return socket_error("Party mode is not enabled.", category="warning")
     group = Group.query.filter_by(
         id=group_id, course=get_course(), group_status=GroupStatus.active
-    ).one()
-    # Joining gives the links of the group's locations (own_location_ids).
-    if not is_member_of(group) and not all(map(usable_location, group_location_ids(group))):
-        return socket_error("That group's location is closed, so it can't be joined.", category="warning")
+    ).one_or_none()
+    if group is None:
+        return socket_error("That group has closed.", category="warning")
+    if not is_member_of(group):
+        # Joining gives the links of the group's locations (own_location_ids).
+        if not all(map(usable_location, group_location_ids(group))):
+            return socket_error("That group's location is closed, so it can't be joined.", category="warning")
+        refused = magic_word_error(data.get("magic_word"))
+        if refused:
+            return refused
     leave_current_groups()
     attendance = GroupAttendance(
         group=group,
@@ -1900,6 +1929,12 @@ def create_group_ticket(data, group):
     ).one()
     if is_queue_open.value != "true":
         return socket_error("The queue is closed", category="warning")
+    if not party_enabled():
+        return socket_error("Party mode is not enabled.", category="warning")
+    # Its ticket goes in the group's location, which may have closed since.
+    if usable_location(group.location_id) is None:
+        return socket_error("The group's location is closed. Move the group to an open one first.",
+                            category="warning")
     if (
         group.ticket
         and group.ticket.status not in [TicketStatus.resolved, TicketStatus.deleted]

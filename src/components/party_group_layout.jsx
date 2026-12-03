@@ -3,7 +3,7 @@ import Swal from "sweetalert2/dist/sweetalert2.esm.js";
 import { Markdown } from "./markdown";
 import React from "react";
 import { app } from "../app_instance";
-import { firstWebLink, openLink } from "../common";
+import { firstWebLink, joinGroup, openLink } from "../common";
 import { ChatBox } from "./chat_box";
 import { DescriptionBox } from "./description_box";
 import { Messages } from "./messages";
@@ -130,7 +130,7 @@ export function PartyGroupLayout({ state, loadGroup, socket }) {
         <React.Fragment>
           <PartyGroupLayoutButton
             color="primary"
-            onClick={() => app.makeRequest("join_group", group.id, true)}
+            onClick={() => joinGroup(state, group.id)}
           >
             Join Group
           </PartyGroupLayoutButton>
