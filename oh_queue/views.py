@@ -987,6 +987,9 @@ def create(form):
             "Unknown location (id: {})".format(location_id), category="warning"
         )
 
+    refused = call_link_error(call_link, location)
+    if refused:
+        return refused
     call_link = process_call_link(call_link, location)
     doc_link = add_scheme(doc_link)
     if link_too_long(call_link, doc_link):
@@ -1714,6 +1717,26 @@ def link_too_long_error():
     )
 
 
+# A URL scheme at the start of some text, as browsers read one: they ignore
+# tabs and newlines in it.
+URL_SCHEME = re.compile(r"[a-z][a-z0-9+.\-]*:", re.IGNORECASE)
+
+
+def call_link_error(link, location):
+    """The warning for a call link that can't be saved, or None. In a location
+    with its own link, the call link is a breakout room, saved as typed, so it
+    may not start with a scheme other than http or https (such as javascript:).
+    Elsewhere it's a link, and process_call_link gives it https://."""
+    if not link:
+        return None
+    if not isinstance(link, str):
+        return socket_error("The call link must be text.", category="warning")
+    label = re.sub(r"[\t\n\r]", "", link.strip())
+    if location.link and URL_SCHEME.match(label) and not re.match(r"https?:", label, re.IGNORECASE):
+        return socket_error("Type the breakout room's name or number, not a link.", category="warning")
+    return None
+
+
 def process_call_link(link, location):
     link = link and link.strip()
     if link:
@@ -1750,6 +1773,9 @@ def create_group(form):
             "Unknown location (id: {})".format(location_id), category="warning"
         )
 
+    refused = call_link_error(call_link, location)
+    if refused:
+        return refused
     call_link = process_call_link(call_link, location)
     doc_link = add_scheme(doc_link)
     if link_too_long(call_link, doc_link):

@@ -372,3 +372,57 @@ def test_links_can_be_255_characters_but_not_256(app, queue):
         assert (response is None) == saved
         with app.app_context():
             assert (User.query.filter_by(email="ta@example.edu").one().call_url == link) == saved
+
+
+@pytest.fixture()
+def breakout_location(app):
+    """A location with its own link, where a call link is a breakout room."""
+    with app.app_context():
+        location = Location(name="Zoom", visible=True, online=True, link="https://zoom.us/j/1", course="cs61a")
+        db.session.add(location)
+        db.session.commit()
+        return location.id
+
+
+@pytest.mark.parametrize("room, saved", [
+    ("6", "Breakout Room 6"),
+    ("Breakout Room 6", "Breakout Room 6"),
+    ("Table 3: by the window", "Table 3: by the window"),
+    ("https://zoom.us/j/1?room=6", "https://zoom.us/j/1?room=6"),
+])
+def test_breakout_rooms_are_saved_as_typed(app, queue, breakout_location, room, saved):
+    from oh_queue.models import Ticket
+
+    api(queue["alice"], "delete", [queue["alice_ticket"]])
+    response = api(queue["alice"], "create", {"assignment_id": assignment_id(app), "location_id": breakout_location,
+                                               "question": "q", "call-link": room})
+    assert "messages" not in response
+    with app.app_context():
+        ticket = Ticket.query.filter_by(location_id=breakout_location).one()
+        assert ticket.call_url == saved
+
+
+@pytest.mark.parametrize("room", ["javascript:alert(1)", " JavaScript:x", "java\tscript:x", "data:text/html,x"])
+@pytest.mark.parametrize("endpoint", ["create", "create_group"])
+def test_breakout_rooms_cant_be_other_kinds_of_link(app, queue, breakout_location, room, endpoint):
+    from oh_queue.models import Ticket
+
+    api(queue["alice"], "delete", [queue["alice_ticket"]])
+    response = api(queue["alice"], endpoint, {"assignment_id": assignment_id(app), "location_id": breakout_location,
+                                               "question": "q", "call-link": room})
+    assert response["messages"][0]["text"] == "Type the breakout room's name or number, not a link."
+    with app.app_context():
+        assert Ticket.query.filter_by(location_id=breakout_location).count() == 0
+        assert Group.query.filter_by(location_id=breakout_location).count() == 0
+
+
+def test_a_call_link_must_be_text(app, queue, breakout_location):
+    api(queue["alice"], "delete", [queue["alice_ticket"]])
+    response = api(queue["alice"], "create", {"assignment_id": assignment_id(app), "location_id": breakout_location,
+                                               "question": "q", "call-link": ["6"]})
+    assert response["messages"][0]["text"] == "The call link must be text."
+
+
+def assignment_id(app):
+    with app.app_context():
+        return Assignment.query.filter_by(name="Hog").one().id
