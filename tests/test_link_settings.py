@@ -79,3 +79,45 @@ def test_groups_get_links_only_in_online_locations(app, course, location, links)
     with app.app_context():
         group = Group.query.one()
         assert (group.call_url, group.doc_url) == links
+
+
+def test_a_ticket_moved_keeps_only_the_links_it_could_have_been_made_with(app, course):
+    set_config(course, students_set_online_link="false", students_set_online_doc="true")
+    request_help(app, course, "Zoom")
+    with app.app_context():
+        ticket_id = Ticket.query.one().id
+    # To the Online location, which isn't asking students for a call link.
+    api(course["student"], "update_ticket", {"id": ticket_id, "location_id": course["ids"]["Online"]})
+    with app.app_context():
+        assert (Ticket.query.one().call_url, Ticket.query.one().doc_url) == ("", DOC)
+    # In person, by staff: no links.
+    api(course["staff"], "update_ticket", {"id": ticket_id, "location_id": course["ids"]["Cory"]})
+    with app.app_context():
+        assert (Ticket.query.one().call_url, Ticket.query.one().doc_url) == ("", "")
+
+
+def test_a_group_moved_in_person_loses_its_links(app, course):
+    set_config(course, party_enabled="true")
+    form = {"assignment_id": course["ids"]["assignment"], "location_id": course["ids"]["Zoom"],
+            "question": "q", "call-link": CALL, "doc-link": DOC}
+    api(course["student"], "create_group", form)
+    with app.app_context():
+        group_id = Group.query.one().id
+    api(course["student"], "update_group", {"id": group_id, "location_id": course["ids"]["Online"]})
+    with app.app_context():
+        assert (Group.query.one().call_url, Group.query.one().doc_url) == (CALL, DOC)
+    api(course["student"], "update_group", {"id": group_id, "location_id": course["ids"]["Cory"]})
+    with app.app_context():
+        assert (Group.query.one().call_url, Group.query.one().doc_url) == ("", "")
+
+
+def test_a_ticket_edited_where_it_is_keeps_its_links(app, course):
+    set_config(course, students_set_online_link="true", students_set_online_doc="true")
+    request_help(app, course, "Online")
+    set_config(course, students_set_online_link="false", students_set_online_doc="false")
+    with app.app_context():
+        ticket_id = Ticket.query.one().id
+    api(course["student"], "update_ticket", {"id": ticket_id, "location_id": course["ids"]["Online"],
+                                             "description": "new"})
+    with app.app_context():
+        assert (Ticket.query.one().call_url, Ticket.query.one().doc_url) == (CALL, DOC)

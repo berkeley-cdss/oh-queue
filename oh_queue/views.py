@@ -1303,7 +1303,12 @@ def apply_ticket_update(data, ticket=None):
     if "description" in data:
         ticket.description = data["description"]
     if "location_id" in data:
-        ticket.location = updated_location(data["location_id"], ticket.location_id)
+        location = updated_location(data["location_id"], ticket.location_id)
+        if location.id != ticket.location_id:
+            # Only the links a ticket made there could have. (The ticket's form
+            # sends its location with every change, so not when it stays.)
+            ticket.call_url, ticket.doc_url = asked_for_links(location, ticket.call_url, ticket.doc_url)
+        ticket.location = location
     if "assignment_id" in data:
         ticket.assignment = Assignment.query.filter_by(
             course=get_course(), id=data["assignment_id"]
@@ -1877,6 +1882,9 @@ def apply_group_update(data, group=None):
         group.question = data["question"]
     if "location_id" in data:
         group.location = updated_location(data["location_id"], group.location_id)
+        # A group only has links in an online location, as when it's made there.
+        if not group.location.online:
+            group.call_url, group.doc_url = "", ""
 
 
 @api("update_group")
