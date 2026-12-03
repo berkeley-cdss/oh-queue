@@ -11,6 +11,7 @@ from oh_queue.login import create_login_client
 from oh_queue.offerings import create_offering_pages
 from oh_queue.schema_check import check_schema_before_requests
 from oh_queue.security_headers import add_security_headers
+from oh_queue.session_cleanup import clean_up_sessions_on_requests
 
 # Flask-related stuff
 
@@ -63,6 +64,9 @@ Session(app)
 # A database that doesn't match the migrations gets an explanation rather than
 # errors from its first query (see schema_check.py).
 check_schema_before_requests(app, MIGRATIONS_DIR)
+
+# After the schema check, so a database it refuses isn't queried.
+clean_up_sessions_on_requests(app)
 
 
 # For Cloud Run and the Dockerfile's health check.
