@@ -67,7 +67,7 @@ export type Message = {
 
 export type Group = {
   id: number;
-  created: string; // ISO 8601 datetime string
+  created: string | null; // ISO 8601 datetime string; null for groups from the old sites
   attendees: Array<GroupAttendance>;
   location_id: number;
   ticket_id: number | null;

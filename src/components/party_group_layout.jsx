@@ -194,7 +194,11 @@ export function PartyGroupLayout({ state, loadGroup, socket }) {
                 {location.link && group.call_url && ` (${group.call_url})`}
               </small>
             </h2>
-            <p className="ticket-view-text">Created {ticketTimeAgo(group)}.</p>
+            {group.created && (
+              <p className="ticket-view-text">
+                Created {ticketTimeAgo(group)}.
+              </p>
+            )}
           </div>
           <div className="row">
             <div className="col-12 col-md-6 offset-md-3">

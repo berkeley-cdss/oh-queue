@@ -31,6 +31,7 @@ from flask_migrate import Migrate  # noqa: E402
 
 from oh_queue import app as flask_app  # noqa: E402
 from oh_queue import canvas_service  # noqa: E402
+from oh_queue import views as oh_queue_views  # noqa: E402
 from oh_queue.models import Offering  # noqa: E402
 from oh_queue.models import db as sqlalchemy_db  # noqa: E402
 
@@ -56,6 +57,8 @@ def app():
         sqlalchemy_db.create_all()
         sqlalchemy_db.session.add(Offering(canvas_id=101, key="cs61a", name="COMPSCI 61A - LEC 001", code="CS 61A"))
         sqlalchemy_db.session.commit()
+    # When each course last looked for abandoned groups: courses start over too.
+    oh_queue_views._abandoned_groups_checked.clear()
     yield flask_app
     with flask_app.app_context():
         sqlalchemy_db.session.remove()

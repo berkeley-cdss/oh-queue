@@ -4,6 +4,7 @@ import os
 from flask_session import Session
 from datetime import timedelta
 from oh_queue.api_keys import init_api_keys
+from oh_queue.cross_origin import refuse_cross_origin_requests
 from oh_queue.errors import register_error_handlers
 from oh_queue.dev_login import create_dev_login_page
 from oh_queue.login import create_login_client
@@ -18,17 +19,7 @@ from flask_compress import Compress
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from oh_queue.vite import vite_tags
-from oh_queue.jobs import job
-from oh_queue.models import (
-    Group,
-    GroupAttendance,
-    GroupAttendanceStatus,
-    GroupStatus,
-    Heartbeat,
-    db,
-    TicketStatus,
-    utcnow,
-)
+from oh_queue.models import db, TicketStatus
 
 logging.basicConfig(level=logging.INFO)
 
@@ -44,6 +35,11 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)
 app.jinja_env.globals.update({"TicketStatus": TicketStatus, "vite_tags": vite_tags})
 
 db.init_app(app)
+
+# Before the other before_request hooks, so a forged post reaches no view. (The
+# course pages still look up the offering first: URL value preprocessors run
+# before these hooks.)
+refuse_cross_origin_requests(app)
 
 # Initialize Canvas login and the pages for choosing a course
 create_login_client(app)
@@ -77,24 +73,6 @@ def health():
 
 # Import views, which need the app set up first
 import oh_queue.views  # noqa: E402
-
-
-@job(app, "clear_inactive_groups")
-def clear_inactive_groups():
-    active_groups = Group.query.filter_by(group_status=GroupStatus.active).all()
-    for group in active_groups:
-        recent = {
-            user.id for user in Heartbeat.recent(group.course, utcnow() - timedelta(minutes=3))
-        }
-        for attendance in group.attendees:
-            if (
-                attendance.group_attendance_status == GroupAttendanceStatus.present
-                and attendance.user_id in recent
-            ):
-                break
-        else:
-            oh_queue.views.delete_group_worker(group, emit=False)
-    db.session.commit()
 
 
 # Caching
