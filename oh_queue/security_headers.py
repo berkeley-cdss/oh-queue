@@ -52,7 +52,9 @@ def content_security_policy() -> str:
         "connect-src": "'self'" + (f"{extra} {server.replace('http', 'ws', 1)}" if server else ""),
         "object-src": "'none'",
         "base-uri": "'none'",
-        "form-action": "'self'",
+        # No form-action: browsers check it against every redirect after a form
+        # is sent, and a form sent after sign-in expires is redirected to
+        # bCourses and from there to CalNet.
         "frame-ancestors": "'none'",
     }
     return "; ".join(f"{name} {value}" for name, value in directives.items())

@@ -23,6 +23,8 @@ def test_every_response_has_them(client, path):
     assert csp["default-src"] == ["'self'"]
     assert csp["frame-ancestors"] == ["'none'"]
     assert csp["object-src"] == ["'none'"]
+    # A form sent after sign-in expires is redirected to bCourses and CalNet.
+    assert "form-action" not in csp
     # No HSTS in development, where the site is http.
     assert "Strict-Transport-Security" not in response.headers
 
