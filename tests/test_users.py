@@ -24,7 +24,7 @@ from oh_queue.models import (
     utcnow,
 )
 from oh_queue import views as oh_queue_views
-from oh_queue.views import ABANDONED_GROUP_AGE, ABANDONED_GROUP_CHECK_INTERVAL
+from oh_queue.views import ABANDONED_GROUP_AGE, ABANDONED_GROUP_CHECK_INTERVAL, ABANDONED_GROUP_RETRY_INTERVAL
 from tests.conftest import COURSE, canvas_sign_in, log_in, role
 
 OTHER = "/offerings/202"
@@ -359,15 +359,17 @@ def test_each_course_looks_for_abandoned_groups_every_few_minutes(app, monkeypat
     assert group_status(app, group_id) == GroupStatus.resolved
 
 
-def test_a_failed_look_doesnt_fail_the_check_in_and_is_tried_again(app, monkeypatch):
+def test_a_failed_look_doesnt_fail_the_check_in_and_is_tried_a_minute_later(app, monkeypatch):
     student = app.test_client()
     log_in(student, "student@example.edu", is_staff=False)
     group_id = make_group(app, "cs61a", "student@example.edu")
     set_heartbeat(app, "student@example.edu", "cs61a", ABANDONED_GROUP_AGE * 2)
     oh_queue_views._abandoned_groups_checked.clear()
     real = oh_queue_views.delete_group_worker
+    failures = []
 
     def fail(group, *, emit):
+        failures.append(group.id)
         raise RuntimeError("database hiccup")
 
     monkeypatch.setattr(oh_queue_views, "delete_group_worker", fail)
@@ -375,10 +377,27 @@ def test_a_failed_look_doesnt_fail_the_check_in_and_is_tried_again(app, monkeypa
     assert response.status_code == 200
     assert response.get_json()["updates"]
     assert group_status(app, group_id) == GroupStatus.active
-    # The next check-in looks again, without waiting for the interval.
+    # Not again on every check-in, while the error may still be there.
+    app.test_client().post(COURSE + "/api/connect", json={})
+    assert failures == [group_id]
+    # But sooner than the usual interval.
+    later = time.monotonic() + ABANDONED_GROUP_RETRY_INTERVAL + 1
+    monkeypatch.setattr(time, "monotonic", lambda: later)
     monkeypatch.setattr(oh_queue_views, "delete_group_worker", real)
     app.test_client().post(COURSE + "/api/connect", json={})
     assert group_status(app, group_id) == GroupStatus.resolved
+
+
+def test_groups_with_no_creation_time_are_listed(app):
+    """Groups from the old sites can have none, and stay open while their members are here."""
+    student = app.test_client()
+    log_in(student, "student@example.edu", is_staff=False)
+    group_id = make_group(app, "cs61a", "student@example.edu")
+    with app.app_context():
+        db.session.get(Group, group_id).created = None
+        db.session.commit()
+    groups = connect(student)["groups"]
+    assert [(group["id"], group["created"]) for group in groups] == [(group_id, None)]
 
 
 # Merging two rows for one person

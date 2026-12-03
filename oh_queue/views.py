@@ -246,7 +246,8 @@ def public_group_json(group: Group):
     goes to every signed-in student."""
     return {
         "id": group.id,
-        "created": group.created.isoformat(),
+        # None for groups copied from the old sites without one.
+        "created": group.created.isoformat() if group.created else None,
         # The group's page lists its members for students deciding whether
         # to join.
         "attendees": [
@@ -732,6 +733,10 @@ ABANDONED_GROUP_AGE = datetime.timedelta(hours=1)
 # page checks in (connect), so no scheduler is needed. Per server instance;
 # instances that both look just find nothing the second time.
 ABANDONED_GROUP_CHECK_INTERVAL = 5 * 60
+# How soon, in seconds, a course looks again after a look failed: soon enough
+# that a one-off error doesn't hold groups open for long, without repeating a
+# lasting one on every check-in.
+ABANDONED_GROUP_RETRY_INTERVAL = 60
 _abandoned_groups_checked = {}
 _abandoned_groups_lock = threading.Lock()
 
@@ -750,11 +755,14 @@ def close_abandoned_groups():
     try:
         _close_abandoned_groups(course)
     except Exception:
-        # The page's check-in goes on without it, and the next one tries again.
+        # The page's check-in goes on without it, and the course looks again
+        # after ABANDONED_GROUP_RETRY_INTERVAL.
         db.session.rollback()
         with _abandoned_groups_lock:
             if _abandoned_groups_checked.get(course) == now:
-                del _abandoned_groups_checked[course]
+                _abandoned_groups_checked[course] = (
+                    now - ABANDONED_GROUP_CHECK_INTERVAL + ABANDONED_GROUP_RETRY_INTERVAL
+                )
         app.logger.exception("Couldn't close %s's abandoned groups", course)
 
 
