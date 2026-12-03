@@ -128,8 +128,9 @@ def test_signed_out_visitors_see_no_location_links(app, queue):
     add_location(app, "Zoom", "https://zoom.example.edu/open", visible=True)
     add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
     links = location_links(queue["visitor"])
-    # They still see the locations, as the queue lists them.
-    assert (links["Zoom"], links["Old Zoom"]) == ("", "")
+    # They still see the visible locations, as the queue lists them.
+    assert links["Zoom"] == ""
+    assert "Old Zoom" not in links
 
 
 def test_staff_see_every_location_link(app, queue):
@@ -142,23 +143,23 @@ def test_staff_see_every_location_link(app, queue):
 def test_students_see_visible_location_links_and_their_own(app, queue):
     add_location(app, "Zoom", "https://zoom.example.edu/open", visible=True)
     hidden = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
-    assert location_links(queue["alice"])["Old Zoom"] == ""
+    assert location_links(queue["alice"]).get("Old Zoom", "") == ""
     # A hidden location that Alice's ticket is in, as when staff hide it while
     # she's there, still gives her its link.
     api(queue["staff"], "update_ticket", {"id": queue["alice_ticket"], "location_id": hidden})
     links = location_links(queue["alice"])
     assert (links["Zoom"], links["Old Zoom"]) == ("https://zoom.example.edu/open", "https://zoom.example.edu/hidden")
-    assert location_links(queue["bob"])["Old Zoom"] == ""
+    assert location_links(queue["bob"]).get("Old Zoom", "") == ""
     # And once her ticket is resolved, it doesn't.
     api(queue["alice"], "resolve", {"ticket_ids": [queue["alice_ticket"]]})
-    assert location_links(queue["alice"])["Old Zoom"] == ""
+    assert location_links(queue["alice"]).get("Old Zoom", "") == ""
 
 
 def test_group_members_see_their_group_location_link(app, queue):
     hidden = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
     api(queue["staff"], "update_group", {"id": queue["group"], "location_id": hidden})
     assert location_links(queue["bob"])["Old Zoom"] == "https://zoom.example.edu/hidden"
-    assert location_links(queue["alice"])["Old Zoom"] == ""
+    assert location_links(queue["alice"]).get("Old Zoom", "") == ""
 
 
 def test_students_cant_move_a_ticket_or_group_to_a_hidden_location(app, queue):
@@ -168,7 +169,7 @@ def test_students_cant_move_a_ticket_or_group_to_a_hidden_location(app, queue):
         # A warning, as the create form gets, not an error that reloads the page.
         response = api(queue["bob"], name, payload)
         assert response["messages"][0]["text"] == f"Unknown location (id: {hidden})"
-    assert location_links(queue["bob"])["Old Zoom"] == ""
+    assert location_links(queue["bob"]).get("Old Zoom", "") == ""
     with app.app_context():
         assert db.session.get(Group, queue["group"]).location_id != hidden
 
@@ -182,7 +183,7 @@ def test_students_cant_open_a_ticket_or_group_in_a_hidden_location(app, queue):
     for name in ("create", "create_group"):
         response = api(queue["alice"], name, form)
         assert response["messages"][0]["text"] == f"Unknown location (id: {hidden})"
-    assert location_links(queue["alice"])["Old Zoom"] == ""
+    assert location_links(queue["alice"]).get("Old Zoom", "") == ""
 
 
 def test_students_can_keep_a_ticket_in_a_location_hidden_since(app, queue):
@@ -199,7 +200,7 @@ def test_students_cant_join_a_group_in_a_hidden_location(app, queue):
     api(queue["staff"], "update_group", {"id": queue["group"], "location_id": hidden})
     response = api(queue["alice"], "join_group", queue["group"])
     assert response["messages"][0]["text"] == "That group's location is closed, so it can't be joined."
-    assert location_links(queue["alice"])["Old Zoom"] == ""
+    assert location_links(queue["alice"]).get("Old Zoom", "") == ""
     assert [a["user"]["name"] for a in state(queue["bob"])["groups"][0]["attendees"]] == ["Bob Student"]
 
 
@@ -212,7 +213,7 @@ def test_students_cant_join_a_group_whose_ticket_is_in_a_hidden_location(app, qu
     assert location_links(queue["bob"])["Old Zoom"] == "https://zoom.example.edu/hidden"
     response = api(queue["alice"], "join_group", queue["group"])
     assert response["messages"][0]["text"] == "That group's location is closed, so it can't be joined."
-    assert location_links(queue["alice"])["Old Zoom"] == ""
+    assert location_links(queue["alice"]).get("Old Zoom", "") == ""
 
 
 def add_present_group(app, email, location_id, status):
@@ -238,7 +239,7 @@ def test_two_groups_at_once_dont_break_the_queue(app, queue):
 def test_a_closed_group_doesnt_give_its_location_link(app, queue):
     hidden = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
     add_present_group(app, "bob@example.edu", hidden, "resolved")
-    assert location_links(queue["bob"])["Old Zoom"] == ""
+    assert location_links(queue["bob"]).get("Old Zoom", "") == ""
 
 
 def test_group_members_see_their_group_in_full(queue):
@@ -372,3 +373,58 @@ def test_links_can_be_255_characters_but_not_256(app, queue):
         assert (response is None) == saved
         with app.app_context():
             assert (User.query.filter_by(email="ta@example.edu").one().call_url == link) == saved
+
+
+def assignment_names(client):
+    return {assignment["name"] for assignment in state(client)["assignments"]}
+
+
+def add_hidden_assignment(app):
+    with app.app_context():
+        assignment = Assignment(name="Midterm review", visible=False, course="cs61a")
+        db.session.add(assignment)
+        db.session.commit()
+        return assignment.id
+
+
+def test_hidden_assignments_and_locations_go_only_to_staff_until_used(app, queue):
+    add_hidden_assignment(app)
+    add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
+    assert "Midterm review" in assignment_names(queue["staff"])
+    assert "Old Zoom" in location_links(queue["staff"])
+    for viewer in ("alice", "bob", "visitor"):
+        assert "Midterm review" not in assignment_names(queue[viewer])
+        assert "Old Zoom" not in location_links(queue[viewer])
+        assert "Hog" in assignment_names(queue[viewer])
+
+
+def test_hidden_ones_used_by_live_tickets_and_groups_go_to_students_who_see_them(app, queue):
+    assignment = add_hidden_assignment(app)
+    location = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
+    # A live ticket's: the queue lists it to every student.
+    api(queue["staff"], "update_ticket", {"id": queue["alice_ticket"], "assignment_id": assignment,
+                                          "location_id": location})
+    for student in ("alice", "bob"):
+        assert "Midterm review" in assignment_names(queue[student])
+        assert "Old Zoom" in location_links(queue[student])
+    # Signed-out visitors see no tickets, so get neither.
+    assert "Midterm review" not in assignment_names(queue["visitor"])
+    assert "Old Zoom" not in location_links(queue["visitor"])
+    # Once resolved, only its student, whose page still lists it, gets them.
+    api(queue["staff"], "resolve", {"ticket_ids": [queue["alice_ticket"]]})
+    assert "Midterm review" in assignment_names(queue["alice"])
+    assert location_links(queue["alice"])["Old Zoom"] == ""
+    assert "Midterm review" not in assignment_names(queue["bob"])
+    assert "Old Zoom" not in location_links(queue["bob"])
+
+
+def test_hidden_ones_used_by_an_active_group_go_to_every_student(app, queue):
+    assignment = add_hidden_assignment(app)
+    location = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
+    api(queue["staff"], "update_group", {"id": queue["group"], "assignment_id": assignment, "location_id": location})
+    # Every student sees the group's card.
+    assert "Midterm review" in assignment_names(queue["alice"])
+    assert location_links(queue["alice"])["Old Zoom"] == ""
+    api(queue["staff"], "delete_group", queue["group"])
+    assert "Midterm review" not in assignment_names(queue["alice"])
+    assert "Old Zoom" not in location_links(queue["alice"])

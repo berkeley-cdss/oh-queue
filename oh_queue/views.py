@@ -180,6 +180,31 @@ def can_see_location_links():
     return lambda location: location.visible or location.id in own
 
 
+def can_see_hidden(ticket_column, group_column):
+    """Which of the course's assignments or locations (whichever the columns
+    refer to) the current user is sent, as a function of the row: staff get
+    every one; students get visible ones, and hidden ones still used by a
+    live ticket or group, which the queue lists, or by any of their own
+    tickets, which their page lists; signed-out visitors, who see no
+    tickets, get visible ones."""
+    if current_user.is_authenticated and current_user.is_staff:
+        return lambda row: True
+    used = set()
+    if current_user.is_authenticated:
+        used |= {
+            row_id for (row_id,) in db.session.query(ticket_column).filter(
+                Ticket.course == get_course(),
+                or_(Ticket.status.in_(active_statuses), Ticket.user_id == current_user.id),
+            ).distinct()
+        }
+        used |= {
+            row_id for (row_id,) in db.session.query(group_column).filter(
+                Group.course == get_course(), Group.group_status == GroupStatus.active
+            ).distinct()
+        }
+    return lambda row: row.visible or row.id in used
+
+
 def usable_location(location_id, current_id=None):
     """The course's location with this id, if the current user may put a ticket
     or group there, or join a group there: staff anywhere, students only in
@@ -350,8 +375,9 @@ def emit_state(attrs, entity=None):
         state["tickets"] = [ticket_json(ticket) for ticket in tickets]
     if "assignments" in attrs:
         assignments = Assignment.query.filter_by(course=get_course()).all()
+        shown = can_see_hidden(Ticket.assignment_id, Group.assignment_id)
         state["assignments"] = [
-            assignment_json(assignment) for assignment in assignments
+            assignment_json(assignment) for assignment in assignments if shown(assignment)
         ]
     if "locations" in attrs:
         # First: it commits, which would make each location below load again.
@@ -360,6 +386,8 @@ def emit_state(attrs, entity=None):
             Location.course == get_course(), Location.name != "Online"
         ).all()
         locations.append(online_location)
+        shown = can_see_hidden(Ticket.location_id, Group.location_id)
+        locations = [location for location in locations if shown(location)]
         can_see_link = can_see_location_links()
         state["locations"] = [location_json(location, can_see_link(location)) for location in locations]
     if "config" in attrs:
