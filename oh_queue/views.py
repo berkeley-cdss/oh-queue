@@ -180,29 +180,45 @@ def can_see_location_links():
     return lambda location: location.visible or location.id in own
 
 
-def can_see_hidden(ticket_column, group_column):
-    """Which of the course's assignments or locations (whichever the columns
-    refer to) the current user is sent, as a function of the row: staff get
-    every one; students get visible ones, and hidden ones still used by a
-    live ticket or group, which the queue lists, or by any of their own
-    tickets, which their page lists; signed-out visitors, who see no
-    tickets, get visible ones."""
+def ids_in_use():
+    """The assignments' and locations' ids, as two sets, of every ticket and
+    group the current student can be sent: the queue's live tickets and
+    active groups, which every student sees; their own tickets, which their
+    page lists; and the tickets and groups of groups they're in. Each from an
+    indexed query, as this runs on every check-in."""
+    me = current_user.id
+    mine = GroupAttendance.query.filter_by(
+        user_id=me, course=get_course(), group_attendance_status=GroupAttendanceStatus.present
+    ).with_entities(GroupAttendance.group_id)
+    queries = [
+        db.session.query(Ticket.assignment_id, Ticket.location_id)
+        .filter(Ticket.course == get_course(), Ticket.status.in_(active_statuses)),
+        db.session.query(Ticket.assignment_id, Ticket.location_id)
+        .filter(Ticket.course == get_course(), Ticket.user_id == me),
+        db.session.query(Ticket.assignment_id, Ticket.location_id)
+        .join(Group, Group.ticket_id == Ticket.id).filter(Group.id.in_(mine)),
+        db.session.query(Group.assignment_id, Group.location_id)
+        .filter(Group.course == get_course(), Group.group_status == GroupStatus.active),
+        db.session.query(Group.assignment_id, Group.location_id).filter(Group.id.in_(mine)),
+    ]
+    assignments, locations = set(), set()
+    for query in queries:
+        for assignment_id, location_id in query.distinct():
+            assignments.add(assignment_id)
+            locations.add(location_id)
+    return assignments, locations
+
+
+def shown_to_current_user():
+    """Which of the course's assignments and locations the current user is
+    sent, as a function of the row: staff get every one; students get visible
+    ones, and hidden ones used by any ticket or group they can be sent
+    (ids_in_use), whose pages show their names; signed-out visitors, who are
+    sent no tickets or groups, get visible ones."""
     if current_user.is_authenticated and current_user.is_staff:
         return lambda row: True
-    used = set()
-    if current_user.is_authenticated:
-        used |= {
-            row_id for (row_id,) in db.session.query(ticket_column).filter(
-                Ticket.course == get_course(),
-                or_(Ticket.status.in_(active_statuses), Ticket.user_id == current_user.id),
-            ).distinct()
-        }
-        used |= {
-            row_id for (row_id,) in db.session.query(group_column).filter(
-                Group.course == get_course(), Group.group_status == GroupStatus.active
-            ).distinct()
-        }
-    return lambda row: row.visible or row.id in used
+    assignments, locations = ids_in_use() if current_user.is_authenticated else (set(), set())
+    return lambda row: row.visible or row.id in (assignments if isinstance(row, Assignment) else locations)
 
 
 def usable_location(location_id, current_id=None):
@@ -346,6 +362,31 @@ def current_user_state():
     return state
 
 
+def assignments_and_locations_state(attrs):
+    """The course's assignments and locations, if ``attrs`` asks for them, as
+    the current user is sent them (shown_to_current_user)."""
+    state = {}
+    if "assignments" not in attrs and "locations" not in attrs:
+        return state
+    shown = shown_to_current_user()
+    if "assignments" in attrs:
+        assignments = Assignment.query.filter_by(course=get_course()).all()
+        state["assignments"] = [
+            assignment_json(assignment) for assignment in assignments if shown(assignment)
+        ]
+    if "locations" in attrs:
+        # First: it commits, which would make each location below load again.
+        online_location = get_online_location()
+        locations = Location.query.filter(
+            Location.course == get_course(), Location.name != "Online"
+        ).all()
+        locations.append(online_location)
+        locations = [location for location in locations if shown(location)]
+        can_see_link = can_see_location_links()
+        state["locations"] = [location_json(location, can_see_link(location)) for location in locations]
+    return state
+
+
 def emit_state(attrs, entity=None):
     state = {}
     if "tickets" in attrs and not current_user.is_authenticated:
@@ -373,23 +414,7 @@ def emit_state(attrs, entity=None):
             if can_view_ticket(entity):
                 tickets.append(entity)
         state["tickets"] = [ticket_json(ticket) for ticket in tickets]
-    if "assignments" in attrs:
-        assignments = Assignment.query.filter_by(course=get_course()).all()
-        shown = can_see_hidden(Ticket.assignment_id, Group.assignment_id)
-        state["assignments"] = [
-            assignment_json(assignment) for assignment in assignments if shown(assignment)
-        ]
-    if "locations" in attrs:
-        # First: it commits, which would make each location below load again.
-        online_location = get_online_location()
-        locations = Location.query.filter(
-            Location.course == get_course(), Location.name != "Online"
-        ).all()
-        locations.append(online_location)
-        shown = can_see_hidden(Ticket.location_id, Group.location_id)
-        locations = [location for location in locations if shown(location)]
-        can_see_link = can_see_location_links()
-        state["locations"] = [location_json(location, can_see_link(location)) for location in locations]
+    state.update(assignments_and_locations_state(attrs))
     if "config" in attrs:
         state["config"] = config_json()
     if "groups" in attrs:
