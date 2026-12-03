@@ -2,6 +2,7 @@ import React from "react";
 import { ConfigLinkedMarkdownInput } from "./config_linked_markdown_input";
 import { ConfigLinkedNumeric } from "./config_linked_numeric";
 import { ConfigLinkedToggle } from "./config_linked_toggle";
+import { MAX_JUGGLING_DELAY } from "../limits";
 
 export function AdminConfigManager({ state: { config } }) {
   return (
@@ -69,6 +70,8 @@ export function AdminConfigManager({ state: { config } }) {
                   config={config}
                   configKey="juggling_delay"
                   label="Delay before students can request to be taken off hold, in minutes"
+                  min={0}
+                  max={MAX_JUGGLING_DELAY}
                 />
               </td>
             </tr>

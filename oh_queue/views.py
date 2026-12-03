@@ -407,97 +407,35 @@ def emit_state(attrs, entity=None):
     add_response("state", state)
 
 
+# Every setting a course has, with its default and whether students can see it.
+CONFIG_DEFAULTS = [
+    ("welcome", "Welcome to the OH Queue!", True),
+    ("is_queue_open", "true", True),
+    ("description_required", "false", True),
+    ("queue_magic_word_mode", "none", True),
+    ("queue_magic_word_data", "", False),
+    ("juggling_delay", "5", True),
+    ("ticket_prompt", "", True),
+    ("online_active", "false", True),
+    ("students_set_online_link", "false", True),
+    ("students_set_online_doc", "false", True),
+    ("party_enabled", "false", True),
+    ("allow_private_party_tickets", "true", True),
+    ("party_name", "Party", True),
+    ("default_description", "", True),
+    ("show_presence", "true", True),
+    ("enable_shuffle", "false", True),
+    ("send_ticket_notifications", "true", True),
+]
+
+
 def init_config():
-    db.session.add(
-        ConfigEntry(
-            key="welcome",
-            value="Welcome to the OH Queue!",
-            public=True,
-            course=get_course(),
-        )
-    )
-    db.session.add(
-        ConfigEntry(key="is_queue_open", value="true", public=True, course=get_course())
-    )
-    db.session.add(
-        ConfigEntry(
-            key="description_required", value="false", public=True, course=get_course()
-        )
-    )
-    db.session.add(
-        ConfigEntry(
-            key="queue_magic_word_mode", value="none", public=True, course=get_course()
-        )
-    )
-    db.session.add(
-        ConfigEntry(
-            key="queue_magic_word_data", value="", public=False, course=get_course()
-        )
-    )
-    db.session.add(
-        ConfigEntry(key="juggling_delay", value="5", public=True, course=get_course())
-    )
-    db.session.add(
-        ConfigEntry(key="ticket_prompt", value="", public=True, course=get_course())
-    )
-    db.session.add(
-        ConfigEntry(
-            key="online_active", value="false", public=True, course=get_course()
-        )
-    )
-    db.session.add(
-        ConfigEntry(
-            key="students_set_online_link",
-            value="false",
-            public=True,
-            course=get_course(),
-        )
-    )
-    db.session.add(
-        ConfigEntry(
-            key="students_set_online_doc",
-            value="false",
-            public=True,
-            course=get_course(),
-        )
-    )
-    db.session.add(
-        ConfigEntry(
-            key="party_enabled", value="false", public=True, course=get_course()
-        )
-    )
-    db.session.add(
-        ConfigEntry(
-            key="allow_private_party_tickets",
-            value="true",
-            public=True,
-            course=get_course(),
-        )
-    )
-    db.session.add(
-        ConfigEntry(key="party_name", value="Party", public=True, course=get_course())
-    )
-    db.session.add(
-        ConfigEntry(
-            key="default_description", value="", public=True, course=get_course()
-        )
-    )
-    db.session.add(
-        ConfigEntry(key="show_presence", value="true", public=True, course=get_course())
-    )
-    db.session.add(
-        ConfigEntry(
-            key="enable_shuffle", value="false", public=True, course=get_course()
-        )
-    )
-    db.session.add(
-        ConfigEntry(
-            key="send_ticket_notifications",
-            value="true",
-            public=True,
-            course=get_course(),
-        )
-    )
+    """Give the course any setting it doesn't have yet, with its default: a new
+    course gets them all, and one copied from the old queue gets the newer ones."""
+    have = {key for (key,) in db.session.query(ConfigEntry.key).filter_by(course=get_course())}
+    for key, value, public in CONFIG_DEFAULTS:
+        if key not in have:
+            db.session.add(ConfigEntry(key=key, value=value, public=public, course=get_course()))
     db.session.commit()
 
 
@@ -505,10 +443,7 @@ def init_config():
 @bp.route("/")
 @bp.route("/<path:path>")
 def index(*args, **kwargs):
-    check = db.session.query(ConfigEntry).filter_by(course=get_course()).first()
-    if not check:
-        init_config()
-    db.session.commit()
+    init_config()
 
     return render_template(
         "index.html",
@@ -585,7 +520,20 @@ CONFIG_TEXT = {
     "default_description": ("description template", MAX_DESCRIPTION_LENGTH, False),
     "welcome": ("welcome message", MAX_DESCRIPTION_LENGTH, False),
     "ticket_prompt": ("ticket prompt", MAX_DESCRIPTION_LENGTH, False),
+    "party_name": ("party name", MAX_TEXT_LENGTH, False),
+    "queue_magic_word_data": ("magic word", MAX_TEXT_LENGTH, False),
 }
+# Settings that are on or off.
+CONFIG_TOGGLES = {
+    "is_queue_open", "description_required", "online_active", "students_set_online_link",
+    "students_set_online_doc", "party_enabled", "allow_private_party_tickets", "show_presence",
+    "enable_shuffle", "send_ticket_notifications",
+}
+MAGIC_WORD_MODES = {"none", "text", "timed_numeric"}
+# The longest juggling delay, in minutes: a day. The form's copy is in src/limits.ts.
+MAX_JUGGLING_DELAY = 24 * 60
+# Every setting update_config changes; init_config makes them all.
+CONFIG_KEYS = set(CONFIG_TEXT) | CONFIG_TOGGLES | {"queue_magic_word_mode", "juggling_delay"}
 
 
 def text_error(data, fields, **page):
@@ -1476,24 +1424,132 @@ def update_location(data):
     return location_json(location)
 
 
-@api("update_config")
-@is_staff
-def update_config(data):
-    config = {}
-    if "keys" in data:
-        config = {k: v for k, v in zip(data["keys"], data["values"]) if v is not None}
-    elif "key" in data:
-        config = {data["key"]: data["value"]}
-    if not all(isinstance(value, str) for value in config.values()):
-        return socket_error("Settings must be text.", category="warning")
+def config_value(key):
+    return ConfigEntry.query.filter_by(course=get_course(), key=key).one().value
+
+
+def unknown_setting_error(keys):
+    """The warning for a setting name the course doesn't have, or None."""
+    unknown = sorted(key for key in keys if key not in CONFIG_KEYS)
+    if unknown:
+        return socket_error(f"There's no setting called {unknown[0]!r}.", category="warning")
+    return None
+
+
+def config_error(config):
+    """The warning for settings that aren't valid, which would break the
+    course's queue until fixed, or None."""
+    unknown = unknown_setting_error(config)
+    if unknown:
+        return unknown
     too_long = text_error(config, CONFIG_TEXT)
     if too_long:
         return too_long
-    if "queue_magic_word_mode" in config:
-        if config["queue_magic_word_mode"] == "timed_numeric":
-            config["queue_magic_word_data"] = (
-                format(random.randrange(2**64), "x") + ":60:0:9999"
-            )
+    for key in CONFIG_TOGGLES & config.keys():
+        if config[key] not in ("true", "false"):
+            return socket_error(f"The {key} setting must be true or false.", category="warning")
+    if "juggling_delay" in config:
+        delay = config["juggling_delay"]
+        # isdecimal, not isdigit: int() refuses some digits, like superscripts.
+        # The length first: int() refuses strings of more than 4,300 digits.
+        if (not (delay.isascii() and delay.isdecimal()) or len(delay) > len(str(MAX_JUGGLING_DELAY))
+                or int(delay) > MAX_JUGGLING_DELAY):
+            return socket_error(f"The juggling delay must be a whole number of minutes from 0 to "
+                                f"{MAX_JUGGLING_DELAY}.", category="warning")
+    mode = config.get("queue_magic_word_mode")
+    if mode is not None and mode not in MAGIC_WORD_MODES:
+        return socket_error("The magic word must be none, text or timed_numeric.", category="warning")
+    if mode is None and "queue_magic_word_data" in config:
+        mode = config_value("queue_magic_word_mode")
+        if mode == "timed_numeric":
+            # The data is the time-based code's seed, which the server makes.
+            return socket_error("The time-based magic word is made by the queue, so it can't be set.",
+                                category="warning")
+    if mode == "text":
+        if "queue_magic_word_data" in config:
+            word = config["queue_magic_word_data"]
+        else:
+            # The saved data is the word unless it's the time-based mode's seed,
+            # which nobody knows. (Turning that mode off clears its seed.)
+            word = ""
+            if config_value("queue_magic_word_mode") != "timed_numeric":
+                word = config_value("queue_magic_word_data")
+        if not word.strip():
+            return socket_error("Type the magic word students should use.", category="warning")
+    if "party_name" in config and not config["party_name"].strip():
+        return socket_error("The party name can't be empty.", category="warning")
+    return None
+
+
+# What update_config gets for an empty body, for which the api decorator
+# passes nothing: unlike a null body, which it passes as None.
+EMPTY_BODY = object()
+
+
+def config_from_request(data):
+    """The settings an update_config request sends, as (settings, None), or
+    (None, the warning) if it isn't well formed."""
+    if data is EMPTY_BODY:
+        return {}, None
+
+    def malformed():
+        return socket_error("Send each setting's key and value.", category="warning")
+
+    def not_text():
+        return socket_error("Setting names must be text.", category="warning")
+
+    if not isinstance(data, dict):
+        return None, malformed()
+    if "keys" in data:
+        keys, values = data["keys"], data.get("values")
+        if not isinstance(keys, list) or not isinstance(values, list) or len(keys) != len(values):
+            return None, malformed()
+        if not all(isinstance(key, str) for key in keys):
+            return None, not_text()
+        # Before the nulls are dropped, so a misspelled name is never ignored.
+        unknown = unknown_setting_error(keys)
+        if unknown:
+            return None, unknown
+        return {k: v for k, v in zip(keys, values) if v is not None}, None
+    if "key" in data:
+        if "value" not in data:
+            return None, malformed()
+        if not isinstance(data["key"], str):
+            return None, not_text()
+        return {data["key"]: data["value"]}, None
+    return {}, None
+
+
+@api("update_config")
+@is_staff
+def update_config(data=EMPTY_BODY):
+    config, error = config_from_request(data)
+    if error:
+        return error
+    # Lock the course's settings until this request commits, so that two staff
+    # saving at once can't each check theirs against settings the other is
+    # changing (like a magic word mode and its word). In id order, so that two
+    # requests can't each hold rows the other waits for.
+    ConfigEntry.query.filter_by(course=get_course()).order_by(ConfigEntry.id) \
+        .with_for_update().populate_existing().all()
+    if config.get("queue_magic_word_mode") in ("none", "timed_numeric"):
+        # The data is only used in text mode, and the form sends whatever it
+        # holds, which may be an old word longer than the limit: checking it
+        # would stop staff from changing the mode. Keep the saved data instead
+        # (the time-based mode makes a new seed below).
+        config.pop("queue_magic_word_data", None)
+        if config["queue_magic_word_mode"] == "none" and config_value("queue_magic_word_mode") == "timed_numeric":
+            # But not the time-based mode's seed, which nobody knows: text mode
+            # would otherwise take it as the word.
+            config["queue_magic_word_data"] = ""
+    if not all(isinstance(value, str) for value in config.values()):
+        return socket_error("Settings must be text.", category="warning")
+    error = config_error(config)
+    if error:
+        return error
+    if config.get("queue_magic_word_mode") == "timed_numeric":
+        # Whatever the form sent (it shows the current code) is replaced by a new seed.
+        config["queue_magic_word_data"] = format(random.randrange(2**64), "x") + ":60:0:9999"
     for key, value in config.items():
         entry = ConfigEntry.query.filter_by(key=key, course=get_course()).one()
         entry.value = value
