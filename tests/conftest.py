@@ -56,8 +56,6 @@ def app():
         sqlalchemy_db.create_all()
         sqlalchemy_db.session.add(Offering(canvas_id=101, key="cs61a", name="COMPSCI 61A - LEC 001", code="CS 61A"))
         sqlalchemy_db.session.commit()
-    # Kept per user id, and ids start over with the tables.
-    flask_app.extensions["magic_word_failures"].failures.clear()
     yield flask_app
     with flask_app.app_context():
         sqlalchemy_db.session.remove()

@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 from flask import Blueprint, abort, g, jsonify, render_template, request, url_for
 from flask_login import current_user
 from oh_queue import app, db
-from oh_queue.api_keys import FailureLimiter, audit_log, authenticate, create_key, record_use, refuse_request
+from oh_queue.api_keys import audit_log, authenticate, create_key, record_use, refuse_request
 from oh_queue.login import forget_expired_sign_in
 from oh_queue.models import (
     ApiKey,
@@ -25,6 +25,7 @@ from oh_queue.models import (
     GroupStatus,
     Heartbeat,
     Location,
+    MagicWordFailure,
     Ticket,
     TicketEvent,
     TicketEventType,
@@ -828,23 +829,58 @@ def check_magic_word(magic_word):
 
 # Wrong magic words one person may send in a course before they're refused there for a while, so
 # a script can't try codes until one works (timed_numeric has 10,000, three of
-# which work at a time). Kept per server instance, like the API key limit.
+# which work at a time).
 MAGIC_WORD_FAILURE_LIMIT = 5
-MAGIC_WORD_FAILURE_WINDOW = 15 * 60
-app.extensions["magic_word_failures"] = FailureLimiter(MAGIC_WORD_FAILURE_LIMIT, MAGIC_WORD_FAILURE_WINDOW)
+MAGIC_WORD_FAILURE_WINDOW = datetime.timedelta(minutes=15)
 
 
-def magic_word_client():
-    """Whose wrong magic words these are: each person's are counted in each
-    course, since every course has its own magic word, and forgotten when
-    staff change it (forget_magic_word_failures)."""
-    return f"{get_course()}:{current_user.id}"
+def magic_word_retry_after(now, attempt=None):
+    """Seconds until the current user may try a magic word in this course: 0
+    if they may now. They're refused while their latest
+    MAGIC_WORD_FAILURE_LIMIT wrong words, besides ``attempt``, are all from the
+    last MAGIC_WORD_FAILURE_WINDOW."""
+    query = MagicWordFailure.query.filter(
+        MagicWordFailure.course == get_course(),
+        MagicWordFailure.user_id == current_user.id,
+        MagicWordFailure.time > now - MAGIC_WORD_FAILURE_WINDOW,
+    )
+    if attempt is not None:
+        query = query.filter(MagicWordFailure.id != attempt.id)
+    times = [
+        at for (at,) in query.with_entities(MagicWordFailure.time)
+        .order_by(MagicWordFailure.time.desc())
+        .limit(MAGIC_WORD_FAILURE_LIMIT)
+    ]
+    if len(times) < MAGIC_WORD_FAILURE_LIMIT:
+        return 0
+    return max(math.ceil((times[-1] + MAGIC_WORD_FAILURE_WINDOW - now).total_seconds()), 1)
+
+
+def start_magic_word_attempt(now):
+    """Count a magic word as wrong before it's checked, and commit it, so
+    requests sent at once each see the others' and at most
+    MAGIC_WORD_FAILURE_LIMIT of them are checked. Also forgets everyone's
+    wrong words that have left the window."""
+    MagicWordFailure.query.filter(MagicWordFailure.time <= now - MAGIC_WORD_FAILURE_WINDOW).delete(
+        synchronize_session=False
+    )
+    attempt = MagicWordFailure(course=get_course(), user_id=current_user.id, time=now)
+    db.session.add(attempt)
+    db.session.commit()
+    return attempt
+
+
+def forget_magic_word_attempt(attempt):
+    """The word was right, or wasn't checked: it doesn't count."""
+    db.session.delete(attempt)
+    db.session.commit()
 
 
 def forget_magic_word_failures():
     """Let everyone in the course try the new magic word: words typed for the
-    old one, or while it was changing, don't count against it."""
-    app.extensions["magic_word_failures"].forget(f"{get_course()}:")
+    old one, or while it was changing, don't count against it. Committed with
+    the new word."""
+    MagicWordFailure.query.filter_by(course=get_course()).delete(synchronize_session=False)
 
 
 def wait_text(seconds):
@@ -890,18 +926,25 @@ def create(form):
     if not is_open or (party_enabled and not private_party_tickets_allowed):
         return socket_error("The queue is closed", category="warning")
     # Checked before the magic word, so a limited person can't keep guessing.
-    failures = app.extensions["magic_word_failures"]
-    retry_after = failures.retry_after(magic_word_client())
+    now = utcnow()
+    retry_after = magic_word_retry_after(now)
+    magic_word = form.get("magic_word")
+    # No magic word isn't a guess: a page opened before staff turned the
+    # magic word on has nowhere to type one.
+    attempt = None
+    if not retry_after and magic_word:
+        attempt = start_magic_word_attempt(now)
+        # Checked again with the attempt counted, for requests sent at once.
+        retry_after = magic_word_retry_after(now, attempt)
+        if retry_after:
+            forget_magic_word_attempt(attempt)
     if retry_after:
         return socket_error(f"Too many wrong magic words. Try again in {wait_text(retry_after)}.",
                             category="warning")
-    magic_word = form.get("magic_word")
     if not check_magic_word(magic_word):
-        # No magic word isn't a guess: a page opened before staff turned the
-        # magic word on has nowhere to type one.
-        if magic_word:
-            failures.record(magic_word_client())
         return socket_error("Invalid magic_word", category="warning")
+    if attempt is not None:
+        forget_magic_word_attempt(attempt)
     my_ticket = Ticket.for_user(current_user)
     if my_ticket:
         return socket_error(
@@ -1392,9 +1435,9 @@ def update_config(data):
     for key, value in config.items():
         entry = ConfigEntry.query.filter_by(key=key, course=get_course()).one()
         entry.value = value
-    db.session.commit()
     if config.keys() & {"queue_magic_word_mode", "queue_magic_word_data"}:
         forget_magic_word_failures()
+    db.session.commit()
 
     emit_state(["config", "locations"])
 

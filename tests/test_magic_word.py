@@ -1,11 +1,12 @@
 """Wrong magic words are limited per person in each course, so a script can't try codes until one works."""
 
-import time
+import datetime
 import zlib
 
 import pytest
 
-from oh_queue.models import Assignment, Location, Offering, Ticket, db
+from oh_queue import views
+from oh_queue.models import Assignment, Location, MagicWordFailure, Offering, Ticket, db
 from oh_queue.views import MAGIC_WORD_FAILURE_LIMIT, MAGIC_WORD_FAILURE_WINDOW, wait_text
 from tests.conftest import COURSE, canvas_sign_in, log_in, role
 
@@ -60,13 +61,81 @@ def test_wrong_magic_words_are_limited(app, people):
     assert tickets(app) == 1
 
 
-def test_people_can_try_again_after_the_window(app, people, monkeypatch):
+def failures(app):
+    with app.app_context():
+        return MagicWordFailure.query.count()
+
+
+def age_failures(app):
+    """Move every wrong word back to just before the window."""
+    with app.app_context():
+        for failure in MagicWordFailure.query:
+            failure.time -= MAGIC_WORD_FAILURE_WINDOW + datetime.timedelta(seconds=1)
+        db.session.commit()
+
+
+def test_people_can_try_again_after_the_window(app, people):
     for _ in range(MAGIC_WORD_FAILURE_LIMIT):
         create(people, "alice", "wrong")
-    later = time.monotonic() + MAGIC_WORD_FAILURE_WINDOW + 1
-    monkeypatch.setattr(time, "monotonic", lambda: later)
+    age_failures(app)
     assert created(create(people, "alice", "oski"))
     assert tickets(app) == 1
+
+
+def test_old_wrong_words_are_deleted(app, people):
+    for _ in range(MAGIC_WORD_FAILURE_LIMIT):
+        create(people, "alice", "wrong")
+    age_failures(app)
+    # Anyone's next guess deletes everyone's old ones.
+    create(people, "bob", "wrong")
+    assert failures(app) == 1
+
+
+def test_only_wrong_words_are_kept(app, people):
+    create(people, "alice", "wrong")
+    create(people, "alice", "oski")
+    assert failures(app) == 1
+    for _ in range(MAGIC_WORD_FAILURE_LIMIT):
+        create(people, "bob", "wrong")
+    # Refused while limited, without counting again.
+    create(people, "bob", "wrong")
+    assert failures(app) == 1 + MAGIC_WORD_FAILURE_LIMIT
+
+
+def test_a_magic_word_counts_while_its_checked(app, people, monkeypatch):
+    """So requests sent at once see each other's guesses, and no more than the
+    limit of them are checked."""
+    counted = []
+
+    def check(magic_word):
+        counted.append(MagicWordFailure.query.count())
+        return magic_word == "oski"
+
+    monkeypatch.setattr(views, "check_magic_word", check)
+    assert created(create(people, "alice", "oski"))
+    assert counted == [1]
+    assert failures(app) == 0
+
+
+def test_requests_past_the_limit_arent_checked(app, people, monkeypatch):
+    """A request that sees, once its own guess is counted, that the limit's
+    worth of others are already being checked is refused without checking."""
+    for _ in range(MAGIC_WORD_FAILURE_LIMIT - 1):
+        create(people, "alice", "wrong")
+    real_retry_after = views.magic_word_retry_after
+
+    def retry_after(now, attempt=None):
+        if attempt is not None:
+            # Another request's guess, committed between this one's two checks.
+            with app.app_context():
+                db.session.add(MagicWordFailure(course=attempt.course, user_id=attempt.user_id, time=now))
+                db.session.commit()
+        return real_retry_after(now, attempt)
+
+    monkeypatch.setattr(views, "magic_word_retry_after", retry_after)
+    monkeypatch.setattr(views, "check_magic_word", lambda magic_word: pytest.fail("checked past the limit"))
+    assert "Too many wrong magic words" in warning(create(people, "alice", "oski"))
+    assert failures(app) == MAGIC_WORD_FAILURE_LIMIT
 
 
 def test_the_right_magic_word_works_until_the_limit(app, people):
