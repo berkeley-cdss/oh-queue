@@ -389,6 +389,7 @@ def breakout_location(app):
     ("Breakout Room 6", "Breakout Room 6"),
     ("Table 3: by the window", "Table 3: by the window"),
     ("Room:5", "Room:5"),
+    ("Room: 5 (back)", "Room: 5 (back)"),
     ("https://zoom.us/j/1?room=6", "https://zoom.us/j/1?room=6"),
 ])
 def test_breakout_rooms_are_saved_as_typed(app, queue, breakout_location, room, saved):
@@ -404,7 +405,12 @@ def test_breakout_rooms_are_saved_as_typed(app, queue, breakout_location, room, 
 
 
 @pytest.mark.parametrize("room", ["javascript:alert(1)", " JavaScript:x", "java\tscript:x", "\x01javascript:x",
-                                  "data:text/html,x", "ftp://example.edu"])
+                                  "javascript:1", "data:text/html,x", "ftp://example.edu",
+                                  # Unicode spaces, which are stripped before the room is saved
+                                  "\u00a0javascript:x", "\u3000data:text/html,x", "\x01\u2028javascript:x",
+                                  # Schemes without //
+                                  "intent:#Intent;scheme=x;end", "view-source:https://example.edu",
+                                  "ms-settings:privacy", "search-ms:query=x"])
 @pytest.mark.parametrize("endpoint", ["create", "create_group"])
 def test_breakout_rooms_cant_be_other_kinds_of_link(app, queue, breakout_location, room, endpoint):
     from oh_queue.models import Ticket
@@ -418,12 +424,60 @@ def test_breakout_rooms_cant_be_other_kinds_of_link(app, queue, breakout_locatio
         assert Group.query.filter_by(location_id=breakout_location).count() == 0
 
 
-@pytest.mark.parametrize("room", [["6"], [], 0, False])
-def test_a_call_link_must_be_text(app, queue, breakout_location, room):
+@pytest.mark.parametrize("link", [["6"], [], 0, False, {"x": 1}])
+@pytest.mark.parametrize("field, name", [("call-link", "call link"), ("doc-link", "shared document link")])
+@pytest.mark.parametrize("endpoint", ["create", "create_group"])
+def test_links_must_be_text(app, queue, breakout_location, link, field, name, endpoint):
     api(queue["alice"], "delete", [queue["alice_ticket"]])
-    response = api(queue["alice"], "create", {"assignment_id": assignment_id(app), "location_id": breakout_location,
-                                              "question": "q", "call-link": room})
-    assert response["messages"][0]["text"] == "The call link must be text."
+    response = api(queue["alice"], endpoint, {"assignment_id": assignment_id(app), "location_id": breakout_location,
+                                              "question": "q", field: link})
+    assert response["messages"][0]["text"] == f"The {name} must be text."
+    with app.app_context():
+        assert Group.query.filter_by(location_id=breakout_location).count() == 0
+
+
+@pytest.mark.parametrize("field, name", [("staff-call-link", "call link"), ("staff-doc-link", "shared document link")])
+def test_staff_links_must_be_text(app, queue, field, name):
+    from oh_queue.models import User
+
+    response = api(queue["staff"], "update_staff_online_setup", {field: ["meet.google.com/x"]})
+    assert response["messages"][0]["text"] == f"The {name} must be text."
+    with app.app_context():
+        assert User.query.filter_by(email="ta@example.edu").one().call_url == "https://meet.google.com/ta"
+
+
+def test_a_breakout_room_is_dropped_when_its_ticket_moves_to_a_location_without_a_link(app, queue, breakout_location):
+    from oh_queue.models import Ticket
+
+    api(queue["alice"], "delete", [queue["alice_ticket"]])
+    api(queue["alice"], "create", {"assignment_id": assignment_id(app), "location_id": breakout_location,
+                                   "question": "q", "call-link": "Room:5"})
+    with app.app_context():
+        ticket_id = Ticket.query.filter_by(location_id=breakout_location).one().id
+        cory = Location.query.filter_by(name="Cory").one().id
+    api(queue["staff"], "update_ticket", {"id": ticket_id, "location_id": cory})
+    with app.app_context():
+        assert db.session.get(Ticket, ticket_id).call_url is None
+
+
+def test_a_call_link_is_kept_when_it_still_fits_after_a_move(app, queue, breakout_location):
+    from oh_queue.models import Ticket
+
+    # An https link is a room as typed at a location with its own link.
+    api(queue["staff"], "update_ticket", {"id": queue["alice_ticket"], "location_id": breakout_location})
+    api(queue["bob"], "update_group", {"id": queue["group"], "location_id": breakout_location})
+    with app.app_context():
+        assert db.session.get(Ticket, queue["alice_ticket"]).call_url == "https://meet.google.com/alice"
+        assert db.session.get(Group, queue["group"]).call_url == "https://meet.google.com/bobgroup"
+
+
+def test_a_call_link_that_isnt_a_room_is_dropped_when_its_group_moves_to_a_breakout_location(app, queue, breakout_location):
+    with app.app_context():
+        db.session.get(Group, queue["group"]).call_url = "mailto:x"
+        db.session.commit()
+    api(queue["bob"], "update_group", {"id": queue["group"], "location_id": breakout_location})
+    with app.app_context():
+        assert db.session.get(Group, queue["group"]).call_url is None
 
 
 def assignment_id(app):

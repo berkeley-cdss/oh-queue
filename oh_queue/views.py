@@ -1025,7 +1025,7 @@ def create(form):
             "Unknown location (id: {})".format(location_id), category="warning"
         )
 
-    refused = call_link_error(call_link, location)
+    refused = link_type_error(form) or call_link_error(call_link, location)
     if refused:
         return refused
     call_link = process_call_link(call_link, location)
@@ -1344,6 +1344,7 @@ def apply_ticket_update(data, ticket=None):
         ticket.description = data["description"]
     if "location_id" in data:
         ticket.location = updated_location(data["location_id"], ticket.location_id)
+        ticket.call_url = call_link_for_move(ticket.call_url, ticket.location)
     if "assignment_id" in data:
         ticket.assignment = Assignment.query.filter_by(
             course=get_course(), id=data["assignment_id"]
@@ -1606,6 +1607,9 @@ def update_config(data=EMPTY_BODY):
 @api("update_staff_online_setup")
 @is_staff
 def update_staff_online_setup(data):
+    refused = link_type_error(data)
+    if refused:
+        return refused
     call_url = add_scheme(data.get("staff-call-link"))
     doc_url = add_scheme(data.get("staff-doc-link"))
     if link_too_long(call_url, doc_url):
@@ -1756,11 +1760,32 @@ def link_too_long_error():
     )
 
 
-# Schemes a breakout room can't start with: the ones whose links run code or
-# show a page made of the link itself.
+# The form fields that hold links, and what the form calls them.
+LINK_FIELDS = {
+    "call-link": "call link",
+    "doc-link": "shared document link",
+    "staff-call-link": "call link",
+    "staff-doc-link": "shared document link",
+}
+
+
+def link_type_error(data):
+    """The warning for a link field sent as something other than text, or None."""
+    for field, name in LINK_FIELDS.items():
+        value = data.get(field)
+        if value is not None and not isinstance(value, str):
+            return socket_error(f"The {name} must be text.", category="warning")
+    return None
+
+
+# Schemes a breakout room can't start with, even as "javascript:1": the ones
+# whose links run code or show a page made of the link itself.
 UNSAFE_SCHEMES = {"javascript", "vbscript", "data", "file", "blob"}
-# A URL scheme at the start of a link.
-URL_SCHEME = re.compile(r"([a-z][a-z0-9+.\-]*):(//)?", re.IGNORECASE)
+# A URL scheme at the start of a link, and what follows it.
+URL_SCHEME = re.compile(r"([a-z][a-z0-9+.\-]*):(.*)", re.IGNORECASE | re.DOTALL)
+# What may follow a colon in a room's name, as in "Room:5" or "Room: 5 (back)":
+# a number, then words, but no more link punctuation such as : / ? = # or ;.
+ROOM_AFTER_COLON = re.compile(r"\s*\d[\w \-()]*", re.DOTALL)
 
 
 def call_link_error(link, location):
@@ -1769,22 +1794,31 @@ def call_link_error(link, location):
     may not read as a link other than an http or https one (such as a
     javascript: link). Elsewhere it's a link, and process_call_link gives it
     https://."""
-    if link is None or link == "":
+    if not link or not location.link:
         return None
-    if not isinstance(link, str):
-        return socket_error("The call link must be text.", category="warning")
-    if not location.link:
-        return None
-    # As browsers read a link: without leading control characters and spaces,
-    # or any tabs and newlines.
-    label = re.sub(r"[\t\n\r]", "", link).lstrip("".join(map(chr, range(0x21))))
+    # As browsers read a link: without leading control characters or spaces, or
+    # any tabs and newlines. The spaces include Unicode ones such as U+00A0,
+    # since process_call_link strips those before the link is saved.
+    label = re.sub(r"^[\x00-\x20\s]+", "", re.sub(r"[\t\n\r]", "", link))
     scheme = URL_SCHEME.match(label)
-    # Any scheme followed by //, but not a room like "Room:5".
-    if scheme and scheme[1].lower() not in ("http", "https") and (
-        scheme[2] or scheme[1].lower() in UNSAFE_SCHEMES
-    ):
+    if not scheme or scheme[1].lower() in ("http", "https"):
+        return None
+    # Any other scheme, unless it reads as a room like "Room:5".
+    if scheme[1].lower() in UNSAFE_SCHEMES or not ROOM_AFTER_COLON.fullmatch(scheme[2]):
         return socket_error("Type the breakout room's name or number, not a link.", category="warning")
     return None
+
+
+def call_link_for_move(link, location):
+    """A ticket's or group's call link once it moves to location: kept if it
+    would be saved as it is there, and dropped if not. A breakout room isn't a
+    link at a location without one, and the call link at such a location
+    isn't a breakout room at one with its own link."""
+    if not link:
+        return link
+    if call_link_error(link, location) or process_call_link(link, location) != link:
+        return None
+    return link
 
 
 def process_call_link(link, location):
@@ -1823,7 +1857,7 @@ def create_group(form):
             "Unknown location (id: {})".format(location_id), category="warning"
         )
 
-    refused = call_link_error(call_link, location)
+    refused = link_type_error(form) or call_link_error(call_link, location)
     if refused:
         return refused
     call_link = process_call_link(call_link, location)
@@ -1934,6 +1968,7 @@ def apply_group_update(data, group=None):
         group.question = data["question"]
     if "location_id" in data:
         group.location = updated_location(data["location_id"], group.location_id)
+        group.call_url = call_link_for_move(group.call_url, group.location)
 
 
 @api("update_group")
