@@ -31,8 +31,8 @@ def people(app):
         db.session.add_all([assignment, location])
         db.session.commit()
         ids = {"assignment_id": assignment.id, "location_id": location.id, "question": "1", "description": ""}
-    api(staff, "update_config", {"key": "queue_magic_word_mode", "value": "text"})
-    api(staff, "update_config", {"key": "queue_magic_word_data", "value": "oski"})
+    api(staff, "update_config", {"keys": ["queue_magic_word_mode", "queue_magic_word_data"],
+                                 "values": ["text", "oski"]})
     return {"staff": staff, "alice": alice, "bob": bob, "ids": ids}
 
 

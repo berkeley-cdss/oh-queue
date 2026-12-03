@@ -36,6 +36,8 @@ def test_every_setting_the_course_has_can_be_changed(app, staff):
 @pytest.mark.parametrize("payload", [
     {"key": "no_such_setting", "value": "true"},
     {"keys": ["is_queue_open", "no_such_setting"], "values": ["false", "true"]},
+    # Even with no value, which the form sends for settings it doesn't change.
+    {"keys": ["is_queue_open", "no_such_setting"], "values": ["false", None]},
 ])
 def test_unknown_settings_are_refused(app, staff, payload):
     assert "There's no setting called 'no_such_setting'." == warning(api(staff, "update_config", payload))
@@ -51,6 +53,11 @@ def test_unknown_settings_are_refused(app, staff, payload):
     ({"keys": ["is_queue_open"]}, "Send each setting's key and value."),
     ({"key": "is_queue_open"}, "Send each setting's key and value."),
     (["is_queue_open", "false"], "Send each setting's key and value."),
+    # Bodies that are empty but aren't objects aren't taken as an empty request.
+    ([], "Send each setting's key and value."),
+    (0, "Send each setting's key and value."),
+    (False, "Send each setting's key and value."),
+    ("", "Send each setting's key and value."),
 ])
 def test_malformed_requests_are_refused(app, staff, payload, message):
     assert warning(api(staff, "update_config", payload)) == message
@@ -115,6 +122,35 @@ def test_a_text_magic_word_isnt_the_last_modes_data(app, staff):
     response = api(staff, "update_config", {"key": "queue_magic_word_mode", "value": "text"})
     assert warning(response) == "Type the magic word students should use."
     assert setting(app, "queue_magic_word_mode") == "timed_numeric"
+
+
+def test_a_text_magic_word_can_be_saved_before_turning_it_on(app, staff):
+    assert not warning(api(staff, "update_config", {"key": "queue_magic_word_data", "value": "oski"}))
+    assert setting(app, "queue_magic_word_mode") == "none"
+    assert not warning(api(staff, "update_config", {"key": "queue_magic_word_mode", "value": "text"}))
+    assert (setting(app, "queue_magic_word_mode"), setting(app, "queue_magic_word_data")) == ("text", "oski")
+
+
+def test_turning_the_magic_word_off_keeps_the_old_seed_out_of_text_mode(app, staff):
+    magic_word_form(staff, "timed_numeric", "")
+    assert not warning(magic_word_form(staff, "none", "0423"))
+    response = api(staff, "update_config", {"key": "queue_magic_word_mode", "value": "text"})
+    assert warning(response) == "Type the magic word students should use."
+    assert setting(app, "queue_magic_word_mode") == "none"
+
+
+@pytest.mark.parametrize("mode", ["none", "timed_numeric"])
+def test_an_old_word_over_the_limit_doesnt_stop_changing_the_mode(app, staff, mode):
+    # Saved before the limit was checked; the form sends it back with the mode.
+    old_word = "w" * 300
+    with app.app_context():
+        for key, value in [("queue_magic_word_mode", "text"), ("queue_magic_word_data", old_word)]:
+            ConfigEntry.query.filter_by(course="cs61a", key=key).one().value = value
+        ConfigEntry.query.session.commit()
+    assert not warning(magic_word_form(staff, mode, old_word))
+    assert setting(app, "queue_magic_word_mode") == mode
+    if mode == "timed_numeric":
+        assert setting(app, "queue_magic_word_data").endswith(":60:0:9999")
 
 
 def test_an_empty_request_changes_nothing(app, staff):

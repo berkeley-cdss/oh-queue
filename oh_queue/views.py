@@ -1493,12 +1493,24 @@ def config_value(key):
     return ConfigEntry.query.filter_by(course=get_course(), key=key).one().value
 
 
+def unknown_setting_error(keys):
+    """The warning for a setting name the course doesn't have, or None."""
+    unknown = sorted(key for key in keys if key not in CONFIG_KEYS)
+    if unknown:
+        return socket_error(f"There's no setting called {unknown[0]!r}.", category="warning")
+    return None
+
+
+# What the time-based magic word's seed looks like (see get_magic_word).
+TIMED_SEED = re.compile(r"[0-9a-f]+:[0-9]+:[0-9]+:[0-9]+")
+
+
 def config_error(config):
     """The warning for settings that aren't valid, which would break the
     course's queue until fixed, or None."""
-    unknown = sorted(key for key in config if key not in CONFIG_KEYS)
+    unknown = unknown_setting_error(config)
     if unknown:
-        return socket_error(f"There's no setting called {unknown[0]!r}.", category="warning")
+        return unknown
     too_long = text_error(config, CONFIG_TEXT)
     if too_long:
         return too_long
@@ -1526,9 +1538,13 @@ def config_error(config):
         if "queue_magic_word_data" in config:
             word = config["queue_magic_word_data"]
         else:
-            # The saved data is a word only if the mode was already text: in
-            # the other modes it's a time-based seed, or left over.
-            word = config_value("queue_magic_word_data") if config_value("queue_magic_word_mode") == "text" else ""
+            # The saved data is the word if the mode was already text, or if it
+            # was saved while the magic word was off, unless it's the seed left
+            # over from the time-based mode, which nobody knows.
+            word = config_value("queue_magic_word_data")
+            saved_mode = config_value("queue_magic_word_mode")
+            if not (saved_mode == "text" or (saved_mode == "none" and not TIMED_SEED.fullmatch(word))):
+                word = ""
         if not word.strip():
             return socket_error("Type the magic word students should use.", category="warning")
     if "party_name" in config and not config["party_name"].strip():
@@ -1536,27 +1552,53 @@ def config_error(config):
     return None
 
 
-@api("update_config")
-@is_staff
-def update_config(data=None):
+def config_from_request(data):
+    """The settings an update_config request sends, as (settings, None), or
+    (None, the warning) if it isn't well formed."""
     # The api decorator passes nothing for an empty body.
-    data = data or {}
-    config = {}
-    if not isinstance(data, dict):
+    if data is None:
+        return {}, None
+
+    def malformed():
         return socket_error("Send each setting's key and value.", category="warning")
+
+    def not_text():
+        return socket_error("Setting names must be text.", category="warning")
+
+    if not isinstance(data, dict):
+        return None, malformed()
     if "keys" in data:
         keys, values = data["keys"], data.get("values")
         if not isinstance(keys, list) or not isinstance(values, list) or len(keys) != len(values):
-            return socket_error("Send each setting's key and value.", category="warning")
+            return None, malformed()
         if not all(isinstance(key, str) for key in keys):
-            return socket_error("Setting names must be text.", category="warning")
-        config = {k: v for k, v in zip(keys, values) if v is not None}
-    elif "key" in data:
+            return None, not_text()
+        # Before the nulls are dropped, so a misspelled name is never ignored.
+        unknown = unknown_setting_error(keys)
+        if unknown:
+            return None, unknown
+        return {k: v for k, v in zip(keys, values) if v is not None}, None
+    if "key" in data:
         if "value" not in data:
-            return socket_error("Send each setting's key and value.", category="warning")
+            return None, malformed()
         if not isinstance(data["key"], str):
-            return socket_error("Setting names must be text.", category="warning")
-        config = {data["key"]: data["value"]}
+            return None, not_text()
+        return {data["key"]: data["value"]}, None
+    return {}, None
+
+
+@api("update_config")
+@is_staff
+def update_config(data=None):
+    config, error = config_from_request(data)
+    if error:
+        return error
+    if config.get("queue_magic_word_mode") in ("none", "timed_numeric"):
+        # The data is only used in text mode, and the form sends whatever it
+        # holds, which may be an old word longer than the limit: checking it
+        # would stop staff from changing the mode. Keep the saved data instead
+        # (the time-based mode makes a new seed below).
+        config.pop("queue_magic_word_data", None)
     if not all(isinstance(value, str) for value in config.values()):
         return socket_error("Settings must be text.", category="warning")
     error = config_error(config)
