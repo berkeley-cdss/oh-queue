@@ -5,6 +5,7 @@ import inspect
 import math
 import random
 import re
+import threading
 import time
 from operator import or_
 from urllib.parse import urlparse
@@ -245,7 +246,8 @@ def public_group_json(group: Group):
     goes to every signed-in student."""
     return {
         "id": group.id,
-        "created": group.created.isoformat(),
+        # None for groups copied from the old sites without one.
+        "created": group.created.isoformat() if group.created else None,
         # The group's page lists its members for students deciding whether
         # to join.
         "attendees": [
@@ -722,6 +724,62 @@ def requires_group_access(f):
     return wrapper
 
 
+# A group whose members all close the queue, rather than leaving the group, is
+# closed once none of them has had the course's queue open for this long: long
+# enough for a laptop to sleep or someone to step out, short enough that the
+# group is gone within the same office hours.
+ABANDONED_GROUP_AGE = datetime.timedelta(hours=1)
+# How often, in seconds, each course looks for abandoned groups, when an open
+# page checks in (connect), so no scheduler is needed. Per server instance;
+# instances that both look just find nothing the second time.
+ABANDONED_GROUP_CHECK_INTERVAL = 5 * 60
+# How soon, in seconds, a course looks again after a look failed: soon enough
+# that a one-off error doesn't hold groups open for long, without repeating a
+# lasting one on every check-in.
+ABANDONED_GROUP_RETRY_INTERVAL = 60
+_abandoned_groups_checked = {}
+_abandoned_groups_lock = threading.Lock()
+
+
+def close_abandoned_groups():
+    """Close the course's groups none of whose members has had the queue open
+    for ABANDONED_GROUP_AGE, at most every ABANDONED_GROUP_CHECK_INTERVAL.
+    Groups younger than that are left alone, whoever has checked in."""
+    course = get_course()
+    now = time.monotonic()
+    with _abandoned_groups_lock:
+        checked = _abandoned_groups_checked.get(course)
+        if checked is not None and now - checked < ABANDONED_GROUP_CHECK_INTERVAL:
+            return
+        _abandoned_groups_checked[course] = now
+    try:
+        _close_abandoned_groups(course)
+    except Exception:
+        # The page's check-in goes on without it, and the course looks again
+        # after ABANDONED_GROUP_RETRY_INTERVAL.
+        db.session.rollback()
+        with _abandoned_groups_lock:
+            if _abandoned_groups_checked.get(course) == now:
+                _abandoned_groups_checked[course] = (
+                    now - ABANDONED_GROUP_CHECK_INTERVAL + ABANDONED_GROUP_RETRY_INTERVAL
+                )
+        app.logger.exception("Couldn't close %s's abandoned groups", course)
+
+
+def _close_abandoned_groups(course):
+    cutoff = utcnow() - ABANDONED_GROUP_AGE
+    recent = {user.id for user in Heartbeat.recent(course, cutoff)}
+    # A group with no creation time (copied from the old sites) counts as old.
+    groups = Group.query.filter(Group.course == course, Group.group_status == GroupStatus.active,
+                                or_(Group.created.is_(None), Group.created < cutoff))
+    for group in groups:
+        if not any(attendance.group_attendance_status == GroupAttendanceStatus.present
+                   and attendance.user_id in recent for attendance in group.attendees):
+            # Not emitted: everyone's next check-in gets the groups as they are.
+            delete_group_worker(group, emit=False)
+    db.session.commit()
+
+
 @api("connect")
 def connect(data=None):
     if current_user.is_authenticated:
@@ -731,6 +789,7 @@ def connect(data=None):
         except IntegrityError:
             # Another tab made this person's first heartbeat in the course just now.
             db.session.rollback()
+    close_abandoned_groups()
 
     entity_type = None
 

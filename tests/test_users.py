@@ -2,6 +2,7 @@
 looking people up, and merging two rows for one person."""
 
 import datetime
+import time
 from unittest.mock import patch
 
 import pytest
@@ -22,6 +23,8 @@ from oh_queue.models import (
     db,
     utcnow,
 )
+from oh_queue import views as oh_queue_views
+from oh_queue.views import ABANDONED_GROUP_AGE, ABANDONED_GROUP_CHECK_INTERVAL, ABANDONED_GROUP_RETRY_INTERVAL
 from tests.conftest import COURSE, canvas_sign_in, log_in, role
 
 OTHER = "/offerings/202"
@@ -233,13 +236,15 @@ def test_a_heartbeat_another_tab_just_made_is_kept(client):
         assert Heartbeat.query.count() == 1
 
 
-def make_group(app, course, *members):
-    """An active group in ``course`` with ``members`` (emails) present."""
+def make_group(app, course, *members, age=datetime.timedelta(hours=2)):
+    """An active group in ``course`` with ``members`` (emails) present, made
+    ``age`` ago: old enough to be closed if they've all left."""
     with app.app_context():
         location = Location(name="Cory", visible=True, online=False, link="", course=course)
         db.session.add(location)
         db.session.flush()
-        group = Group(question="1", location_id=location.id, course=course, group_status=GroupStatus.active)
+        group = Group(question="1", location_id=location.id, course=course, group_status=GroupStatus.active,
+                      created=utcnow() - age)
         db.session.add(group)
         db.session.flush()
         for email in members:
@@ -249,22 +254,150 @@ def make_group(app, course, *members):
         return group.id
 
 
-def test_groups_close_once_everyone_in_them_has_left_the_course_s_queue(app, two_courses):
-    student = app.test_client()
-    canvas_sign_in(student, "student@example.edu", {"101": role(is_student=True), "202": role(is_student=True)})
-    connect(student, COURSE)
-    open_here = make_group(app, "cs61a", "student@example.edu")
-    # Only open in cs61a: data8's queue hasn't been opened for 3 minutes.
-    open_elsewhere = make_group(app, "202", "student@example.edu")
+def set_heartbeat(app, email, course, ago):
     with app.app_context():
-        heartbeat = Heartbeat(user_id=User.query.one().id, course="202",
-                              time=utcnow() - datetime.timedelta(minutes=4))
-        db.session.add(heartbeat)
+        user = User.query.filter_by(email=email).one()
+        heartbeat = Heartbeat.query.filter_by(user_id=user.id, course=course).one_or_none()
+        if heartbeat is None:
+            heartbeat = Heartbeat(user_id=user.id, course=course)
+            db.session.add(heartbeat)
+        heartbeat.time = utcnow() - ago
         db.session.commit()
-    assert student.post("/jobs/clear_inactive_groups").status_code == 200
+
+
+def group_status(app, group_id):
     with app.app_context():
-        assert db.session.get(Group, open_here).group_status == GroupStatus.active
-        assert db.session.get(Group, open_elsewhere).group_status == GroupStatus.resolved
+        return db.session.get(Group, group_id).group_status
+
+
+def test_groups_close_once_nobody_in_them_has_had_the_queue_open_for_an_hour(app, two_courses):
+    student, ta = app.test_client(), app.test_client()
+    canvas_sign_in(student, "student@example.edu", {"101": role(is_student=True), "202": role(is_student=True)})
+    log_in(ta, "ta@example.edu", is_staff=True)
+    abandoned = make_group(app, "cs61a", "ta@example.edu")
+    recent = make_group(app, "cs61a", "student@example.edu")
+    elsewhere = make_group(app, "202", "student@example.edu")
+    set_heartbeat(app, "ta@example.edu", "cs61a", ABANDONED_GROUP_AGE + datetime.timedelta(minutes=1))
+    set_heartbeat(app, "student@example.edu", "cs61a", ABANDONED_GROUP_AGE - datetime.timedelta(minutes=1))
+    set_heartbeat(app, "student@example.edu", "202", ABANDONED_GROUP_AGE + datetime.timedelta(minutes=1))
+    # Anyone's check-in in cs61a looks: a signed-out visitor's too.
+    assert app.test_client().post(COURSE + "/api/connect", json={"url": "http://localhost/"}).status_code == 200
+    assert group_status(app, abandoned) == GroupStatus.resolved
+    assert group_status(app, recent) == GroupStatus.active
+    # Only cs61a's groups: data8's waits for a check-in there.
+    assert group_status(app, elsewhere) == GroupStatus.active
+
+
+def test_groups_with_no_creation_time_can_be_closed(app):
+    student = app.test_client()
+    log_in(student, "student@example.edu", is_staff=False)
+    group_id = make_group(app, "cs61a", "student@example.edu")
+    with app.app_context():
+        db.session.get(Group, group_id).created = None
+        db.session.commit()
+    set_heartbeat(app, "student@example.edu", "cs61a", ABANDONED_GROUP_AGE * 2)
+    app.test_client().post(COURSE + "/api/connect", json={})
+    assert group_status(app, group_id) == GroupStatus.resolved
+
+
+def test_new_groups_get_their_creation_time_in_utc(app_context):
+    location = Location(name="Cory", visible=True, online=False, link="", course="cs61a")
+    db.session.add(location)
+    db.session.flush()
+    group = Group(question="1", location_id=location.id, course="cs61a", group_status=GroupStatus.active)
+    db.session.add(group)
+    db.session.commit()
+    assert abs(group.created - utcnow()) < datetime.timedelta(minutes=1)
+
+
+def test_new_groups_arent_closed_before_anyone_checks_in(app):
+    student = app.test_client()
+    log_in(student, "student@example.edu", is_staff=False)
+    group_id = make_group(app, "cs61a", "student@example.edu", age=datetime.timedelta(minutes=5))
+    set_heartbeat(app, "student@example.edu", "cs61a", ABANDONED_GROUP_AGE * 2)
+    app.test_client().post(COURSE + "/api/connect", json={})
+    assert group_status(app, group_id) == GroupStatus.active
+
+
+def test_abandoned_groups_tickets_are_deleted(app):
+    student = app.test_client()
+    log_in(student, "student@example.edu", is_staff=False)
+    group_id = make_group(app, "cs61a", "student@example.edu")
+    with app.app_context():
+        group = db.session.get(Group, group_id)
+        assignment = Assignment(name="Hog", visible=True, course="cs61a")
+        db.session.add(assignment)
+        db.session.flush()
+        ticket = Ticket(user=User.query.one(), status=TicketStatus.pending, question="1", description="",
+                        assignment_id=assignment.id, location_id=group.location_id, course="cs61a")
+        db.session.add(ticket)
+        db.session.flush()
+        group.ticket_id = ticket.id
+        db.session.commit()
+        ticket_id = ticket.id
+    set_heartbeat(app, "student@example.edu", "cs61a", ABANDONED_GROUP_AGE * 2)
+    oh_queue_views._abandoned_groups_checked.clear()
+    app.test_client().post(COURSE + "/api/connect", json={})
+    assert group_status(app, group_id) == GroupStatus.resolved
+    with app.app_context():
+        assert db.session.get(Ticket, ticket_id).status == TicketStatus.deleted
+
+
+def test_each_course_looks_for_abandoned_groups_every_few_minutes(app, monkeypatch):
+    student = app.test_client()
+    log_in(student, "student@example.edu", is_staff=False)
+    group_id = make_group(app, "cs61a", "student@example.edu")
+    oh_queue_views._abandoned_groups_checked.clear()
+    connect(student, COURSE)  # looks now, and the student is here
+    set_heartbeat(app, "student@example.edu", "cs61a", ABANDONED_GROUP_AGE * 2)
+    app.test_client().post(COURSE + "/api/connect", json={})
+    # Too soon to look again.
+    assert group_status(app, group_id) == GroupStatus.active
+    later = time.monotonic() + ABANDONED_GROUP_CHECK_INTERVAL + 1
+    monkeypatch.setattr(time, "monotonic", lambda: later)
+    app.test_client().post(COURSE + "/api/connect", json={})
+    assert group_status(app, group_id) == GroupStatus.resolved
+
+
+def test_a_failed_look_doesnt_fail_the_check_in_and_is_tried_a_minute_later(app, monkeypatch):
+    student = app.test_client()
+    log_in(student, "student@example.edu", is_staff=False)
+    group_id = make_group(app, "cs61a", "student@example.edu")
+    set_heartbeat(app, "student@example.edu", "cs61a", ABANDONED_GROUP_AGE * 2)
+    oh_queue_views._abandoned_groups_checked.clear()
+    real = oh_queue_views.delete_group_worker
+    failures = []
+
+    def fail(group, *, emit):
+        failures.append(group.id)
+        raise RuntimeError("database hiccup")
+
+    monkeypatch.setattr(oh_queue_views, "delete_group_worker", fail)
+    response = app.test_client().post(COURSE + "/api/connect", json={})
+    assert response.status_code == 200
+    assert response.get_json()["updates"]
+    assert group_status(app, group_id) == GroupStatus.active
+    # Not again on every check-in, while the error may still be there.
+    app.test_client().post(COURSE + "/api/connect", json={})
+    assert failures == [group_id]
+    # But sooner than the usual interval.
+    later = time.monotonic() + ABANDONED_GROUP_RETRY_INTERVAL + 1
+    monkeypatch.setattr(time, "monotonic", lambda: later)
+    monkeypatch.setattr(oh_queue_views, "delete_group_worker", real)
+    app.test_client().post(COURSE + "/api/connect", json={})
+    assert group_status(app, group_id) == GroupStatus.resolved
+
+
+def test_groups_with_no_creation_time_are_listed(app):
+    """Groups from the old sites can have none, and stay open while their members are here."""
+    student = app.test_client()
+    log_in(student, "student@example.edu", is_staff=False)
+    group_id = make_group(app, "cs61a", "student@example.edu")
+    with app.app_context():
+        db.session.get(Group, group_id).created = None
+        db.session.commit()
+    groups = connect(student)["groups"]
+    assert [(group["id"], group["created"]) for group in groups] == [(group_id, None)]
 
 
 # Merging two rows for one person

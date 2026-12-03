@@ -97,7 +97,7 @@ export function GroupCard({ group, state }) {
             <i>No description</i>
           </p>
         )}
-        <p>Created {ticketTimeAgo(group)}.</p>
+        {group.created && <p>Created {ticketTimeAgo(group)}.</p>}
         {state.currentUser &&
           (inGroup ? (
             <Link className="btn btn-primary" to={`/groups/${group.id}`}>
