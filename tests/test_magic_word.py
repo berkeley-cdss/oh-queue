@@ -6,7 +6,7 @@ import zlib
 import pytest
 
 from oh_queue import views
-from oh_queue.models import Assignment, Location, MagicWordFailure, Offering, Ticket, db
+from oh_queue.models import Assignment, Location, MagicWordFailure, Offering, Ticket, User, db, utcnow
 from oh_queue.views import MAGIC_WORD_FAILURE_LIMIT, MAGIC_WORD_FAILURE_WINDOW, wait_text
 from tests.conftest import COURSE, canvas_sign_in, log_in, role
 
@@ -136,6 +136,17 @@ def test_requests_past_the_limit_arent_checked(app, people, monkeypatch):
     monkeypatch.setattr(views, "check_magic_word", lambda magic_word: pytest.fail("checked past the limit"))
     assert "Too many wrong magic words" in warning(create(people, "alice", "oski"))
     assert failures(app) == MAGIC_WORD_FAILURE_LIMIT
+
+
+def test_the_wait_is_never_longer_than_the_window(app, people):
+    """Guesses from requests sent at once can be a moment newer than this one's."""
+    with app.app_context():
+        alice = User.query.filter_by(email="alice@example.edu").one()
+        soon = utcnow() + datetime.timedelta(seconds=2)
+        db.session.add_all([MagicWordFailure(course="cs61a", user_id=alice.id, time=soon)
+                            for _ in range(MAGIC_WORD_FAILURE_LIMIT)])
+        db.session.commit()
+    assert warning(create(people, "alice", "oski")) == "Too many wrong magic words. Try again in 15 minutes."
 
 
 def test_the_right_magic_word_works_until_the_limit(app, people):

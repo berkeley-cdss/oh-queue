@@ -853,7 +853,10 @@ def magic_word_retry_after(now, attempt=None):
     ]
     if len(times) < MAGIC_WORD_FAILURE_LIMIT:
         return 0
-    return max(math.ceil((times[-1] + MAGIC_WORD_FAILURE_WINDOW - now).total_seconds()), 1)
+    # Requests sent at once can count a guess from just after ``now``, which
+    # would make the wait a little longer than the window.
+    wait = min(times[-1] + MAGIC_WORD_FAILURE_WINDOW - now, MAGIC_WORD_FAILURE_WINDOW)
+    return max(math.ceil(wait.total_seconds()), 1)
 
 
 def start_magic_word_attempt(now):
