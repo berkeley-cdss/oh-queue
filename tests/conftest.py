@@ -59,6 +59,8 @@ def app():
         sqlalchemy_db.session.commit()
     # When each course last looked for abandoned groups: courses start over too.
     oh_queue_views._abandoned_groups_checked.clear()
+    # Expired sessions are only deleted in tests that ask for it.
+    flask_app.extensions["session_cleanup"].next_at = float("inf")
     yield flask_app
     with flask_app.app_context():
         sqlalchemy_db.session.remove()
