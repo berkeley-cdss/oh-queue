@@ -10,6 +10,7 @@ from oh_queue.dev_login import create_dev_login_page
 from oh_queue.login import create_login_client
 from oh_queue.offerings import create_offering_pages
 from oh_queue.schema_check import check_schema_before_requests
+from oh_queue.security_headers import add_security_headers
 
 # Flask-related stuff
 
@@ -46,6 +47,7 @@ create_dev_login_page(app)
 create_offering_pages(app)
 register_error_handlers(app)
 init_api_keys(app)
+add_security_headers(app)
 
 # Configure server-side sessions
 app.config['SESSION_TYPE'] = 'sqlalchemy'

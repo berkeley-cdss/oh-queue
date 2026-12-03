@@ -1,5 +1,5 @@
 import { Link, Navigate, useParams } from "react-router-dom";
-import Swal from "sweetalert2";
+import Swal from "sweetalert2/dist/sweetalert2.esm.js";
 import { Markdown } from "./markdown";
 import React from "react";
 import { app } from "../app_instance";
