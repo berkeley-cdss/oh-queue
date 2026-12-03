@@ -15,6 +15,7 @@ import secrets
 import sys
 import threading
 import math
+import re
 import time
 from collections import OrderedDict, deque
 
@@ -24,13 +25,17 @@ from oh_queue.models import ApiKey, User, db
 from oh_queue.offering import current_offering, get_course
 
 KEY_PREFIX = "ohqueue_"
+# What create_key makes: the prefix, then 32 random bytes in URL-safe base64.
+KEY_SHAPE = re.compile(re.escape(KEY_PREFIX) + r"[A-Za-z0-9_-]{43}")
 # Long enough to tell keys apart in a list, short enough to give nothing away.
 HINT_LENGTH = 4
 DEFAULT_ROLE_MAX_AGE = 7 * 24 * 60 * 60
 # Failed key attempts allowed from one client before its invalid keys are
-# refused for a while without saying why, to cap the answers a client sending
-# bad keys gets. Valid keys always work: they're 256-bit, so can't be guessed.
-# Kept per server instance.
+# refused for a while. Valid keys always work, so bad keys from a shared
+# address can't lock out scripts with real ones. That also means the limit
+# doesn't slow guessing: past it, a wrong key gets 429 and a right one works.
+# Keys are 256-bit random, so they can't be guessed anyway. Kept per server
+# instance.
 DEFAULT_FAILURE_LIMIT = 10
 DEFAULT_FAILURE_WINDOW = 15 * 60
 # Proxies in front of Cloud Run that append to X-Forwarded-For: 0 when it's
@@ -155,8 +160,13 @@ def authenticate() -> ApiKey:
     """The key this request was made with, if it's valid for the current
     offering and its owner is still an admin there; otherwise abort."""
     scheme, _, key = request.headers.get("Authorization", "").partition(" ")
-    well_formed = scheme.lower() == "bearer" and key.strip()
-    api_key = ApiKey.query.filter_by(key_hash=hash_key(key.strip())).one_or_none() if well_formed else None
+    key = key.strip()
+    well_formed = scheme.lower() == "bearer" and bool(key)
+    # Only something shaped like a key is looked up, so a client sending
+    # anything else costs no query.
+    api_key = None
+    if well_formed and KEY_SHAPE.fullmatch(key):
+        api_key = ApiKey.query.filter_by(key_hash=hash_key(key)).one_or_none()
     # A revoked key, or another course's, is refused like one that doesn't exist.
     if api_key is None or api_key.revoked_at is not None or api_key.course != get_course():
         # Only invalid keys are limited, so failures from a shared address
