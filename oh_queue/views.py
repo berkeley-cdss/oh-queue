@@ -86,9 +86,41 @@ def message_json(message: ChatMessage):
     }
 
 
-def public_ticket_json(ticket):
+def ticket_resolvers(tickets):
+    """Who resolved each resolved ticket, by ticket ID, in one query: the
+    helper isn't always who closed it (a student can resolve their own
+    ticket). It's the last resolve event's user, last by ID: an event's time
+    is when its transaction began, so a later resolve can have an earlier one."""
+    ids = [ticket.id for ticket in tickets if ticket.status == TicketStatus.resolved]
+    if not ids:
+        return {}
+    last_events = (
+        db.session.query(db.func.max(TicketEvent.id))
+        .filter(
+            TicketEvent.ticket_id.in_(ids),
+            TicketEvent.event_type == TicketEventType.resolve,
+        )
+        .group_by(TicketEvent.ticket_id)
+    )
+    rows = (
+        db.session.query(TicketEvent.ticket_id, User)
+        .join(User, TicketEvent.user_id == User.id)
+        .filter(TicketEvent.id.in_(last_events))
+        .all()
+    )
+    return dict(rows)
+
+
+def ticket_resolver(ticket):
+    return ticket_resolvers([ticket]).get(ticket.id)
+
+
+def public_ticket_json(ticket, resolver=...):
     """Someone else's ticket, as the queue lists it: no student, description,
-    chat or links. A field added here goes to everyone."""
+    chat or links. A field added here goes to everyone, so it names who
+    resolved the ticket only when that was staff, not a student."""
+    if resolver is ...:
+        resolver = ticket_resolver(ticket)
     return {
         "id": ticket.id,
         "status": ticket.status.name,
@@ -102,17 +134,23 @@ def public_ticket_json(ticket):
         "assignment_id": ticket.assignment_id,
         "question": ticket.question,
         "helper": ticket.helper and public_user_json(ticket.helper),
+        "resolver": resolver and resolver.is_staff and public_user_json(resolver) or None,
         "group_id": ticket.group.id if ticket.group else None,
         "messages": [],
     }
 
 
-def ticket_json(ticket):
+def ticket_json(ticket, resolver=...):
+    """The ticket in full for those who may see it, otherwise as the queue
+    lists it. Pass resolver (from ticket_resolvers) when sending many."""
+    if resolver is ...:
+        resolver = ticket_resolver(ticket)
     if not can_view_ticket(ticket):
-        return public_ticket_json(ticket)
+        return public_ticket_json(ticket, resolver)
     return {
-        **public_ticket_json(ticket),
+        **public_ticket_json(ticket, resolver),
         "user": user_json(ticket.user),
+        "resolver": resolver and public_user_json(resolver),
         "rerequest_threshold": ticket.rerequest_threshold
         and ticket.rerequest_threshold.isoformat(),
         "description": ticket.description,
@@ -1650,9 +1688,10 @@ def get_user(user_id):
     # have no role in a course of their own).
     if not tickets and not user.is_member_of(get_course()):
         return socket_error("No such user")
+    resolvers = ticket_resolvers(tickets)
     return {
         "user": user_json(user),
-        "tickets": [ticket_json(ticket) for ticket in tickets],
+        "tickets": [ticket_json(ticket, resolvers.get(ticket.id)) for ticket in tickets],
     }
 
 
