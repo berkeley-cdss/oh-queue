@@ -407,97 +407,35 @@ def emit_state(attrs, entity=None):
     add_response("state", state)
 
 
+# Every setting a course has, with its default and whether students can see it.
+CONFIG_DEFAULTS = [
+    ("welcome", "Welcome to the OH Queue!", True),
+    ("is_queue_open", "true", True),
+    ("description_required", "false", True),
+    ("queue_magic_word_mode", "none", True),
+    ("queue_magic_word_data", "", False),
+    ("juggling_delay", "5", True),
+    ("ticket_prompt", "", True),
+    ("online_active", "false", True),
+    ("students_set_online_link", "false", True),
+    ("students_set_online_doc", "false", True),
+    ("party_enabled", "false", True),
+    ("allow_private_party_tickets", "true", True),
+    ("party_name", "Party", True),
+    ("default_description", "", True),
+    ("show_presence", "true", True),
+    ("enable_shuffle", "false", True),
+    ("send_ticket_notifications", "true", True),
+]
+
+
 def init_config():
-    db.session.add(
-        ConfigEntry(
-            key="welcome",
-            value="Welcome to the OH Queue!",
-            public=True,
-            course=get_course(),
-        )
-    )
-    db.session.add(
-        ConfigEntry(key="is_queue_open", value="true", public=True, course=get_course())
-    )
-    db.session.add(
-        ConfigEntry(
-            key="description_required", value="false", public=True, course=get_course()
-        )
-    )
-    db.session.add(
-        ConfigEntry(
-            key="queue_magic_word_mode", value="none", public=True, course=get_course()
-        )
-    )
-    db.session.add(
-        ConfigEntry(
-            key="queue_magic_word_data", value="", public=False, course=get_course()
-        )
-    )
-    db.session.add(
-        ConfigEntry(key="juggling_delay", value="5", public=True, course=get_course())
-    )
-    db.session.add(
-        ConfigEntry(key="ticket_prompt", value="", public=True, course=get_course())
-    )
-    db.session.add(
-        ConfigEntry(
-            key="online_active", value="false", public=True, course=get_course()
-        )
-    )
-    db.session.add(
-        ConfigEntry(
-            key="students_set_online_link",
-            value="false",
-            public=True,
-            course=get_course(),
-        )
-    )
-    db.session.add(
-        ConfigEntry(
-            key="students_set_online_doc",
-            value="false",
-            public=True,
-            course=get_course(),
-        )
-    )
-    db.session.add(
-        ConfigEntry(
-            key="party_enabled", value="false", public=True, course=get_course()
-        )
-    )
-    db.session.add(
-        ConfigEntry(
-            key="allow_private_party_tickets",
-            value="true",
-            public=True,
-            course=get_course(),
-        )
-    )
-    db.session.add(
-        ConfigEntry(key="party_name", value="Party", public=True, course=get_course())
-    )
-    db.session.add(
-        ConfigEntry(
-            key="default_description", value="", public=True, course=get_course()
-        )
-    )
-    db.session.add(
-        ConfigEntry(key="show_presence", value="true", public=True, course=get_course())
-    )
-    db.session.add(
-        ConfigEntry(
-            key="enable_shuffle", value="false", public=True, course=get_course()
-        )
-    )
-    db.session.add(
-        ConfigEntry(
-            key="send_ticket_notifications",
-            value="true",
-            public=True,
-            course=get_course(),
-        )
-    )
+    """Give the course any setting it doesn't have yet, with its default: a new
+    course gets them all, and one copied from the old queue gets the newer ones."""
+    have = {key for (key,) in db.session.query(ConfigEntry.key).filter_by(course=get_course())}
+    for key, value, public in CONFIG_DEFAULTS:
+        if key not in have:
+            db.session.add(ConfigEntry(key=key, value=value, public=public, course=get_course()))
     db.session.commit()
 
 
@@ -505,10 +443,7 @@ def init_config():
 @bp.route("/")
 @bp.route("/<path:path>")
 def index(*args, **kwargs):
-    check = db.session.query(ConfigEntry).filter_by(course=get_course()).first()
-    if not check:
-        init_config()
-    db.session.commit()
+    init_config()
 
     return render_template(
         "index.html",
@@ -1501,10 +1436,6 @@ def unknown_setting_error(keys):
     return None
 
 
-# What the time-based magic word's seed looks like (see get_magic_word).
-TIMED_SEED = re.compile(r"[0-9a-f]+:[0-9]+:[0-9]+:[0-9]+")
-
-
 def config_error(config):
     """The warning for settings that aren't valid, which would break the
     course's queue until fixed, or None."""
@@ -1538,13 +1469,11 @@ def config_error(config):
         if "queue_magic_word_data" in config:
             word = config["queue_magic_word_data"]
         else:
-            # The saved data is the word if the mode was already text, or if it
-            # was saved while the magic word was off, unless it's the seed left
-            # over from the time-based mode, which nobody knows.
-            word = config_value("queue_magic_word_data")
-            saved_mode = config_value("queue_magic_word_mode")
-            if not (saved_mode == "text" or (saved_mode == "none" and not TIMED_SEED.fullmatch(word))):
-                word = ""
+            # The saved data is the word unless it's the time-based mode's seed,
+            # which nobody knows. (Turning that mode off clears its seed.)
+            word = ""
+            if config_value("queue_magic_word_mode") != "timed_numeric":
+                word = config_value("queue_magic_word_data")
         if not word.strip():
             return socket_error("Type the magic word students should use.", category="warning")
     if "party_name" in config and not config["party_name"].strip():
@@ -1552,11 +1481,15 @@ def config_error(config):
     return None
 
 
+# What update_config gets for an empty body, for which the api decorator
+# passes nothing: unlike a null body, which it passes as None.
+EMPTY_BODY = object()
+
+
 def config_from_request(data):
     """The settings an update_config request sends, as (settings, None), or
     (None, the warning) if it isn't well formed."""
-    # The api decorator passes nothing for an empty body.
-    if data is None:
+    if data is EMPTY_BODY:
         return {}, None
 
     def malformed():
@@ -1589,16 +1522,26 @@ def config_from_request(data):
 
 @api("update_config")
 @is_staff
-def update_config(data=None):
+def update_config(data=EMPTY_BODY):
     config, error = config_from_request(data)
     if error:
         return error
+    # Lock the course's settings until this request commits, so that two staff
+    # saving at once can't each check theirs against settings the other is
+    # changing (like a magic word mode and its word). In id order, so that two
+    # requests can't each hold rows the other waits for.
+    ConfigEntry.query.filter_by(course=get_course()).order_by(ConfigEntry.id) \
+        .with_for_update().populate_existing().all()
     if config.get("queue_magic_word_mode") in ("none", "timed_numeric"):
         # The data is only used in text mode, and the form sends whatever it
         # holds, which may be an old word longer than the limit: checking it
         # would stop staff from changing the mode. Keep the saved data instead
         # (the time-based mode makes a new seed below).
         config.pop("queue_magic_word_data", None)
+        if config["queue_magic_word_mode"] == "none" and config_value("queue_magic_word_mode") == "timed_numeric":
+            # But not the time-based mode's seed, which nobody knows: text mode
+            # would otherwise take it as the word.
+            config["queue_magic_word_data"] = ""
     if not all(isinstance(value, str) for value in config.values()):
         return socket_error("Settings must be text.", category="warning")
     error = config_error(config)

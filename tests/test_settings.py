@@ -64,6 +64,11 @@ def test_malformed_requests_are_refused(app, staff, payload, message):
     assert setting(app, "is_queue_open") == "true"
 
 
+def test_a_null_body_is_refused(app, staff):
+    response = staff.post(f"{COURSE}/api/update_config", data="null", content_type="application/json")
+    assert warning(response.get_json()["action"]) == "Send each setting's key and value."
+
+
 @pytest.mark.parametrize("value", ["yes", "True", "1", ""])
 def test_toggles_are_true_or_false(app, staff, value):
     response = api(staff, "update_config", {"key": "party_enabled", "value": value})
@@ -131,9 +136,16 @@ def test_a_text_magic_word_can_be_saved_before_turning_it_on(app, staff):
     assert (setting(app, "queue_magic_word_mode"), setting(app, "queue_magic_word_data")) == ("text", "oski")
 
 
+def test_a_saved_word_shaped_like_a_seed_can_be_turned_on(app, staff):
+    assert not warning(api(staff, "update_config", {"key": "queue_magic_word_data", "value": "cafe:60:0:9"}))
+    assert not warning(api(staff, "update_config", {"key": "queue_magic_word_mode", "value": "text"}))
+    assert setting(app, "queue_magic_word_data") == "cafe:60:0:9"
+
+
 def test_turning_the_magic_word_off_keeps_the_old_seed_out_of_text_mode(app, staff):
     magic_word_form(staff, "timed_numeric", "")
     assert not warning(magic_word_form(staff, "none", "0423"))
+    assert setting(app, "queue_magic_word_data") == ""
     response = api(staff, "update_config", {"key": "queue_magic_word_mode", "value": "text"})
     assert warning(response) == "Type the magic word students should use."
     assert setting(app, "queue_magic_word_mode") == "none"
@@ -190,3 +202,14 @@ def test_students_still_cant_change_settings(app, client):
     assert "permission" in warning(response)
     with app.app_context():
         assert ConfigEntry.query.filter_by(key="no_such_setting").count() == 0
+
+
+def test_a_course_missing_a_setting_gets_its_default(app, staff):
+    # Like a course copied from the old queue, from before the setting existed.
+    with app.app_context():
+        ConfigEntry.query.filter_by(course="cs61a", key="enable_shuffle").delete()
+        ConfigEntry.query.session.commit()
+    assert staff.get(f"{COURSE}/").status_code == 200
+    assert setting(app, "enable_shuffle") == "false"
+    assert not warning(api(staff, "update_config", {"key": "enable_shuffle", "value": "true"}))
+    assert setting(app, "enable_shuffle") == "true"

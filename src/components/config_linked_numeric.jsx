@@ -8,7 +8,14 @@ export function ConfigLinkedNumeric({ config, configKey, label, min, max }) {
       configKey={configKey}
       config={config}
       render={({ onSubmit, onChange, value, submitButton }) => (
-        <form onSubmit={onSubmit}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            // As digits: the browser also accepts forms like 1e3, which the
+            // server refuses.
+            return onSubmit(String(Number(value)));
+          }}
+        >
           <div className="mb-3">
             <input
               type="number"
