@@ -388,6 +388,7 @@ def breakout_location(app):
     ("6", "Breakout Room 6"),
     ("Breakout Room 6", "Breakout Room 6"),
     ("Table 3: by the window", "Table 3: by the window"),
+    ("Room:5", "Room:5"),
     ("https://zoom.us/j/1?room=6", "https://zoom.us/j/1?room=6"),
 ])
 def test_breakout_rooms_are_saved_as_typed(app, queue, breakout_location, room, saved):
@@ -402,7 +403,8 @@ def test_breakout_rooms_are_saved_as_typed(app, queue, breakout_location, room, 
         assert ticket.call_url == saved
 
 
-@pytest.mark.parametrize("room", ["javascript:alert(1)", " JavaScript:x", "java\tscript:x", "data:text/html,x"])
+@pytest.mark.parametrize("room", ["javascript:alert(1)", " JavaScript:x", "java\tscript:x", "\x01javascript:x",
+                                  "data:text/html,x", "ftp://example.edu"])
 @pytest.mark.parametrize("endpoint", ["create", "create_group"])
 def test_breakout_rooms_cant_be_other_kinds_of_link(app, queue, breakout_location, room, endpoint):
     from oh_queue.models import Ticket
@@ -416,10 +418,11 @@ def test_breakout_rooms_cant_be_other_kinds_of_link(app, queue, breakout_locatio
         assert Group.query.filter_by(location_id=breakout_location).count() == 0
 
 
-def test_a_call_link_must_be_text(app, queue, breakout_location):
+@pytest.mark.parametrize("room", [["6"], [], 0, False])
+def test_a_call_link_must_be_text(app, queue, breakout_location, room):
     api(queue["alice"], "delete", [queue["alice_ticket"]])
     response = api(queue["alice"], "create", {"assignment_id": assignment_id(app), "location_id": breakout_location,
-                                              "question": "q", "call-link": ["6"]})
+                                              "question": "q", "call-link": room})
     assert response["messages"][0]["text"] == "The call link must be text."
 
 

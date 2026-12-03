@@ -1717,22 +1717,33 @@ def link_too_long_error():
     )
 
 
-# A URL scheme at the start of some text, as browsers read one: they ignore
-# tabs and newlines in it.
-URL_SCHEME = re.compile(r"[a-z][a-z0-9+.\-]*:", re.IGNORECASE)
+# Schemes a breakout room can't start with: the ones whose links run code or
+# show a page made of the link itself.
+UNSAFE_SCHEMES = {"javascript", "vbscript", "data", "file", "blob"}
+# A URL scheme at the start of a link.
+URL_SCHEME = re.compile(r"([a-z][a-z0-9+.\-]*):(//)?", re.IGNORECASE)
 
 
 def call_link_error(link, location):
     """The warning for a call link that can't be saved, or None. In a location
     with its own link, the call link is a breakout room, saved as typed, so it
-    may not start with a scheme other than http or https (such as javascript:).
-    Elsewhere it's a link, and process_call_link gives it https://."""
-    if not link:
+    may not read as a link other than an http or https one (such as a
+    javascript: link). Elsewhere it's a link, and process_call_link gives it
+    https://."""
+    if link is None or link == "":
         return None
     if not isinstance(link, str):
         return socket_error("The call link must be text.", category="warning")
-    label = re.sub(r"[\t\n\r]", "", link.strip())
-    if location.link and URL_SCHEME.match(label) and not re.match(r"https?:", label, re.IGNORECASE):
+    if not location.link:
+        return None
+    # As browsers read a link: without leading control characters and spaces,
+    # or any tabs and newlines.
+    label = re.sub(r"[\t\n\r]", "", link).lstrip("".join(map(chr, range(0x21))))
+    scheme = URL_SCHEME.match(label)
+    # Any scheme followed by //, but not a room like "Room:5".
+    if scheme and scheme[1].lower() not in ("http", "https") and (
+        scheme[2] or scheme[1].lower() in UNSAFE_SCHEMES
+    ):
         return socket_error("Type the breakout room's name or number, not a link.", category="warning")
     return None
 
