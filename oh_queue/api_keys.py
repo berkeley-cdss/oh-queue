@@ -27,8 +27,10 @@ KEY_PREFIX = "ohqueue_"
 # Long enough to tell keys apart in a list, short enough to give nothing away.
 HINT_LENGTH = 4
 DEFAULT_ROLE_MAX_AGE = 7 * 24 * 60 * 60
-# Failed key attempts allowed from one client before it's refused for a while.
-# Kept per server instance, which is enough to slow guessing of 256-bit keys.
+# Failed key attempts allowed from one client before its invalid keys are
+# refused for a while without saying why, to cap the answers a client sending
+# bad keys gets. Valid keys always work: they're 256-bit, so can't be guessed.
+# Kept per server instance.
 DEFAULT_FAILURE_LIMIT = 10
 DEFAULT_FAILURE_WINDOW = 15 * 60
 # Proxies in front of Cloud Run that append to X-Forwarded-For: 0 when it's
@@ -152,17 +154,19 @@ def refuse_request(api_key: ApiKey, status: int, message: str):
 def authenticate() -> ApiKey:
     """The key this request was made with, if it's valid for the current
     offering and its owner is still an admin there; otherwise abort."""
-    retry_after = current_app.extensions["api_key_failures"].retry_after(client_address())
-    if retry_after:
-        _refuse(429, f"Too many failed API key attempts. Try again in {retry_after} seconds.",
-                failed_attempt=False, headers={"Retry-After": str(retry_after)})
-
     scheme, _, key = request.headers.get("Authorization", "").partition(" ")
-    if scheme.lower() != "bearer" or not key.strip():
-        _refuse(401, "Send your API key as \"Authorization: Bearer <key>\".", failed_attempt=True)
-    api_key = ApiKey.query.filter_by(key_hash=hash_key(key.strip())).one_or_none()
+    well_formed = scheme.lower() == "bearer" and key.strip()
+    api_key = ApiKey.query.filter_by(key_hash=hash_key(key.strip())).one_or_none() if well_formed else None
     # A revoked key, or another course's, is refused like one that doesn't exist.
     if api_key is None or api_key.revoked_at is not None or api_key.course != get_course():
+        # Only invalid keys are limited, so failures from a shared address
+        # (a campus network, say) can't lock out scripts with valid keys.
+        retry_after = current_app.extensions["api_key_failures"].retry_after(client_address())
+        if retry_after:
+            _refuse(429, f"Too many failed API key attempts. Try again in {retry_after} seconds.",
+                    failed_attempt=False, headers={"Retry-After": str(retry_after)})
+        if not well_formed:
+            _refuse(401, "Send your API key as \"Authorization: Bearer <key>\".", failed_attempt=True)
         _refuse(401, "That API key isn't valid for this course.", failed_attempt=True)
 
     owner = api_key.owner
