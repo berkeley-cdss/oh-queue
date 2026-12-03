@@ -1,0 +1,81 @@
+"""Students' call and document links are saved only where the request form asks
+for them: in online locations, and, for tickets, as the Online Setup settings
+allow."""
+
+import pytest
+
+from oh_queue.models import Assignment, Group, Location, Ticket, db
+from tests.conftest import COURSE, log_in
+
+CALL, DOC = "https://meet.google.com/abc", "https://docs.google.com/abc"
+
+
+def api(client, name, payload):
+    return client.post(f"{COURSE}/api/{name}", json=payload).get_json()["action"]
+
+
+@pytest.fixture()
+def course(app):
+    """A TA, a student, an assignment, and three locations: in person, online
+    with no link of its own, and the course's Online location."""
+    staff, student = app.test_client(), app.test_client()
+    log_in(staff, "ta@example.edu", "TA Person", is_staff=True)
+    log_in(student, "alice@example.edu", "Alice Student", is_staff=False)
+    api(staff, "update_config", {"key": "online_active", "value": "true"})
+    # Connecting makes the Online location.
+    staff.post(COURSE + "/api/connect", json={"url": "http://localhost/"})
+    with app.app_context():
+        assignment = Assignment(name="Hog", visible=True, course="cs61a")
+        cory = Location(name="Cory", visible=True, online=False, link="", course="cs61a")
+        zoom = Location(name="Zoom", visible=True, online=True, link="", course="cs61a")
+        db.session.add_all([assignment, cory, zoom])
+        db.session.commit()
+        online = Location.query.filter_by(name="Online").one()
+        assert online.online and online.visible
+        ids = {"assignment": assignment.id, "Cory": cory.id, "Zoom": zoom.id, "Online": online.id}
+    return {"staff": staff, "student": student, "ids": ids}
+
+
+def set_config(course, **settings):
+    for key, value in settings.items():
+        api(course["staff"], "update_config", {"key": key, "value": value})
+
+
+def request_help(app, course, location):
+    form = {"assignment_id": course["ids"]["assignment"], "location_id": course["ids"][location],
+            "question": "q", "call-link": CALL, "doc-link": DOC}
+    response = api(course["student"], "create", form)
+    assert "messages" not in response, response
+    with app.app_context():
+        ticket = Ticket.query.one()
+        return ticket.call_url, ticket.doc_url
+
+
+@pytest.mark.parametrize("call, doc", [("false", "false"), ("true", "false"), ("false", "true"), ("true", "true")])
+def test_tickets_in_the_online_location_get_the_links_its_settings_allow(app, course, call, doc):
+    set_config(course, students_set_online_link=call, students_set_online_doc=doc)
+    assert request_help(app, course, "Online") == (CALL if call == "true" else "", DOC if doc == "true" else "")
+
+
+@pytest.mark.parametrize("doc", ["false", "true"])
+def test_tickets_in_other_online_locations_always_get_a_call_link(app, course, doc):
+    set_config(course, students_set_online_link="false", students_set_online_doc=doc)
+    assert request_help(app, course, "Zoom") == (CALL, DOC if doc == "true" else "")
+
+
+def test_tickets_in_person_get_no_links(app, course):
+    set_config(course, students_set_online_link="true", students_set_online_doc="true")
+    assert request_help(app, course, "Cory") == ("", "")
+
+
+@pytest.mark.parametrize("location, links", [("Zoom", (CALL, DOC)), ("Cory", ("", ""))])
+def test_groups_get_links_only_in_online_locations(app, course, location, links):
+    # Party mode's form asks for both links in online locations, whatever the settings.
+    set_config(course, party_enabled="true", students_set_online_link="false", students_set_online_doc="false")
+    form = {"assignment_id": course["ids"]["assignment"], "location_id": course["ids"][location],
+            "question": "q", "call-link": CALL, "doc-link": DOC}
+    response = api(course["student"], "create_group", form)
+    assert "messages" not in response, response
+    with app.app_context():
+        group = Group.query.one()
+        assert (group.call_url, group.doc_url) == links

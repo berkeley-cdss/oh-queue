@@ -30,7 +30,8 @@ def queue(app):
     log_in(bob, "bob@example.edu", "Bob Student", is_staff=False)
     with app.app_context():
         assignment = Assignment(name="Hog", visible=True, course="cs61a")
-        location = Location(name="Cory", visible=True, online=False, link="", course="cs61a")
+        # Online, so the request form asks for links there.
+        location = Location(name="Cory", visible=True, online=True, link="", course="cs61a")
         db.session.add_all([assignment, location])
         db.session.commit()
         ids = {"assignment_id": assignment.id, "location_id": location.id}
@@ -357,6 +358,7 @@ def test_a_location_link_of_only_spaces_leaves_it_in_person(app, queue):
 
     with app.app_context():
         location_id = Location.query.filter_by(name="Cory").one().id
+    api(queue["staff"], "update_location", {"id": location_id, "online": False})
     api(queue["staff"], "update_location", {"id": location_id, "link": "   "})
     with app.app_context():
         location = db.session.get(Location, location_id)

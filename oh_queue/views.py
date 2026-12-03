@@ -987,6 +987,7 @@ def create(form):
             "Unknown location (id: {})".format(location_id), category="warning"
         )
 
+    call_link, doc_link = asked_for_links(location, call_link, doc_link)
     call_link = process_call_link(call_link, location)
     doc_link = add_scheme(doc_link)
     if link_too_long(call_link, doc_link):
@@ -1714,6 +1715,21 @@ def link_too_long_error():
     )
 
 
+def asked_for_links(location, call_link, doc_link):
+    """The call and document links of a new ticket that the request form asks
+    for, whatever else is sent. Only online locations ask for links. The
+    document link is asked for while students_set_online_doc is on; the call
+    link always, except in the Online location while students_set_online_link
+    is off. (A location with a link of its own asks for a breakout room.)"""
+    if not location.online:
+        return "", ""
+    if location.name == "Online" and config_value("students_set_online_link") != "true":
+        call_link = ""
+    if config_value("students_set_online_doc") != "true":
+        doc_link = ""
+    return call_link, doc_link
+
+
 def process_call_link(link, location):
     link = link and link.strip()
     if link:
@@ -1750,6 +1766,9 @@ def create_group(form):
             "Unknown location (id: {})".format(location_id), category="warning"
         )
 
+    # The request form asks for a group's links only in online locations.
+    if not location.online:
+        call_link, doc_link = "", ""
     call_link = process_call_link(call_link, location)
     doc_link = add_scheme(doc_link)
     if link_too_long(call_link, doc_link):
