@@ -10,6 +10,10 @@ Flask-Session's own SESSION_CLEANUP_N_REQUESTS isn't used: it cleans up on
 random requests, in the request's database session, and a failed delete fails
 the request. Its alternative, a `flask session_cleanup` command, would need a
 scheduler.
+
+A cleanup deletes in batches, each in a transaction of its own, and at most
+MAX_BATCHES of them, so a request never waits on a big backlog (such as the
+one left from before cleanups started): the rest goes in later cleanups.
 """
 
 import threading
@@ -17,7 +21,7 @@ import time
 
 import flask
 from flask import current_app, request
-from sqlalchemy import delete, or_
+from sqlalchemy import delete, or_, select
 
 from oh_queue.models import db, utcnow
 
@@ -26,13 +30,21 @@ from oh_queue.models import db, utcnow
 CLEANUP_INTERVAL = 60 * 60
 # Seconds until a process tries again after a cleanup failed.
 RETRY_INTERVAL = 5 * 60
+# Seconds after a process starts before its first cleanup, so the first
+# requests to a new server instance aren't slowed by it.
+STARTUP_DELAY = 60
+# Sessions deleted per transaction, and transactions per cleanup.
+BATCH_SIZE = 1000
+MAX_BATCHES = 10
+# Seconds until the next cleanup when one stopped with sessions left to delete.
+BACKLOG_INTERVAL = 60
 # Requests that never clean up: the health check has a short timeout.
 SKIPPED_PATHS = {"/health"}
 
 
 class SessionCleanup:
     def __init__(self):
-        self.next_at = 0.0
+        self.next_at = time.monotonic() + STARTUP_DELAY
         self.lock = threading.Lock()
 
     def due(self) -> bool:
@@ -44,13 +56,14 @@ class SessionCleanup:
             self.next_at = now + CLEANUP_INTERVAL
             return True
 
-    def failed(self):
+    def again_in(self, seconds: float):
         with self.lock:
-            self.next_at = time.monotonic() + RETRY_INTERVAL
+            self.next_at = time.monotonic() + seconds
 
 
 def delete_expired_sessions() -> int:
-    """Delete every expired session, and return how many there were.
+    """Delete up to MAX_BATCHES batches of expired sessions, and return how
+    many were deleted. Fewer than MAX_BATCHES * BATCH_SIZE means none are left.
 
     On a connection of its own, so the request's database session, and the
     rows it has already loaded (such as the course's offering), are untouched.
@@ -58,9 +71,29 @@ def delete_expired_sessions() -> int:
     # Flask-Session's model; its expiry is in UTC without a time zone, like
     # utcnow's. It counts a session with no expiry as expired, so this does too.
     model = current_app.session_interface.sql_session_model
-    statement = delete(model).where(or_(model.expiry.is_(None), model.expiry <= utcnow()))
-    with db.engine.begin() as connection:
-        return connection.execute(statement).rowcount
+    now = utcnow()
+    batch = (
+        select(model.id)
+        .where(or_(model.expiry.is_(None), model.expiry <= now))
+        .limit(BATCH_SIZE)
+        .scalar_subquery()
+    )
+    statement = delete(model).where(model.id.in_(batch))
+    deleted = 0
+    for _ in range(MAX_BATCHES):
+        with db.engine.begin() as connection:
+            count = connection.execute(statement).rowcount
+        deleted += count
+        if count < BATCH_SIZE:
+            break
+    return deleted
+
+
+def skips_cleanup() -> bool:
+    """Whether this request never cleans up: the health check, which has a short
+    timeout, and static files and unknown URLs, which the schema check lets
+    through even when the database doesn't match the migrations."""
+    return request.path in SKIPPED_PATHS or request.url_rule is None or request.endpoint == "static"
 
 
 def clean_up_sessions_on_requests(app: flask.Flask):
@@ -69,14 +102,17 @@ def clean_up_sessions_on_requests(app: flask.Flask):
 
     @app.before_request
     def clean_up_sessions():
-        if request.path in SKIPPED_PATHS or not cleanup.due():
+        if skips_cleanup() or not cleanup.due():
             return
         try:
             deleted = delete_expired_sessions()
         except Exception:
             # The request goes on without it, and the process tries again soon.
-            cleanup.failed()
+            cleanup.again_in(RETRY_INTERVAL)
             app.logger.exception("Couldn't delete expired sessions")
             return
+        if deleted >= MAX_BATCHES * BATCH_SIZE:
+            # Sessions may be left: the next request after a short wait goes on.
+            cleanup.again_in(BACKLOG_INTERVAL)
         if deleted:
             app.logger.info("Deleted %d expired sessions", deleted)

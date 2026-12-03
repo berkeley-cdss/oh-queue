@@ -63,14 +63,39 @@ def test_a_failed_cleanup_doesnt_fail_the_request_and_is_tried_again_soon(app, c
 
 def test_unexpired_sessions_are_kept(app, client):
     log_in(client)
-    before = sessions(app).keys()
+    before = set(sessions(app))
     make_due(app)
-    app.test_client().get("/")
-    assert sessions(app).keys() == before
+    client.get("/")
+    assert before <= set(sessions(app))
 
 
-def test_the_health_check_never_cleans_up(app, client):
+def test_a_big_backlog_is_deleted_over_several_cleanups(app, client):
+    for _ in range(5):
+        app.test_client().get("/login/")
+    expire_all(app)
+    make_due(app)
+    with patch.object(session_cleanup, "BATCH_SIZE", 2), patch.object(session_cleanup, "MAX_BATCHES", 2):
+        client.get("/")
+        # Four of the five went, and the rest go in a cleanup soon after.
+        assert len(sessions(app)) == 1
+        cleanup = app.extensions["session_cleanup"]
+        again_in = cleanup.next_at - session_cleanup.time.monotonic()
+        assert 0 < again_in <= session_cleanup.BACKLOG_INTERVAL
+        make_due(app)
+        client.get("/")
+    assert sessions(app) == {}
+
+
+def test_a_new_process_waits_before_its_first_cleanup():
+    cleanup = session_cleanup.SessionCleanup()
+    assert not cleanup.due()
+
+
+@pytest.mark.parametrize("path", ["/health", "/static/missing.js", "/no-such-page/at/all"])
+def test_some_requests_never_clean_up(app, client, path):
+    # Static files and unknown URLs get past the schema check even when the
+    # database doesn't match the migrations.
     make_due(app)
     with patch.object(session_cleanup, "delete_expired_sessions") as delete:
-        client.get("/health")
+        client.get(path)
     delete.assert_not_called()
