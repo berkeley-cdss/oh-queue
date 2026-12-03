@@ -287,6 +287,20 @@ class Heartbeat(db.Model):
         return User.query.join(cls).filter(cls.course == course, cls.time > since)
 
 
+class MagicWordFailure(db.Model):
+    """A wrong magic word someone typed in a course, or one being checked (see
+    views.create). Kept in the database, not in each server's memory, so the
+    limit is per person however many server instances there are. Rows older
+    than the limit's window are deleted as new ones are added."""
+
+    __tablename__ = "magic_word_failure"
+    __table_args__ = (db.Index("ix_magic_word_failure_course_user_id_time", "course", "user_id", "time"),)
+    id = db.Column(db.Integer, primary_key=True)
+    course = db.Column(db.String(255), nullable=False)
+    user_id = db.Column(db.ForeignKey("users.id"), nullable=False)
+    time = db.Column(db.DateTime, nullable=False, index=True)
+
+
 class ConfigEntry(db.Model):
     """Represents persistent server-side configuration entries"""
 
@@ -528,4 +542,5 @@ USER_REFERENCES = [
     (GroupAttendance, GroupAttendance.user_id),
     (ChatMessage, ChatMessage.user_id),
     (ApiKey, ApiKey.owner_id),
+    (MagicWordFailure, MagicWordFailure.user_id),
 ]

@@ -122,7 +122,7 @@ def test_it_is_the_only_head(app_context):
     from alembic.script import ScriptDirectory
 
     config = app_context.extensions["migrate"].migrate.get_config()
-    assert ScriptDirectory.from_config(config).get_heads() == ["b7e4d1a9c3f2"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["3c8e5f1a7d42"]
 
 
 APPOINTMENT_KEYS = [
@@ -532,5 +532,18 @@ def test_adds_api_keys(app_context):
         assert sql("SELECT email, canvas_synced_at FROM users") == [("a@example.edu", None)]
         indexes = {i["name"]: i["unique"] for i in sa.inspect(db.engine).get_indexes("api_keys")}
         assert indexes == {"ix_api_keys_course": 0, "ix_api_keys_owner_id": 0, "ix_api_keys_key_hash": 1}
+    finally:
+        sql("DROP TABLE IF EXISTS alembic_version")
+
+
+def test_adds_magic_word_failure(app_context):
+    try:
+        stamp(revision="3c8e5f1a7d42")
+        downgrade(revision="b7e4d1a9c3f2")
+        assert "magic_word_failure" not in tables()
+        upgrade(revision="3c8e5f1a7d42")
+        assert "magic_word_failure" in tables()
+        indexes = {i["name"] for i in sa.inspect(db.engine).get_indexes("magic_word_failure")}
+        assert indexes == {"ix_magic_word_failure_course_user_id_time", "ix_magic_word_failure_time"}
     finally:
         sql("DROP TABLE IF EXISTS alembic_version")
