@@ -250,6 +250,42 @@ def test_logout(client):
     assert current_user(client) is None
 
 
+def session_id(client):
+    cookie = client.get_cookie("session")
+    return cookie.value if cookie else None
+
+
+def test_signing_in_gives_the_session_a_new_id(client):
+    # Visiting the login page stores where to go afterwards, so the session has an ID.
+    client.get("/login/?next=" + COURSE + "/")
+    before = session_id(client)
+    assert before is not None
+    response = canvas_sign_in(client, "ta@example.edu", {"101": role(is_staff=True)})
+    assert response.location == COURSE + "/"
+    after = session_id(client)
+    assert after not in (None, before)
+    assert current_user(client) is not None
+    # The old ID was deleted, so it isn't signed in.
+    client.set_cookie("session", before)
+    assert current_user(client) is None
+
+
+def test_signing_out_gives_the_session_a_new_id(client):
+    log_in(client)
+    with client.session_transaction() as session:
+        # Something that outlives the sign-in, so the session isn't empty afterwards.
+        session["kept"] = True
+    before = session_id(client)
+    client.post("/logout/")
+    after = session_id(client)
+    assert after not in (None, before)
+    with client.session_transaction() as session:
+        assert session["kept"]
+    assert current_user(client) is None
+    client.set_cookie("session", before)
+    assert current_user(client) is None
+
+
 def test_a_profile_without_an_email_is_refused_clearly(client):
     with patch(AUTHORIZE, return_value={"user": {"id": 42}, "access_token": "token"}), \
          patch.object(canvas_service, "get_profile", return_value={"name": "No Email"}), \
