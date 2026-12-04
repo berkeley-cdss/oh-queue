@@ -1347,15 +1347,14 @@ def apply_ticket_update(data, ticket=None):
     if "location_id" in data:
         location = updated_location(data["location_id"], ticket.location_id)
         if location.id != ticket.location_id:
-            # Only the links a ticket made there could have. (The ticket's form
-            # sends its location with every change, so not when it stays.)
-            ticket.call_url, ticket.doc_url = asked_for_links(location, ticket.call_url, ticket.doc_url)
+            # The ticket's form sends its location with every change, so only
+            # when it moves.
+            ticket.call_url, ticket.doc_url = links_for_move(ticket, location)
         ticket.location = location
         ticket.call_url = call_link_for_move(ticket.call_url, ticket.location)
     if "call-link" in data:
-        ticket.call_url, _ = asked_for_links(
-            ticket.location, process_call_link(data["call-link"], ticket.location), ""
-        )
+        # call_link_update_error has refused a call link the location doesn't ask for.
+        ticket.call_url = process_call_link(data["call-link"], ticket.location)
     if "assignment_id" in data:
         ticket.assignment = Assignment.query.filter_by(
             course=get_course(), id=data["assignment_id"]
@@ -1781,11 +1780,37 @@ def asked_for_links(location, call_link, doc_link):
     is off. (A location with a link of its own asks for a breakout room.)"""
     if not location.online:
         return "", ""
-    if location.name == "Online" and config_value("students_set_online_link") != "true":
+    if not asks_for_call_link(location):
         call_link = ""
     if config_value("students_set_online_doc") != "true":
         doc_link = ""
     return call_link, doc_link
+
+
+def asks_for_call_link(location, item=None):
+    """Whether location asks for a call link: for a group or a group's ticket
+    (item), as party mode's form does, in any online location; for any other
+    ticket, as the request form does (see asked_for_links)."""
+    if not location.online:
+        return False
+    if isinstance(item, Group) or (isinstance(item, Ticket) and item.group):
+        return True
+    return location.name != "Online" or config_value("students_set_online_link") == "true"
+
+
+def links_for_move(ticket, location):
+    """A ticket's call and document links once it moves to location: only the
+    links it could have been made with there. A group's ticket keeps the
+    group's links in any online location, and a ticket moving between online
+    locations keeps its document link, whatever the settings say now."""
+    if not location.online:
+        return "", ""
+    if ticket.group:
+        return ticket.call_url, ticket.doc_url
+    call_link = ticket.call_url if asks_for_call_link(location) else ""
+    if ticket.location.online:
+        return call_link, ticket.doc_url
+    return call_link, asked_for_links(location, "", ticket.doc_url)[1]
 
 
 # The form fields that hold links, and what the form calls them.
@@ -1857,9 +1882,12 @@ def call_link_update_error(data, item):
     if refused:
         return refused
     saved = process_call_link(link, location)
+    asked = asks_for_call_link(location, item)
+    if saved and not asked:
+        return socket_error("This location doesn't take a call link.", category="warning")
     # Online without a link of its own, the call link is how a helper joins, so
     # it can be changed but not taken away, as the form requires it.
-    if not saved and location.online and not location.link:
+    if not saved and asked and not location.link:
         return socket_error("Type the video call link.", category="warning")
     if link_too_long(saved):
         return link_too_long_error()

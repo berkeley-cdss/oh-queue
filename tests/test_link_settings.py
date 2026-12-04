@@ -123,18 +123,65 @@ def test_a_ticket_edited_where_it_is_keeps_its_links(app, course):
         assert (Ticket.query.one().call_url, Ticket.query.one().doc_url) == (CALL, DOC)
 
 
-def test_a_call_link_sent_where_none_is_asked_for_is_not_saved(app, course):
+def message(response):
+    """The warning a request was answered with, or None."""
+    messages = (response or {}).get("messages")
+    return messages[0]["text"] if messages else None
+
+
+def test_a_call_link_sent_where_none_is_asked_for_is_refused(app, course):
     set_config(course, students_set_online_link="false", students_set_online_doc="false", party_enabled="true")
     request_help(app, course, "Online")
     with app.app_context():
         ticket_id = Ticket.query.one().id
-    api(course["student"], "update_ticket", {"id": ticket_id, "call-link": CALL})
+    # Not asked for, so it may be left empty, but not set.
+    assert message(api(course["student"], "update_ticket", {"id": ticket_id, "call-link": ""})) is None
+    response = api(course["student"], "update_ticket", {"id": ticket_id, "call-link": CALL})
+    assert message(response) == "This location doesn't take a call link."
     with app.app_context():
-        assert Ticket.query.one().call_url == ""
+        assert not Ticket.query.one().call_url
     form = {"assignment_id": course["ids"]["assignment"], "location_id": course["ids"]["Cory"], "question": "q"}
     api(course["staff"], "create_group", form)
     with app.app_context():
         group_id = Group.query.one().id
-    api(course["staff"], "update_group", {"id": group_id, "call-link": CALL})
+    response = api(course["staff"], "update_group", {"id": group_id, "call-link": CALL})
+    assert message(response) == "This location doesn't take a call link."
     with app.app_context():
-        assert Group.query.one().call_url == ""
+        assert not Group.query.one().call_url
+
+
+def group_ticket(app, course, location):
+    """A group's ticket at location, made by its student, with both links."""
+    set_config(course, party_enabled="true", is_queue_open="true")
+    form = {"assignment_id": course["ids"]["assignment"], "location_id": course["ids"][location],
+            "question": "q", "call-link": CALL, "doc-link": DOC}
+    api(course["student"], "create_group", form)
+    with app.app_context():
+        group_id = Group.query.one().id
+    assert message(api(course["student"], "create_group_ticket", {"id": group_id})) is None
+    with app.app_context():
+        return Ticket.query.one().id
+
+
+def test_a_groups_ticket_keeps_the_groups_links_in_any_online_location(app, course):
+    ticket_id = group_ticket(app, course, "Zoom")
+    set_config(course, students_set_online_link="false", students_set_online_doc="false")
+    api(course["staff"], "update_ticket", {"id": ticket_id, "location_id": course["ids"]["Online"]})
+    with app.app_context():
+        assert (Ticket.query.one().call_url, Ticket.query.one().doc_url) == (CALL, DOC)
+    # Staff can change its call link there.
+    new = "https://meet.google.com/new"
+    assert message(api(course["staff"], "update_ticket", {"id": ticket_id, "call-link": new})) is None
+    with app.app_context():
+        assert Ticket.query.one().call_url == new
+
+
+def test_a_ticket_moved_between_online_locations_keeps_its_document_link(app, course):
+    set_config(course, students_set_online_link="true", students_set_online_doc="true")
+    request_help(app, course, "Zoom")
+    set_config(course, students_set_online_doc="false")
+    with app.app_context():
+        ticket_id = Ticket.query.one().id
+    api(course["student"], "update_ticket", {"id": ticket_id, "location_id": course["ids"]["Online"]})
+    with app.app_context():
+        assert (Ticket.query.one().call_url, Ticket.query.one().doc_url) == (CALL, DOC)
