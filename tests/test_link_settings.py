@@ -121,3 +121,20 @@ def test_a_ticket_edited_where_it_is_keeps_its_links(app, course):
                                              "description": "new"})
     with app.app_context():
         assert (Ticket.query.one().call_url, Ticket.query.one().doc_url) == (CALL, DOC)
+
+
+def test_a_call_link_sent_where_none_is_asked_for_is_not_saved(app, course):
+    set_config(course, students_set_online_link="false", students_set_online_doc="false", party_enabled="true")
+    request_help(app, course, "Online")
+    with app.app_context():
+        ticket_id = Ticket.query.one().id
+    api(course["student"], "update_ticket", {"id": ticket_id, "call-link": CALL})
+    with app.app_context():
+        assert Ticket.query.one().call_url == ""
+    form = {"assignment_id": course["ids"]["assignment"], "location_id": course["ids"]["Cory"], "question": "q"}
+    api(course["staff"], "create_group", form)
+    with app.app_context():
+        group_id = Group.query.one().id
+    api(course["staff"], "update_group", {"id": group_id, "call-link": CALL})
+    with app.app_context():
+        assert Group.query.one().call_url == ""
