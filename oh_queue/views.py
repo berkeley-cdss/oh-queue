@@ -1825,7 +1825,7 @@ def call_link_update_error(data, item):
     if "location_id" in data:
         location = usable_location(data["location_id"], item.location_id)
         if location is None:
-            return None  # refused_location warns about it
+            return refused_location(data, item.location_id)
     else:
         location = item.location
     link = data["call-link"]
