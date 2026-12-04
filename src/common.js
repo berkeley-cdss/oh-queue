@@ -123,3 +123,18 @@ export function joinGroup(state, groupID) {
     }
   });
 }
+
+// The call link as the server saves it (process_call_link in
+// oh_queue/views.py), to tell whether an edit changes it: a breakout room
+// that's a number becomes "Breakout Room N", and a link without http:// or
+// https:// gets https://.
+export function savedCallLink(link, linkKnown) {
+  link = link.trim();
+  if (!link) {
+    return link;
+  }
+  if (linkKnown) {
+    return /^\d+$/.test(link) ? `Breakout Room ${link}` : link;
+  }
+  return /^https?:\/\//i.test(link) ? link : `https://${link}`;
+}

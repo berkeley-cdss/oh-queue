@@ -15,6 +15,7 @@ import secrets
 import sys
 import threading
 import math
+import re
 import time
 from collections import OrderedDict, deque
 
@@ -24,11 +25,17 @@ from oh_queue.models import ApiKey, User, db
 from oh_queue.offering import current_offering, get_course
 
 KEY_PREFIX = "ohqueue_"
+# What create_key makes: the prefix, then 32 random bytes in URL-safe base64.
+KEY_SHAPE = re.compile(re.escape(KEY_PREFIX) + r"[A-Za-z0-9_-]{43}")
 # Long enough to tell keys apart in a list, short enough to give nothing away.
 HINT_LENGTH = 4
 DEFAULT_ROLE_MAX_AGE = 7 * 24 * 60 * 60
-# Failed key attempts allowed from one client before it's refused for a while.
-# Kept per server instance, which is enough to slow guessing of 256-bit keys.
+# Failed key attempts allowed from one client before its invalid keys are
+# refused for a while. Valid keys always work, so bad keys from a shared
+# address can't lock out scripts with real ones. That also means the limit
+# doesn't slow guessing: past it, a wrong key gets 429 and a right one works.
+# Keys are 256-bit random, so they can't be guessed anyway. Kept per server
+# instance.
 DEFAULT_FAILURE_LIMIT = 10
 DEFAULT_FAILURE_WINDOW = 15 * 60
 # Proxies in front of Cloud Run that append to X-Forwarded-For: 0 when it's
@@ -152,17 +159,28 @@ def refuse_request(api_key: ApiKey, status: int, message: str):
 def authenticate() -> ApiKey:
     """The key this request was made with, if it's valid for the current
     offering and its owner is still an admin there; otherwise abort."""
-    retry_after = current_app.extensions["api_key_failures"].retry_after(client_address())
-    if retry_after:
-        _refuse(429, f"Too many failed API key attempts. Try again in {retry_after} seconds.",
-                failed_attempt=False, headers={"Retry-After": str(retry_after)})
-
     scheme, _, key = request.headers.get("Authorization", "").partition(" ")
-    if scheme.lower() != "bearer" or not key.strip():
-        _refuse(401, "Send your API key as \"Authorization: Bearer <key>\".", failed_attempt=True)
-    api_key = ApiKey.query.filter_by(key_hash=hash_key(key.strip())).one_or_none()
+    key = key.strip()
+    well_formed = scheme.lower() == "bearer" and bool(key)
+    # Only something shaped like a key is looked up, so a client sending
+    # anything else costs no query.
+    api_key = None
+    if well_formed and KEY_SHAPE.fullmatch(key):
+        api_key = ApiKey.query.filter_by(key_hash=hash_key(key)).one_or_none()
     # A revoked key, or another course's, is refused like one that doesn't exist.
     if api_key is None or api_key.revoked_at is not None or api_key.course != get_course():
+        # The limit only cuts log noise from clients that keep failing; it's
+        # not a security control. Keys are too long to guess, and a limited
+        # client still gets 200 for a valid key, so it learns the same thing
+        # it would without the limit. Only invalid keys are limited, so
+        # failures from a shared address (a campus network, say) can't lock
+        # out scripts with valid keys.
+        retry_after = current_app.extensions["api_key_failures"].retry_after(client_address())
+        if retry_after:
+            _refuse(429, f"Too many failed API key attempts. Try again in {retry_after} seconds.",
+                    failed_attempt=False, headers={"Retry-After": str(retry_after)})
+        if not well_formed:
+            _refuse(401, "Send your API key as \"Authorization: Bearer <key>\".", failed_attempt=True)
         _refuse(401, "That API key isn't valid for this course.", failed_attempt=True)
 
     owner = api_key.owner

@@ -116,7 +116,7 @@ def test_request_and_resolve_ticket(site, app):
     site.button("Help").click()
     site.wait(lambda: "Being helped by you" in site.text())
     site.button("Resolve").click()
-    site.wait(lambda: f"Resolved by {STAFF.name}" in site.text()
+    site.wait(lambda: "Resolved by you" in site.text()
               or site.driver.current_url.rstrip("/").endswith(COURSE))
     with app.app_context():
         assert Ticket.query.one().status.name == "resolved"
