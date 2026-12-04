@@ -858,9 +858,7 @@ def magic_word_mode():
     )
 
 
-def check_magic_word(magic_word, mode=None):
-    if mode is None:
-        mode = magic_word_mode()
+def check_magic_word(magic_word, mode):
     if mode == "none":
         return True
     data = (

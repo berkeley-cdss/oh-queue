@@ -107,7 +107,7 @@ def test_a_magic_word_counts_while_its_checked(app, people, monkeypatch):
     limit of them are checked."""
     counted = []
 
-    def check(magic_word, mode=None):
+    def check(magic_word, mode):
         counted.append(MagicWordFailure.query.count())
         return magic_word == "oski"
 
@@ -133,7 +133,7 @@ def test_requests_past_the_limit_arent_checked(app, people, monkeypatch):
         return real_retry_after(now, attempt)
 
     monkeypatch.setattr(views, "magic_word_retry_after", retry_after)
-    monkeypatch.setattr(views, "check_magic_word", lambda magic_word, mode=None: pytest.fail("checked past the limit"))
+    monkeypatch.setattr(views, "check_magic_word", lambda magic_word, mode: pytest.fail("checked past the limit"))
     assert "Too many wrong magic words" in warning(create(people, "alice", "oski"))
     assert failures(app) == MAGIC_WORD_FAILURE_LIMIT
 
@@ -302,6 +302,36 @@ def test_staff_can_join_groups_once_party_mode_is_off(app, party):
     api(party["staff"], "update_config", {"key": "party_enabled", "value": "false"})
     assert not warning(api(party["staff"], "join_group", {"id": party["group"]}))
     assert "ta@example.edu" in members(app, party["group"])
+
+
+def test_groups_cant_be_made_once_party_mode_is_off(app, party):
+    api(party["staff"], "update_config", {"key": "party_enabled", "value": "false"})
+    response = api(party["bob"], "create_group", {**party["ids"], "magic_word": "oski"})
+    assert warning(response) == "Party mode is not enabled."
+
+
+def test_students_cant_make_their_own_tickets_in_party_mode(app, party):
+    """Unless staff allow private tickets in party mode, students ask for help in groups."""
+    api(party["staff"], "update_config", {"key": "allow_private_party_tickets", "value": "false"})
+    assert warning(create(party, "bob", "oski")) == "The queue is closed"
+    assert tickets(app) == 0
+
+
+def test_members_rejoin_their_group_without_the_magic_word(app, party):
+    assert not warning(api(party["alice"], "join_group", {"id": party["group"]}))
+    assert members(app, party["group"]) == {"alice@example.edu"}
+
+
+def test_a_blank_text_magic_word_counts_no_guess(app, people):
+    """A blank text magic word, saved before staff had to type one, is right when
+    nothing is typed, and nothing typed isn't a guess to forget."""
+    from oh_queue.models import ConfigEntry
+
+    with app.app_context():
+        ConfigEntry.query.filter_by(course="cs61a", key="queue_magic_word_data").one().value = ""
+        db.session.commit()
+    assert created(create(people, "alice", ""))
+    assert failures(app) == 0
 
 
 def test_a_group_in_a_location_closed_since_cant_ask_for_help(app, party):

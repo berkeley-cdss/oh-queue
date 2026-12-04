@@ -416,6 +416,37 @@ def test_leaving_a_group_with_your_ticket_asks_first(site, app):
     assert site.console_errors() == []
 
 
+def test_group_page_once_party_mode_is_off(site, app):
+    """Groups stay open when staff turn party mode off: their members are asked to
+    leave, other students can't join, and staff can still join to help."""
+    group_id = add_group(app)
+    site.log_in(STUDENT)
+    # Opening the course makes its settings, with party mode off.
+    site.visit(COURSE + "/")
+    with app.app_context():
+        student_id = User.query.filter_by(email=STUDENT.email).one().id
+        db.session.add(GroupAttendance(group_id=group_id, user_id=student_id, course="cs61a",
+                                       group_attendance_status=GroupAttendanceStatus.present))
+        db.session.commit()
+    site.visit(f"{COURSE}/groups/{group_id}")
+    site.wait(lambda: "Staff have turned off groups" in site.text())
+    assert "Ask for Help" not in site.text()
+    site.button("Leave Group").click()
+    site.wait(lambda: "Staff have turned off groups" not in site.text())
+    with app.app_context():
+        attendance = GroupAttendance.query.filter_by(group_id=group_id, user_id=student_id).one()
+        assert attendance.group_attendance_status == GroupAttendanceStatus.gone
+    # No longer a member, the student can't join again.
+    site.visit(f"{COURSE}/groups/{group_id}")
+    site.button("Return to Home")
+    assert "Join Group" not in site.text()
+    site.log_in(STAFF)
+    site.visit(f"{COURSE}/groups/{group_id}")
+    site.button("Join Group").click()
+    site.button("Leave Group")
+    assert site.console_errors() == []
+
+
 def test_joining_a_group_asks_for_the_magic_word(site, app):
     group_id = add_group(app)
     site.log_in(STUDENT)
