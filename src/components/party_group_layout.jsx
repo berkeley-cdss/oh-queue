@@ -12,6 +12,7 @@ import { NotFound } from "./not_found";
 import { Pronouns } from "./pronouns";
 import { TicketButtons } from "./ticket_buttons";
 import { UpdateAssignmentBox } from "./update_assignment_box";
+import { UpdateCallLinkBox } from "./update_call_link_box";
 import {
   getGroup,
   getTicket,
@@ -224,6 +225,11 @@ export function PartyGroupLayout({ state, loadGroup, socket }) {
                 elem={group}
                 onSubmit={handleAssignmentSubmit}
               />
+              {inGroup &&
+                group.group_status === "active" &&
+                location.online && (
+                  <UpdateCallLinkBox group={group} location={location} />
+                )}
             </div>
           </div>
           <hr />

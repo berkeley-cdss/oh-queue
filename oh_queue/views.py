@@ -1025,6 +1025,9 @@ def create(form):
             "Unknown location (id: {})".format(location_id), category="warning"
         )
 
+    refused = link_type_error(form) or call_link_error(call_link, location)
+    if refused:
+        return refused
     call_link = process_call_link(call_link, location)
     doc_link = add_scheme(doc_link)
     if link_too_long(call_link, doc_link):
@@ -1341,6 +1344,9 @@ def apply_ticket_update(data, ticket=None):
         ticket.description = data["description"]
     if "location_id" in data:
         ticket.location = updated_location(data["location_id"], ticket.location_id)
+        ticket.call_url = call_link_for_move(ticket.call_url, ticket.location)
+    if "call-link" in data:
+        ticket.call_url = process_call_link(data["call-link"], ticket.location)
     if "assignment_id" in data:
         ticket.assignment = Assignment.query.filter_by(
             course=get_course(), id=data["assignment_id"]
@@ -1355,8 +1361,10 @@ def apply_ticket_update(data, ticket=None):
 @api("update_ticket")
 @requires_ticket_access
 def update_ticket(data, ticket):
-    refused = refused_location(data, ticket.location_id) or text_error(
-        data, TICKET_TEXT, ticket_id=ticket.id
+    refused = (
+        refused_location(data, ticket.location_id)
+        or text_error(data, TICKET_TEXT, ticket_id=ticket.id)
+        or call_link_update_error(data, ticket)
     )
     if refused:
         return refused
@@ -1375,9 +1383,9 @@ def update_tickets(arr):
     ).all()
     ticket_dict = {ticket.id: ticket for ticket in tickets}
     for data in arr:
-        too_long = text_error(data, TICKET_TEXT)
-        if too_long:
-            return too_long
+        refused = text_error(data, TICKET_TEXT) or call_link_update_error(data, ticket_dict[data["id"]])
+        if refused:
+            return refused
     for data in arr:
         apply_ticket_update(data, ticket_dict[data["id"]])
     db.session.commit()
@@ -1603,6 +1611,9 @@ def update_config(data=EMPTY_BODY):
 @api("update_staff_online_setup")
 @is_staff
 def update_staff_online_setup(data):
+    refused = link_type_error(data)
+    if refused:
+        return refused
     call_url = add_scheme(data.get("staff-call-link"))
     doc_url = add_scheme(data.get("staff-doc-link"))
     if link_too_long(call_url, doc_url):
@@ -1753,6 +1764,96 @@ def link_too_long_error():
     )
 
 
+# The form fields that hold links, and what the form calls them.
+LINK_FIELDS = {
+    "call-link": "call link",
+    "doc-link": "shared document link",
+    "staff-call-link": "call link",
+    "staff-doc-link": "shared document link",
+}
+
+
+def link_type_error(data):
+    """The warning for a link field sent as something other than text, or None."""
+    for field, name in LINK_FIELDS.items():
+        value = data.get(field)
+        if value is not None and not isinstance(value, str):
+            return socket_error(f"The {name} must be text.", category="warning")
+    return None
+
+
+# Schemes a breakout room can't start with, even as "javascript:1": the ones
+# whose links run code or show a page made of the link itself.
+UNSAFE_SCHEMES = {"javascript", "vbscript", "data", "file", "blob"}
+# A URL scheme at the start of a link, and what follows it.
+URL_SCHEME = re.compile(r"([a-z][a-z0-9+.\-]*):(.*)", re.IGNORECASE | re.DOTALL)
+# What may follow a colon in a room's name, as in "Room:5" or "Room: 5 (back)":
+# a number, then words, but no more link punctuation such as : / ? = # or ;.
+ROOM_AFTER_COLON = re.compile(r"\s*\d[\w \-()]*", re.DOTALL)
+
+
+def call_link_error(link, location):
+    """The warning for a call link that can't be saved, or None. In a location
+    with its own link, the call link is a breakout room, saved as typed, so it
+    may not read as a link other than an http or https one (such as a
+    javascript: link). Elsewhere it's a link, and process_call_link gives it
+    https://."""
+    if not link or not location.link:
+        return None
+    # As browsers read a link: without leading control characters or spaces, or
+    # any tabs and newlines. The spaces include Unicode ones such as U+00A0,
+    # since process_call_link strips those before the link is saved.
+    label = re.sub(r"^[\x00-\x20\s]+", "", re.sub(r"[\t\n\r]", "", link))
+    scheme = URL_SCHEME.match(label)
+    if not scheme or scheme[1].lower() in ("http", "https"):
+        return None
+    # Any other scheme, unless it reads as a room like "Room:5".
+    if scheme[1].lower() in UNSAFE_SCHEMES or not ROOM_AFTER_COLON.fullmatch(scheme[2]):
+        return socket_error("Type the breakout room's name or number, not a link.", category="warning")
+    return None
+
+
+def call_link_update_error(data, item):
+    """The warning for a ticket or group update's call link that can't be
+    saved, or None. The link is checked at the location the ticket or group is
+    moving to, if the update moves it."""
+    if "call-link" not in data:
+        return None
+    # A group's ticket has the group's call link, which the group's page changes.
+    if isinstance(item, Ticket) and item.group and not current_user.is_staff:
+        return socket_error("Change your group's call link on the group's page.", category="warning")
+    if "location_id" in data:
+        location = usable_location(data["location_id"], item.location_id)
+        if location is None:
+            return refused_location(data, item.location_id)
+    else:
+        location = item.location
+    link = data["call-link"]
+    refused = link_type_error({"call-link": link}) or call_link_error(link, location)
+    if refused:
+        return refused
+    saved = process_call_link(link, location)
+    # Online without a link of its own, the call link is how a helper joins, so
+    # it can be changed but not taken away, as the form requires it.
+    if not saved and location.online and not location.link:
+        return socket_error("Type the video call link.", category="warning")
+    if link_too_long(saved):
+        return link_too_long_error()
+    return None
+
+
+def call_link_for_move(link, location):
+    """A ticket's or group's call link once it moves to location: kept if it
+    would be saved as it is there, and dropped if not. A breakout room isn't a
+    link at a location without one, and the call link at such a location
+    isn't a breakout room at one with its own link."""
+    if not link:
+        return link
+    if call_link_error(link, location) or process_call_link(link, location) != link:
+        return None
+    return link
+
+
 def process_call_link(link, location):
     link = link and link.strip()
     if link:
@@ -1789,6 +1890,9 @@ def create_group(form):
             "Unknown location (id: {})".format(location_id), category="warning"
         )
 
+    refused = link_type_error(form) or call_link_error(call_link, location)
+    if refused:
+        return refused
     call_link = process_call_link(call_link, location)
     doc_link = add_scheme(doc_link)
     if link_too_long(call_link, doc_link):
@@ -1897,19 +2001,45 @@ def apply_group_update(data, group=None):
         group.question = data["question"]
     if "location_id" in data:
         group.location = updated_location(data["location_id"], group.location_id)
+        group.call_url = call_link_for_move(group.call_url, group.location)
+    if "call-link" in data:
+        group.call_url = process_call_link(data["call-link"], group.location)
+        # Its helper joins the call from the group's ticket, so that has it too,
+        # if the ticket is open and at the group's location.
+        ticket = linked_group_ticket(group)
+        if ticket:
+            ticket.call_url = group.call_url
+            return ticket
+    return None
+
+
+def linked_group_ticket(group):
+    """A group's open ticket, at the group's location, or None."""
+    ticket = group.ticket
+    if (
+        ticket
+        and ticket.status not in (TicketStatus.resolved, TicketStatus.deleted)
+        and ticket.location_id == group.location_id
+    ):
+        return ticket
+    return None
 
 
 @api("update_group")
 @requires_group_access
 def update_group(data, group):
-    refused = refused_location(data, group.location_id) or text_error(
-        data, GROUP_TEXT, group_id=group.id
+    refused = (
+        refused_location(data, group.location_id)
+        or text_error(data, GROUP_TEXT, group_id=group.id)
+        or call_link_update_error(data, group)
     )
     if refused:
         return refused
-    apply_group_update(data, group)
+    ticket = apply_group_update(data, group)
     db.session.commit()
     emit_group_event(group, "update_group")
+    if ticket:
+        emit_event(ticket, TicketEventType.update)
     return group_json(group)
 
 
@@ -1922,12 +2052,15 @@ def update_groups(arr):
     ).all()
     group_dict = {group.id: group for group in groups}
     for data in arr:
-        too_long = text_error(data, GROUP_TEXT)
-        if too_long:
-            return too_long
-    for data in arr:
-        apply_group_update(data, group_dict[data["id"]])
+        refused = text_error(data, GROUP_TEXT) or call_link_update_error(data, group_dict[data["id"]])
+        if refused:
+            return refused
+    tickets = [apply_group_update(data, group_dict[data["id"]]) for data in arr]
     db.session.commit()
+    # As update_group does, so each changed ticket's history shows it.
+    for ticket in tickets:
+        if ticket:
+            emit_event(ticket, TicketEventType.update)
     return emit_state(["groups"])
 
 
