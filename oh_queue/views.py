@@ -812,12 +812,16 @@ def get_magic_word(mode=None, data=None, time_offset=0):
     raise Exception("Unrecognized queue magic word mode")
 
 
-def check_magic_word(magic_word):
-    mode = (
+def magic_word_mode():
+    return (
         ConfigEntry.query.filter_by(course=get_course(), key="queue_magic_word_mode")
         .one()
         .value
     )
+
+
+def check_magic_word(magic_word):
+    mode = magic_word_mode()
     if mode == "none":
         return True
     data = (
@@ -908,6 +912,9 @@ def magic_word_error(magic_word):
     """The warning for a wrong magic word, or for someone who has typed too
     many lately, or None if it's right (or the course has none). Needed to
     make a ticket, and in party mode to make or join a group."""
+    # With no magic word to guess, wrong guesses from before don't matter.
+    if magic_word_mode() == "none":
+        return None
     # Checked before the magic word, so a limited person can't keep guessing.
     now = utcnow()
     retry_after = magic_word_retry_after(now)
@@ -1744,7 +1751,8 @@ def process_call_link(link, location):
 def create_group(form):
     if not party_enabled():
         return socket_error("Party mode is not enabled.", category="warning")
-    refused = magic_word_error(form.get("magic_word"))
+    # Staff need no magic word for a group, as in join_group.
+    refused = None if current_user.is_staff else magic_word_error(form.get("magic_word"))
     if refused:
         return refused
 

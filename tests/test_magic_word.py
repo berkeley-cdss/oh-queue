@@ -192,6 +192,18 @@ def test_other_settings_dont_let_people_try_again(app, people):
     assert "Too many wrong magic words" in warning(create(people, "alice", "oski"))
 
 
+def test_wrong_words_dont_matter_once_theres_no_magic_word(app, people):
+    """Even if the mode is set to none without the wrong words being forgotten."""
+    from oh_queue.models import ConfigEntry
+
+    for _ in range(MAGIC_WORD_FAILURE_LIMIT):
+        create(people, "alice", "wrong")
+    with app.app_context():
+        ConfigEntry.query.filter_by(course="cs61a", key="queue_magic_word_mode").one().value = "none"
+        db.session.commit()
+    assert created(create(people, "alice", None))
+
+
 def test_each_course_counts_its_own_wrong_words(app, people):
     """Alice is also in Data 8, whose magic word is unrelated to CS 61A's."""
     for _ in range(MAGIC_WORD_FAILURE_LIMIT):
@@ -300,6 +312,14 @@ def test_joining_a_closed_group_says_so(app, party):
     api(party["staff"], "delete_group", party["group"])
     response = api(party["bob"], "join_group", {"id": party["group"], "magic_word": "oski"})
     assert warning(response) == "That group has closed."
+
+
+def test_staff_make_groups_without_the_magic_word(app, party):
+    assert not warning(api(party["staff"], "create_group", party["ids"]))
+    with app.app_context():
+        from oh_queue.models import Group
+
+        assert Group.query.count() == 2
 
 
 def test_staff_join_groups_without_the_magic_word(app, party):
