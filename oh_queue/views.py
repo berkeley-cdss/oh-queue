@@ -858,8 +858,9 @@ def magic_word_mode():
     )
 
 
-def check_magic_word(magic_word):
-    mode = magic_word_mode()
+def check_magic_word(magic_word, mode=None):
+    if mode is None:
+        mode = magic_word_mode()
     if mode == "none":
         return True
     data = (
@@ -950,8 +951,10 @@ def magic_word_error(magic_word):
     """The warning for a wrong magic word, or for someone who has typed too
     many lately, or None if it's right (or the course has none). Needed to
     make a ticket, and in party mode to make or join a group."""
+    # Read once, so the whole request is judged under one mode.
+    mode = magic_word_mode()
     # With no magic word to guess, wrong guesses from before don't matter.
-    if magic_word_mode() == "none":
+    if mode == "none":
         return None
     # Checked before the magic word, so a limited person can't keep guessing.
     now = utcnow()
@@ -968,7 +971,7 @@ def magic_word_error(magic_word):
     if retry_after:
         return socket_error(f"Too many wrong magic words. Try again in {wait_text(retry_after)}.",
                             category="warning")
-    if not check_magic_word(magic_word):
+    if not check_magic_word(magic_word, mode):
         if not magic_word:
             # As from a page opened before the magic word was needed.
             return socket_error(MISSING_MAGIC_WORD, category="warning")
@@ -2041,7 +2044,8 @@ def join_group(data):
     if not isinstance(data, dict):
         data = {"id": data}
     group_id = data.get("id")
-    if not party_enabled():
+    # Staff can still join to help groups left open when party mode was turned off.
+    if not party_enabled() and not current_user.is_staff:
         return socket_error("Party mode is not enabled.", category="warning")
     group = None
     if isinstance(group_id, int) and not isinstance(group_id, bool):

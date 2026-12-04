@@ -107,7 +107,7 @@ def test_a_magic_word_counts_while_its_checked(app, people, monkeypatch):
     limit of them are checked."""
     counted = []
 
-    def check(magic_word):
+    def check(magic_word, mode=None):
         counted.append(MagicWordFailure.query.count())
         return magic_word == "oski"
 
@@ -133,7 +133,7 @@ def test_requests_past_the_limit_arent_checked(app, people, monkeypatch):
         return real_retry_after(now, attempt)
 
     monkeypatch.setattr(views, "magic_word_retry_after", retry_after)
-    monkeypatch.setattr(views, "check_magic_word", lambda magic_word: pytest.fail("checked past the limit"))
+    monkeypatch.setattr(views, "check_magic_word", lambda magic_word, mode=None: pytest.fail("checked past the limit"))
     assert "Too many wrong magic words" in warning(create(people, "alice", "oski"))
     assert failures(app) == MAGIC_WORD_FAILURE_LIMIT
 
@@ -296,6 +296,12 @@ def test_groups_cant_be_joined_or_ask_for_help_once_party_mode_is_off(app, party
     assert warning(response) == "Party mode is not enabled."
     assert warning(api(party["alice"], "create_group_ticket", {"id": party["group"]})) == "Party mode is not enabled."
     assert tickets(app) == 0
+
+
+def test_staff_can_join_groups_once_party_mode_is_off(app, party):
+    api(party["staff"], "update_config", {"key": "party_enabled", "value": "false"})
+    assert not warning(api(party["staff"], "join_group", {"id": party["group"]}))
+    assert "ta@example.edu" in members(app, party["group"])
 
 
 def test_a_group_in_a_location_closed_since_cant_ask_for_help(app, party):
