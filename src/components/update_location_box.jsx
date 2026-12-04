@@ -2,25 +2,75 @@ import React from "react";
 import { app } from "../app_instance";
 import { SelectPicker } from "./select_picker";
 import { isStaff } from "../state";
+import { CallLinkField } from "./call_link_field";
+import { savedCallLink } from "../common";
 
-// For a student who has moved: changes their ticket's location.
+// For a student who has moved: changes their ticket's location and, online,
+// its breakout room or call link, where the request form asks for one.
 export function UpdateLocationBox({ state, ticket }) {
   const id = React.useId();
   const [locationId, setLocationId] = React.useState("");
+
+  // The call link being edited, reset whenever the ticket's saved one changes.
+  const savedLink = ticket.call_url || "";
+  const [callLink, setCallLink] = React.useState(savedLink);
+  const [shownLink, setShownLink] = React.useState(savedLink);
+  if (savedLink !== shownLink) {
+    setShownLink(savedLink);
+    setCallLink(savedLink);
+  }
+
   let filteredLocations = Object.values(state.locations)
     .filter((location) => location.visible)
     .sort((a, b) => a.name.localeCompare(b.name));
   if (isStaff(state)) {
     return null;
   }
-  const submit = () => {
-    app.makeRequest("update_ticket", {
-      id: ticket.id,
-      location_id: locationId,
+
+  const moving = !!locationId && locationId != ticket.location_id;
+  const location = state.locations[moving ? locationId : ticket.location_id];
+  const linkKnown = !!(location && location.link);
+  // As in the request form: online, but at the Online location only when
+  // students set their own link there.
+  const askLink =
+    !!location &&
+    location.online &&
+    (location.name !== "Online" ||
+      JSON.parse(state.config.students_set_online_link));
+  const linkChanged =
+    askLink && savedCallLink(callLink, linkKnown) !== savedLink;
+
+  // A breakout room isn't a call link, nor a call link a breakout room: when
+  // the chosen location asks for the other, start the field over, or go back
+  // to the saved link at the ticket's own location. Otherwise keep what's typed.
+  const chooseLocation = (newId) => {
+    const chosen = state.locations[newId];
+    if (linkKnown !== !!(chosen && chosen.link)) {
+      setCallLink(newId == ticket.location_id ? savedLink : "");
+    }
+    setLocationId(newId);
+  };
+
+  const submit = (e) => {
+    e.preventDefault();
+    const data = { id: ticket.id };
+    if (moving) {
+      data.location_id = locationId;
+    }
+    if (askLink && (moving || linkChanged)) {
+      data["call-link"] = callLink;
+    }
+    // Done moving once the move is saved (the ticket comes back, with its id),
+    // but not if it's refused.
+    app.makeRequest("update_ticket", data, (response) => {
+      if (response && response.id) {
+        setLocationId("");
+      }
     });
   };
+
   return (
-    <div>
+    <form onSubmit={submit}>
       <label htmlFor={id} className="form-label h5">
         If you have moved, please update your new location here:
       </label>
@@ -31,17 +81,30 @@ export function UpdateLocationBox({ state, ticket }) {
           placeholder="Location"
           name="location"
           value={locationId}
-          onChange={(e) => setLocationId(e.target.value)}
+          onChange={(e) => chooseLocation(e.target.value)}
         />
+        {/* Not a submit button unless moving: as the form's first, disabled,
+            it would stop Enter in the link field from sending the form. */}
         <button
-          type="button"
+          type={moving ? "submit" : "button"}
           className="btn btn-outline-primary"
-          onClick={submit}
-          disabled={!locationId || locationId == ticket.location_id}
+          aria-label="Update location"
+          disabled={!moving}
         >
           Update
         </button>
       </div>
-    </div>
+      {askLink && (
+        // Moving, the location's button saves the room too.
+        <CallLinkField
+          id={`${id}-call-link`}
+          linkKnown={linkKnown}
+          value={callLink}
+          onChange={setCallLink}
+          button={!moving}
+          changed={linkChanged}
+        />
+      )}
+    </form>
   );
 }
