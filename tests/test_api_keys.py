@@ -394,11 +394,14 @@ def test_only_strings_shaped_like_keys_are_looked_up(app, admin):
 
     key = create_key(admin)
     assert api_keys.KEY_SHAPE.fullmatch(key)
-    with patch.object(api_keys, "hash_key", wraps=api_keys.hash_key) as hashed:
-        for wrong in ("ohqueue_wrong", "x" * 51, key + "a"):
-            assert sudo(app.test_client(), "get_locations", wrong).status_code == 401
-        hashed.assert_not_called()
-        unknown = api_keys.KEY_PREFIX + "a" * 43
-        assert sudo(app.test_client(), "get_locations", unknown).status_code == 401
-        hashed.assert_called_once_with(unknown)
     app.extensions["api_key_failures"].failures.clear()
+    try:
+        with patch.object(api_keys, "hash_key", wraps=api_keys.hash_key) as hashed:
+            for wrong in ("ohqueue_wrong", "x" * 51, key + "a"):
+                assert sudo(app.test_client(), "get_locations", wrong).status_code == 401
+            hashed.assert_not_called()
+            unknown = api_keys.KEY_PREFIX + "a" * 43
+            assert sudo(app.test_client(), "get_locations", unknown).status_code == 401
+            hashed.assert_called_once_with(unknown)
+    finally:
+        app.extensions["api_key_failures"].failures.clear()

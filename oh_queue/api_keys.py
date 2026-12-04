@@ -169,8 +169,12 @@ def authenticate() -> ApiKey:
         api_key = ApiKey.query.filter_by(key_hash=hash_key(key)).one_or_none()
     # A revoked key, or another course's, is refused like one that doesn't exist.
     if api_key is None or api_key.revoked_at is not None or api_key.course != get_course():
-        # Only invalid keys are limited, so failures from a shared address
-        # (a campus network, say) can't lock out scripts with valid keys.
+        # The limit only cuts log noise from clients that keep failing; it's
+        # not a security control. Keys are too long to guess, and a limited
+        # client still gets 200 for a valid key, so it learns the same thing
+        # it would without the limit. Only invalid keys are limited, so
+        # failures from a shared address (a campus network, say) can't lock
+        # out scripts with valid keys.
         retry_after = current_app.extensions["api_key_failures"].retry_after(client_address())
         if retry_after:
             _refuse(429, f"Too many failed API key attempts. Try again in {retry_after} seconds.",
