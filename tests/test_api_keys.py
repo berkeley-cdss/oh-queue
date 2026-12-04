@@ -247,11 +247,16 @@ def test_repeated_failures_are_rate_limited(app, admin):
         stranger = app.test_client()
         for _ in range(10):
             assert sudo(stranger, "get_locations", "ohqueue_wrong").status_code == 401
-        # Even the right key, from the same client, until the window passes.
-        response = sudo(stranger, "get_locations", key)
-        assert response.status_code == 429
-        assert response.get_json()["success"] is False
-        assert 0 < int(response.headers["Retry-After"]) <= 15 * 60
+        # Wrong keys, and missing ones, until the window passes.
+        for wrong in ["ohqueue_wrong", None]:
+            response = sudo(stranger, "get_locations", wrong)
+            assert response.status_code == 429
+            assert response.get_json()["success"] is False
+            assert 0 < int(response.headers["Retry-After"]) <= 15 * 60
+        # The right key still works from the same address, as from anyone
+        # sharing it (a campus network, say).
+        assert sudo(stranger, "get_locations", key).get_json()["success"] is True
+        assert sudo(stranger, "get_locations", "ohqueue_wrong").status_code == 429
     finally:
         app.extensions["api_key_failures"].failures.clear()
 
@@ -321,7 +326,9 @@ def test_bad_or_unknown_key_ids_are_refused(app, admin):
 
 @pytest.fixture()
 def forwarded(app, admin):
-    """A key, and functions to fail or call with it from a forwarded address."""
+    """Functions to fail from a forwarded address, and to try another wrong
+    key from one: 429 if that address is limited, else 401. Each try also
+    checks that a valid key works from the address, limited or not."""
     app.extensions["api_key_failures"].failures.clear()
     key = create_key(admin)
     client = app.test_client()
@@ -333,9 +340,15 @@ def forwarded(app, admin):
                                             "X-Forwarded-For": forwarded_for})
             assert response.status_code == 401
 
-    def status_from(forwarded_for):
+    def works_from(forwarded_for):
         return client.post(f"{COURSE}/api/sudo/get_locations", json={},
                            headers={"Authorization": f"Bearer {key}", "X-Forwarded-For": forwarded_for}).status_code
+
+    def status_from(forwarded_for):
+        # A valid key works whether or not its address is limited.
+        assert works_from(forwarded_for) == 200
+        return client.post(f"{COURSE}/api/sudo/get_locations", json={},
+                           headers={"Authorization": "Bearer ohqueue_another", "X-Forwarded-For": forwarded_for}).status_code
 
     yield fail_from, status_from
     app.extensions["api_key_failures"].failures.clear()
@@ -347,7 +360,7 @@ def test_reached_directly_clients_are_told_apart_by_the_last_forwarded_address(f
     # Cloud Run appends the client's address; the spoofed entries before it vary.
     fail_from("1.1.1.1, 203.0.113.1")
     assert status_from("9.9.9.9, 203.0.113.1") == 429
-    assert status_from("203.0.113.2") == 200
+    assert status_from("203.0.113.2") == 401
 
 
 def test_behind_a_load_balancer_clients_are_told_apart_by_the_entry_before_it(app, forwarded):
@@ -356,14 +369,14 @@ def test_behind_a_load_balancer_clients_are_told_apart_by_the_entry_before_it(ap
     # Every request ends with the load balancer's address, 198.51.100.1.
     fail_from("1.1.1.1, 203.0.113.1, 198.51.100.1")
     assert status_from("9.9.9.9, 203.0.113.1, 198.51.100.1") == 429
-    assert status_from("203.0.113.2, 198.51.100.1") == 200
+    assert status_from("203.0.113.2, 198.51.100.1") == 401
 
 
 def test_a_stray_quote_does_not_hide_the_forwarded_address(forwarded):
     fail_from, status_from = forwarded
     fail_from('"x, 203.0.113.1')
     assert status_from('"y, 203.0.113.1') == 429
-    assert status_from('"x, 203.0.113.2') == 200
+    assert status_from('"x, 203.0.113.2') == 401
 
 
 def test_a_request_through_fewer_proxies_is_counted_by_its_oldest_entry(app, forwarded):
@@ -371,4 +384,24 @@ def test_a_request_through_fewer_proxies_is_counted_by_its_oldest_entry(app, for
     app.config["TRUSTED_PROXY_HOPS"] = 2
     fail_from("203.0.113.1, 198.51.100.1")
     assert status_from("203.0.113.1, 198.51.100.2") == 429
-    assert status_from("203.0.113.2, 198.51.100.1") == 200
+    assert status_from("203.0.113.2, 198.51.100.1") == 401
+
+
+def test_only_strings_shaped_like_keys_are_looked_up(app, admin):
+    from unittest.mock import patch
+
+    from oh_queue import api_keys
+
+    key = create_key(admin)
+    assert api_keys.KEY_SHAPE.fullmatch(key)
+    app.extensions["api_key_failures"].failures.clear()
+    try:
+        with patch.object(api_keys, "hash_key", wraps=api_keys.hash_key) as hashed:
+            for wrong in ("ohqueue_wrong", "x" * 51, key + "a"):
+                assert sudo(app.test_client(), "get_locations", wrong).status_code == 401
+            hashed.assert_not_called()
+            unknown = api_keys.KEY_PREFIX + "a" * 43
+            assert sudo(app.test_client(), "get_locations", unknown).status_code == 401
+            hashed.assert_called_once_with(unknown)
+    finally:
+        app.extensions["api_key_failures"].failures.clear()
