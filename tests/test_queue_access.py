@@ -480,6 +480,85 @@ def test_a_call_link_that_isnt_a_room_is_dropped_when_its_group_moves_to_a_break
         assert db.session.get(Group, queue["group"]).call_url is None
 
 
+def call_url(app, ticket_id):
+    from oh_queue.models import Ticket
+
+    with app.app_context():
+        return db.session.get(Ticket, ticket_id).call_url
+
+
+def test_a_student_can_set_a_breakout_room_when_moving_online(app, queue, breakout_location):
+    response = api(queue["bob"], "update_ticket", {"id": queue["bob_ticket"], "location_id": breakout_location,
+                                                   "call-link": "6"})
+    assert response["call_url"] == call_url(app, queue["bob_ticket"]) == "Breakout Room 6"
+
+
+@pytest.mark.parametrize("room, saved", [("7", "Breakout Room 7"), ("Room: 5 (back)", "Room: 5 (back)"), ("", "")])
+def test_a_student_can_change_their_breakout_room(app, queue, breakout_location, room, saved):
+    api(queue["bob"], "update_ticket", {"id": queue["bob_ticket"], "location_id": breakout_location,
+                                        "call-link": "6"})
+    response = api(queue["bob"], "update_ticket", {"id": queue["bob_ticket"], "call-link": room})
+    assert response["call_url"] == call_url(app, queue["bob_ticket"]) == saved
+
+
+@pytest.mark.parametrize("move", [True, False])
+def test_an_updated_breakout_room_cant_be_another_kind_of_link(app, queue, breakout_location, move):
+    if not move:
+        api(queue["bob"], "update_ticket", {"id": queue["bob_ticket"], "location_id": breakout_location,
+                                            "call-link": "6"})
+    update = {"id": queue["bob_ticket"], "call-link": " javascript:alert(1)"}
+    if move:
+        update["location_id"] = breakout_location
+    response = api(queue["bob"], "update_ticket", update)
+    assert response["messages"][0]["text"] == "Type the breakout room's name or number, not a link."
+    assert call_url(app, queue["bob_ticket"]) == ("" if move else "Breakout Room 6")
+    with app.app_context():
+        from oh_queue.models import Ticket
+        assert (db.session.get(Ticket, queue["bob_ticket"]).location_id == breakout_location) != move
+
+
+def test_an_updated_call_link_is_checked_at_the_location_it_moves_to(app, queue, breakout_location):
+    # At Cory, a call link gets https://; at the breakout location, it's a room as typed.
+    api(queue["bob"], "update_ticket", {"id": queue["bob_ticket"], "call-link": "meet.google.com/bob"})
+    assert call_url(app, queue["bob_ticket"]) == "https://meet.google.com/bob"
+    api(queue["bob"], "update_ticket", {"id": queue["bob_ticket"], "location_id": breakout_location,
+                                        "call-link": "Room 3"})
+    assert call_url(app, queue["bob_ticket"]) == "Room 3"
+
+
+@pytest.mark.parametrize("link, text", [
+    (["6"], "The call link must be text."),
+    ("https://zoom.us/" + "a" * 250, "That link is too long: links can be at most 255 characters."),
+])
+def test_an_updated_call_link_must_be_text_and_not_too_long(app, queue, breakout_location, link, text):
+    response = api(queue["bob"], "update_ticket", {"id": queue["bob_ticket"], "call-link": link})
+    assert response["messages"][0]["text"] == text
+    assert call_url(app, queue["bob_ticket"]) == ""
+
+
+def test_staff_bulk_updates_check_call_links_too(app, queue, breakout_location):
+    response = api(queue["staff"], "update_tickets", [{"id": queue["bob_ticket"], "location_id": breakout_location,
+                                                       "call-link": "data:text/html,x"}])
+    assert response["messages"][0]["text"] == "Type the breakout room's name or number, not a link."
+    assert call_url(app, queue["bob_ticket"]) == ""
+
+
+def test_a_student_cant_set_another_students_call_link(app, queue, breakout_location):
+    api(queue["alice"], "update_ticket", {"id": queue["bob_ticket"], "call-link": "meet.google.com/evil"})
+    assert call_url(app, queue["bob_ticket"]) == ""
+
+
+def test_a_group_member_cant_set_their_group_tickets_call_link(app, queue):
+    api(queue["bob"], "delete", [queue["bob_ticket"]])
+    api(queue["bob"], "create_group_ticket", {"id": queue["group"]})
+    with app.app_context():
+        ticket = db.session.get(Group, queue["group"]).ticket
+        ticket_id, saved = ticket.id, ticket.call_url
+    response = api(queue["bob"], "update_ticket", {"id": ticket_id, "call-link": "meet.google.com/other"})
+    assert response["messages"][0]["text"] == "Your group's call link can't be changed here."
+    assert call_url(app, ticket_id) == saved
+
+
 def assignment_id(app):
     with app.app_context():
         return Assignment.query.filter_by(name="Hog").one().id

@@ -1345,6 +1345,8 @@ def apply_ticket_update(data, ticket=None):
     if "location_id" in data:
         ticket.location = updated_location(data["location_id"], ticket.location_id)
         ticket.call_url = call_link_for_move(ticket.call_url, ticket.location)
+    if "call-link" in data:
+        ticket.call_url = process_call_link(data["call-link"], ticket.location)
     if "assignment_id" in data:
         ticket.assignment = Assignment.query.filter_by(
             course=get_course(), id=data["assignment_id"]
@@ -1359,8 +1361,10 @@ def apply_ticket_update(data, ticket=None):
 @api("update_ticket")
 @requires_ticket_access
 def update_ticket(data, ticket):
-    refused = refused_location(data, ticket.location_id) or text_error(
-        data, TICKET_TEXT, ticket_id=ticket.id
+    refused = (
+        refused_location(data, ticket.location_id)
+        or text_error(data, TICKET_TEXT, ticket_id=ticket.id)
+        or call_link_update_error(data, ticket)
     )
     if refused:
         return refused
@@ -1379,9 +1383,9 @@ def update_tickets(arr):
     ).all()
     ticket_dict = {ticket.id: ticket for ticket in tickets}
     for data in arr:
-        too_long = text_error(data, TICKET_TEXT)
-        if too_long:
-            return too_long
+        refused = text_error(data, TICKET_TEXT) or call_link_update_error(data, ticket_dict[data["id"]])
+        if refused:
+            return refused
     for data in arr:
         apply_ticket_update(data, ticket_dict[data["id"]])
     db.session.commit()
@@ -1806,6 +1810,30 @@ def call_link_error(link, location):
     # Any other scheme, unless it reads as a room like "Room:5".
     if scheme[1].lower() in UNSAFE_SCHEMES or not ROOM_AFTER_COLON.fullmatch(scheme[2]):
         return socket_error("Type the breakout room's name or number, not a link.", category="warning")
+    return None
+
+
+def call_link_update_error(data, ticket):
+    """The warning for a ticket update's call link that can't be saved, or
+    None. The link is checked at the location the ticket is moving to, if the
+    update moves it."""
+    if "call-link" not in data:
+        return None
+    # A group's ticket has the group's call link, as the page shows it.
+    if ticket.group and not current_user.is_staff:
+        return socket_error("Your group's call link can't be changed here.", category="warning")
+    if "location_id" in data:
+        location = usable_location(data["location_id"], ticket.location_id)
+        if location is None:
+            return None  # refused_location warns about it
+    else:
+        location = ticket.location
+    link = data["call-link"]
+    refused = link_type_error({"call-link": link}) or call_link_error(link, location)
+    if refused:
+        return refused
+    if link_too_long(process_call_link(link, location)):
+        return link_too_long_error()
     return None
 
 
