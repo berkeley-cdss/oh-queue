@@ -3,7 +3,7 @@ import Swal from "sweetalert2/dist/sweetalert2.esm.js";
 import { Markdown } from "./markdown";
 import React from "react";
 import { app } from "../app_instance";
-import { firstWebLink, openLink } from "../common";
+import { firstWebLink, joinGroup, openLink } from "../common";
 import { ChatBox } from "./chat_box";
 import { DescriptionBox } from "./description_box";
 import { Messages } from "./messages";
@@ -72,6 +72,8 @@ export function PartyGroupLayout({ state, loadGroup, socket }) {
     ticket && !["resolved", "deleted"].includes(ticket.status);
 
   const inGroup = groupIsMine(state, group);
+  // Groups stay open when staff turn party mode off, but can't ask for help.
+  const partyOff = !state.config.party_enabled;
 
   const handleAssignmentSubmit = (args) => {
     app.makeRequest("update_group", Object.assign(args, { id: groupID }));
@@ -107,19 +109,28 @@ export function PartyGroupLayout({ state, loadGroup, socket }) {
 
   const actionButton = inGroup ? (
     <React.Fragment>
-      <PartyGroupLayoutButton
-        color="default"
-        disabled={ticketActive || !JSON.parse(state.config.is_queue_open)}
-        onClick={() => app.makeRequest("create_group_ticket", { id: group.id })}
-      >
-        {ticketActive
-          ? `${
-              ticket.user ? ticket.user.shortName : "Someone"
-            } has asked for help`
-          : JSON.parse(state.config.is_queue_open)
-            ? "Ask for Help (as a group)"
-            : "Queue is currently closed"}
-      </PartyGroupLayoutButton>
+      {partyOff && !ticketActive ? (
+        <div className="alert alert-warning" role="status">
+          Staff have turned off groups. Leave this group to ask for help on your
+          own.
+        </div>
+      ) : (
+        <PartyGroupLayoutButton
+          color="default"
+          disabled={ticketActive || !JSON.parse(state.config.is_queue_open)}
+          onClick={() =>
+            app.makeRequest("create_group_ticket", { id: group.id })
+          }
+        >
+          {ticketActive
+            ? `${
+                ticket.user ? ticket.user.shortName : "Someone"
+              } has asked for help`
+            : JSON.parse(state.config.is_queue_open)
+              ? "Ask for Help (as a group)"
+              : "Queue is currently closed"}
+        </PartyGroupLayoutButton>
+      )}
       <hr />
       <PartyGroupLayoutButton color="danger" onClick={handleLeaveGroup}>
         Leave Group
@@ -127,11 +138,11 @@ export function PartyGroupLayout({ state, loadGroup, socket }) {
     </React.Fragment>
   ) : (
     <React.Fragment>
-      {group.group_status === "active" && (
+      {group.group_status === "active" && (!partyOff || staff) && (
         <React.Fragment>
           <PartyGroupLayoutButton
             color="primary"
-            onClick={() => app.makeRequest("join_group", group.id, true)}
+            onClick={() => joinGroup(state, group.id)}
           >
             Join Group
           </PartyGroupLayoutButton>

@@ -3,6 +3,7 @@ import classNames from "classnames";
 import { Trash } from "react-bootstrap-icons";
 import Swal from "sweetalert2/dist/sweetalert2.esm.js";
 import { app } from "../app_instance";
+import { joinGroup } from "../common";
 import {
   getMyTicket,
   groupIsMine,
@@ -25,8 +26,8 @@ export function GroupCard({ group, state }) {
       ? `Join ${ownerName}!`
       : `Join ${ownerName} and ${group.attendees.length - 1} others!`;
 
-  const joinGroup = () => {
-    const join = () => app.makeRequest("join_group", group.id, true);
+  const handleJoin = () => {
+    const join = () => joinGroup(state, group.id);
     const ticket = getMyTicket(state);
     if (ticket && ticket.group_id) {
       Swal.fire({
@@ -107,7 +108,7 @@ export function GroupCard({ group, state }) {
             <button
               className="btn btn-outline-primary"
               type="button"
-              onClick={joinGroup}
+              onClick={handleJoin}
             >
               {joinText}
             </button>

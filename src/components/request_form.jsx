@@ -5,6 +5,7 @@ import { app } from "../app_instance";
 import { SelectPicker } from "./select_picker";
 import { CharacterCount } from "./character_count";
 import { MAX_DESCRIPTION_LENGTH, MAX_TEXT_LENGTH } from "../limits";
+import { isStaff } from "../state";
 
 export function RequestForm(props) {
   let state = props.state;
@@ -54,8 +55,9 @@ export function RequestForm(props) {
 
   let magicWordInput = false;
   if (
+    // In party mode too, which needs it to make a group, except from staff.
     state.config &&
-    !party_enabled &&
+    !(party_enabled && isStaff(state)) &&
     state.config.queue_magic_word_mode &&
     state.config.queue_magic_word_mode !== "none"
   ) {
