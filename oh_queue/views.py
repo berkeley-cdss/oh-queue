@@ -1813,26 +1813,31 @@ def call_link_error(link, location):
     return None
 
 
-def call_link_update_error(data, ticket):
-    """The warning for a ticket update's call link that can't be saved, or
-    None. The link is checked at the location the ticket is moving to, if the
-    update moves it."""
+def call_link_update_error(data, item):
+    """The warning for a ticket or group update's call link that can't be
+    saved, or None. The link is checked at the location the ticket or group is
+    moving to, if the update moves it."""
     if "call-link" not in data:
         return None
-    # A group's ticket has the group's call link, as the page shows it.
-    if ticket.group and not current_user.is_staff:
-        return socket_error("Your group's call link can't be changed here.", category="warning")
+    # A group's ticket has the group's call link, which the group's page changes.
+    if isinstance(item, Ticket) and item.group and not current_user.is_staff:
+        return socket_error("Change your group's call link on the group's page.", category="warning")
     if "location_id" in data:
-        location = usable_location(data["location_id"], ticket.location_id)
+        location = usable_location(data["location_id"], item.location_id)
         if location is None:
             return None  # refused_location warns about it
     else:
-        location = ticket.location
+        location = item.location
     link = data["call-link"]
     refused = link_type_error({"call-link": link}) or call_link_error(link, location)
     if refused:
         return refused
-    if link_too_long(process_call_link(link, location)):
+    saved = process_call_link(link, location)
+    # Online without a link of its own, the call link is how a helper joins, so
+    # it can be changed but not taken away, as the form requires it.
+    if not saved and location.online and not location.link:
+        return socket_error("Type the video call link.", category="warning")
+    if link_too_long(saved):
         return link_too_long_error()
     return None
 
@@ -1997,19 +2002,44 @@ def apply_group_update(data, group=None):
     if "location_id" in data:
         group.location = updated_location(data["location_id"], group.location_id)
         group.call_url = call_link_for_move(group.call_url, group.location)
+    if "call-link" in data:
+        group.call_url = process_call_link(data["call-link"], group.location)
+        # Its helper joins the call from the group's ticket, so that has it too,
+        # if the ticket is open and at the group's location.
+        ticket = linked_group_ticket(group)
+        if ticket:
+            ticket.call_url = group.call_url
+            return ticket
+    return None
+
+
+def linked_group_ticket(group):
+    """A group's open ticket, at the group's location, or None."""
+    ticket = group.ticket
+    if (
+        ticket
+        and ticket.status not in (TicketStatus.resolved, TicketStatus.deleted)
+        and ticket.location_id == group.location_id
+    ):
+        return ticket
+    return None
 
 
 @api("update_group")
 @requires_group_access
 def update_group(data, group):
-    refused = refused_location(data, group.location_id) or text_error(
-        data, GROUP_TEXT, group_id=group.id
+    refused = (
+        refused_location(data, group.location_id)
+        or text_error(data, GROUP_TEXT, group_id=group.id)
+        or call_link_update_error(data, group)
     )
     if refused:
         return refused
-    apply_group_update(data, group)
+    ticket = apply_group_update(data, group)
     db.session.commit()
     emit_group_event(group, "update_group")
+    if ticket:
+        emit_event(ticket, TicketEventType.update)
     return group_json(group)
 
 
@@ -2022,12 +2052,15 @@ def update_groups(arr):
     ).all()
     group_dict = {group.id: group for group in groups}
     for data in arr:
-        too_long = text_error(data, GROUP_TEXT)
-        if too_long:
-            return too_long
-    for data in arr:
-        apply_group_update(data, group_dict[data["id"]])
+        refused = text_error(data, GROUP_TEXT) or call_link_update_error(data, group_dict[data["id"]])
+        if refused:
+            return refused
+    tickets = [apply_group_update(data, group_dict[data["id"]]) for data in arr]
     db.session.commit()
+    # As update_group does, so each changed ticket's history shows it.
+    for ticket in tickets:
+        if ticket:
+            emit_event(ticket, TicketEventType.update)
     return emit_state(["groups"])
 
 

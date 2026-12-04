@@ -555,8 +555,101 @@ def test_a_group_member_cant_set_their_group_tickets_call_link(app, queue):
         ticket = db.session.get(Group, queue["group"]).ticket
         ticket_id, saved = ticket.id, ticket.call_url
     response = api(queue["bob"], "update_ticket", {"id": ticket_id, "call-link": "meet.google.com/other"})
-    assert response["messages"][0]["text"] == "Your group's call link can't be changed here."
+    assert response["messages"][0]["text"] == "Change your group's call link on the group's page."
     assert call_url(app, ticket_id) == saved
+
+
+def group_call_url(app, group_id):
+    with app.app_context():
+        return db.session.get(Group, group_id).call_url
+
+
+@pytest.mark.parametrize("room, saved", [("6", "Breakout Room 6"), ("Room: 5 (back)", "Room: 5 (back)"), ("", "")])
+def test_a_group_can_set_its_breakout_room(app, queue, breakout_location, room, saved):
+    api(queue["bob"], "update_group", {"id": queue["group"], "location_id": breakout_location, "call-link": "3"})
+    response = api(queue["bob"], "update_group", {"id": queue["group"], "call-link": room})
+    assert response["call_url"] == group_call_url(app, queue["group"]) == saved
+
+
+def test_a_group_that_moves_can_set_a_new_call_link(app, queue, breakout_location):
+    api(queue["bob"], "update_group", {"id": queue["group"], "location_id": breakout_location, "call-link": "Room A"})
+    with app.app_context():
+        cory = Location.query.filter_by(name="Cory").one().id
+    api(queue["bob"], "update_group", {"id": queue["group"], "location_id": cory})
+    assert group_call_url(app, queue["group"]) is None
+    api(queue["bob"], "update_group", {"id": queue["group"], "call-link": "meet.google.com/new"})
+    assert group_call_url(app, queue["group"]) == "https://meet.google.com/new"
+
+
+@pytest.mark.parametrize("move", [True, False])
+@pytest.mark.parametrize("endpoint", ["update_group", "update_groups"])
+def test_a_groups_breakout_room_cant_be_another_kind_of_link(app, queue, breakout_location, move, endpoint):
+    api(queue["bob"], "update_group", {"id": queue["group"], "location_id": breakout_location, "call-link": "6"})
+    update = {"id": queue["group"], "call-link": "javascript:alert(1)"}
+    if move:
+        update["location_id"] = add_location(app, "Other Zoom", "https://zoom.example.edu/other", visible=True)
+    client = queue["staff"] if endpoint == "update_groups" else queue["bob"]
+    response = api(client, endpoint, [update] if endpoint == "update_groups" else update)
+    assert response["messages"][0]["text"] == "Type the breakout room's name or number, not a link."
+    assert group_call_url(app, queue["group"]) == "Breakout Room 6"
+
+
+@pytest.mark.parametrize("link, text", [
+    ({"x": 1}, "The call link must be text."),
+    ("https://zoom.us/" + "a" * 250, "That link is too long: links can be at most 255 characters."),
+])
+def test_a_groups_call_link_must_be_text_and_not_too_long(app, queue, link, text):
+    response = api(queue["bob"], "update_group", {"id": queue["group"], "call-link": link})
+    assert response["messages"][0]["text"] == text
+    assert group_call_url(app, queue["group"]) == "https://meet.google.com/bobgroup"
+
+
+def test_only_a_groups_members_and_staff_can_set_its_call_link(app, queue):
+    api(queue["alice"], "update_group", {"id": queue["group"], "call-link": "meet.google.com/evil"})
+    assert group_call_url(app, queue["group"]) == "https://meet.google.com/bobgroup"
+    api(queue["staff"], "update_group", {"id": queue["group"], "call-link": "meet.google.com/staff"})
+    assert group_call_url(app, queue["group"]) == "https://meet.google.com/staff"
+
+
+def test_a_groups_open_ticket_gets_its_new_call_link(app, queue):
+    api(queue["bob"], "delete", [queue["bob_ticket"]])
+    api(queue["bob"], "create_group_ticket", {"id": queue["group"]})
+    with app.app_context():
+        ticket_id = db.session.get(Group, queue["group"]).ticket.id
+    api(queue["bob"], "update_group", {"id": queue["group"], "call-link": "meet.google.com/new"})
+    assert call_url(app, ticket_id) == "https://meet.google.com/new"
+    # Not once the ticket is resolved.
+    api(queue["staff"], "assign", [ticket_id])
+    api(queue["staff"], "resolve", {"ticket_ids": [ticket_id]})
+    api(queue["bob"], "update_group", {"id": queue["group"], "call-link": "meet.google.com/later"})
+    assert call_url(app, ticket_id) == "https://meet.google.com/new"
+
+
+@pytest.mark.parametrize("endpoint", ["update_ticket", "update_group"])
+def test_a_call_link_cant_be_emptied_online_without_a_location_link(app, queue, endpoint):
+    discord = add_location(app, "Discord", "", visible=True)
+    item = queue["bob_ticket"] if endpoint == "update_ticket" else queue["group"]
+    saved = call_url if endpoint == "update_ticket" else group_call_url
+    api(queue["bob"], endpoint, {"id": item, "location_id": discord, "call-link": "meet.google.com/bob"})
+    assert saved(app, item) == "https://meet.google.com/bob"
+    for empty in ["", "   ", None]:
+        response = api(queue["bob"], endpoint, {"id": item, "call-link": empty})
+        assert response["messages"][0]["text"] == "Type the video call link."
+    assert saved(app, item) == "https://meet.google.com/bob"
+
+
+def test_staff_bulk_group_updates_record_the_tickets_new_call_link(app, queue):
+    from oh_queue.models import TicketEvent, TicketEventType
+
+    api(queue["bob"], "delete", [queue["bob_ticket"]])
+    api(queue["bob"], "create_group_ticket", {"id": queue["group"]})
+    with app.app_context():
+        ticket_id = db.session.get(Group, queue["group"]).ticket.id
+    api(queue["staff"], "update_groups", [{"id": queue["group"], "call-link": "meet.google.com/bulk"}])
+    assert call_url(app, ticket_id) == "https://meet.google.com/bulk"
+    with app.app_context():
+        events = TicketEvent.query.filter_by(ticket_id=ticket_id, event_type=TicketEventType.update).count()
+    assert events == 1
 
 
 def assignment_id(app):

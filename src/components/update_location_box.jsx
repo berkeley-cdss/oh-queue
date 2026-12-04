@@ -2,6 +2,8 @@ import React from "react";
 import { app } from "../app_instance";
 import { SelectPicker } from "./select_picker";
 import { isStaff } from "../state";
+import { CallLinkField } from "./call_link_field";
+import { savedCallLink } from "../common";
 
 // For a student who has moved: changes their ticket's location and, online,
 // its breakout room or call link, where the request form asks for one.
@@ -35,7 +37,8 @@ export function UpdateLocationBox({ state, ticket }) {
     location.online &&
     (location.name !== "Online" ||
       JSON.parse(state.config.students_set_online_link));
-  const linkChanged = askLink && callLink.trim() !== savedLink;
+  const linkChanged =
+    askLink && savedCallLink(callLink, linkKnown) !== savedLink;
 
   // A breakout room isn't a call link, nor a call link a breakout room: when
   // the chosen location asks for the other, start the field over, or go back
@@ -92,38 +95,15 @@ export function UpdateLocationBox({ state, ticket }) {
         </button>
       </div>
       {askLink && (
-        <div className="mt-3">
-          <label className="form-label" htmlFor={`${id}-call-link`}>
-            {linkKnown ? "Breakout Room (optional)" : "Video Call Link"}
-          </label>
-          {/* Moving, the location's button saves the room too. */}
-          <div className={moving ? undefined : "input-group input-group-lg"}>
-            <input
-              className="form-control form-control-lg"
-              type="text"
-              id={`${id}-call-link`}
-              name="call-link"
-              placeholder={
-                linkKnown ? "Breakout Room 6" : "meet.google.com/xyz"
-              }
-              required={!linkKnown}
-              value={callLink}
-              onChange={(e) => setCallLink(e.target.value)}
-            />
-            {!moving && (
-              <button
-                type="submit"
-                className="btn btn-outline-primary"
-                aria-label={
-                  linkKnown ? "Update breakout room" : "Update video call link"
-                }
-                disabled={!linkChanged}
-              >
-                Update
-              </button>
-            )}
-          </div>
-        </div>
+        // Moving, the location's button saves the room too.
+        <CallLinkField
+          id={`${id}-call-link`}
+          linkKnown={linkKnown}
+          value={callLink}
+          onChange={setCallLink}
+          button={!moving}
+          changed={linkChanged}
+        />
       )}
     </form>
   );
