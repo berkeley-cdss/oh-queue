@@ -33,10 +33,6 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: none
-          # migrations/prev_versions are migrations Alembic no longer loads
-          config: |
-            paths-ignore:
-              - migrations/prev_versions
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
