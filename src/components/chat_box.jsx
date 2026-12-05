@@ -8,7 +8,6 @@ import { CharacterCount } from "./character_count";
 
 export function ChatBox({ currentUser, id, mode, messages }) {
   const [typed, setTyped] = React.useState("");
-  const [numMessages, setNumMessages] = React.useState(0);
   const historyRef = React.useRef();
 
   const handleChange = (e) => {
@@ -45,17 +44,33 @@ export function ChatBox({ currentUser, id, mode, messages }) {
     return `${message.user.name} | ${time}`;
   }
 
-  if (messages.length != numMessages) {
-    if (!document.hasFocus()) {
-      const message = messages[messages.length - 1];
-      notifyUser(
-        "New Chat Message from " + message.user.shortName,
-        message.body,
-        null,
-      );
+  // The chat and how many messages it had when last seen, so that only messages
+  // that arrive while it's open notify: not those already there when it opens,
+  // nor another chat's when it switches, as a ticket's page does from its
+  // group's chat to the ticket's own (often empty) once the group is gone.
+  const chat = `${mode}-${id}`;
+  const seen = React.useRef({ chat, count: messages.length });
+  const currentUserID = currentUser?.id;
+  React.useEffect(() => {
+    const before = seen.current;
+    seen.current = { chat, count: messages.length };
+    if (
+      chat !== before.chat ||
+      messages.length <= before.count ||
+      document.hasFocus()
+    ) {
+      return;
     }
-    setNumMessages(messages.length);
-  }
+    const message = messages[messages.length - 1];
+    if (message.user.id === currentUserID) {
+      return;
+    }
+    notifyUser(
+      "New Chat Message from " + message.user.shortName,
+      message.body,
+      null,
+    );
+  }, [chat, messages, currentUserID]);
 
   // Who sent each message and when: shown on hover, and read before it by screen readers.
   const bubble = (message, index, { mine, showIcon }) => {
