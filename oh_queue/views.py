@@ -1010,6 +1010,26 @@ def refresh_magic_word():
     return {"magic_word": get_magic_word()}
 
 
+def lock_rows(model, row_id):
+    """Lock a row until the request commits, so requests checking and then
+    changing what it holds take turns. FOR NO KEY UPDATE: rows that refer to
+    it, like ticket events naming a user, can still be written meanwhile.
+    (SQLite, which the tests use, has no row locks and runs one write at a
+    time anyway.)"""
+    db.session.execute(row_lock(model, row_id))
+
+
+def row_lock(model, row_id):
+    return db.select(model.id).where(model.id == row_id).with_for_update(key_share=True)
+
+
+def lock_current_user():
+    """For a check that the current user isn't already on the queue, made
+    before adding a ticket for them: without it, two requests at once (a
+    double submit, or a ticket and a group ticket) could both pass it."""
+    lock_rows(User, current_user.id)
+
+
 @api("create")
 @logged_in
 def create(form):
@@ -1036,6 +1056,8 @@ def create(form):
     refused = magic_word_error(form.get("magic_word"))
     if refused:
         return refused
+    # Held until the ticket is added: nothing below commits before then.
+    lock_current_user()
     my_ticket = Ticket.for_user(current_user)
     if my_ticket:
         return socket_error(
@@ -2312,6 +2334,12 @@ def create_group_ticket(data, group):
     if usable_location(group.location_id) is None:
         return socket_error("The group's location is closed. Move the group to an open one first.",
                             category="warning")
+    # Two members asking at once would each find no ticket and both add one,
+    # leaving one on the queue with no group. The user first, then the group,
+    # always in that order. Then the group again, as the lock found it.
+    lock_current_user()
+    lock_rows(Group, group.id)
+    db.session.refresh(group)
     # To the ticket that's already on the queue: the group's, or their own,
     # as create does.
     if group.ticket and group.ticket.status in active_statuses:
@@ -2332,9 +2360,9 @@ def create_group_ticket(data, group):
         doc_url=group.doc_url,
     )
 
+    # In one commit with the ticket: committing it first would let the locks
+    # go while the group still has no ticket.
     db.session.add(ticket)
-    db.session.commit()
-
     group.ticket = ticket
     db.session.commit()
 
