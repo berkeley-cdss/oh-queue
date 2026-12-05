@@ -1294,13 +1294,16 @@ def juggle(data):
 @api("assign")
 @is_staff
 def assign(data):
-    """Help tickets: a list of their ids, or {"ticket_ids": [...], "take_over":
-    true} from the Reassign button, which asks first and so may take a ticket
-    another staff member is helping. Help and help all refuse one."""
+    """Help tickets: a list of their ids, or {"ticket_ids": [...],
+    "take_over_from": <helper id>} from the Reassign button, which asks first
+    and so may take a ticket from the staff member helping it. Only from that
+    one, and only while they're helping it: if it changed hands or went on
+    hold after the page loaded, it's refused, so no one loses a ticket the
+    confirm didn't name. Help and help all refuse any ticket someone else has."""
     if isinstance(data, dict):
-        ticket_ids, take_over = data.get("ticket_ids"), data.get("take_over") is True
+        ticket_ids, take_over_from = data.get("ticket_ids"), as_id(data.get("take_over_from"))
     else:
-        ticket_ids, take_over = data, False
+        ticket_ids, take_over_from = data, None
     tickets = get_tickets(ticket_ids)
     # All of them first, so a refusal leaves every ticket as it was.
     # A page that hasn't caught up yet may still list a ticket the student
@@ -1311,9 +1314,24 @@ def assign(data):
             "This ticket has already been closed.",
             "One of these tickets has already been closed, so none of them were assigned.",
         )
-    # Including one another staff member has on hold. Taking a ticket from
-    # someone is Reassign (take_over) or Take over (release_holds), which ask.
-    if not take_over and any(someone_elses(ticket) for ticket in tickets):
+    # Including one another staff member has on hold: taking a hold is Take
+    # over (release_holds), which asks first.
+    def may_take(ticket):
+        return (
+            take_over_from is not None
+            and ticket.status == TicketStatus.assigned
+            and ticket.helper_id == take_over_from
+        )
+
+    if any(someone_elses(ticket) and not may_take(ticket) for ticket in tickets):
+        if take_over_from is not None:
+            return refused_tickets(
+                tickets,
+                "This ticket has changed hands or gone on hold since your page loaded, so it "
+                "wasn't reassigned.",
+                "One of these tickets has changed hands or gone on hold since your page loaded, "
+                "so none of them were reassigned.",
+            )
         return refused_tickets(
             tickets,
             "This ticket has already been assigned to another staff member.",
