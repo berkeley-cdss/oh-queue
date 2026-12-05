@@ -401,3 +401,59 @@ def test_a_users_tickets_find_their_resolvers_in_one_query(app, people):
     resolvers = {t["id"]: t["resolver"]["name"] for t in result["tickets"]}
     assert resolvers == {tickets[0]: "Alice Student", tickets[1]: "TA Person", tickets[2]: "Alice Student"}
     assert sum("ticket_event" in statement for statement in statements) == 1
+
+
+def ticket_of(people, student):
+    """A ticket of the student's own: each student can have only one."""
+    redirect = api(people[student], "create", {**people["ids"], "question": "1", "description": "bug"})["redirect"]
+    return int(redirect.strip("/").split("/")[-1])
+
+
+def test_help_all_refused_partway_assigns_none_of_the_tickets(app, people):
+    """Help all checks every ticket before taking any, so one already taken by
+    another TA leaves the others on the queue."""
+    first, second = ticket_of(people, "alice"), ticket_of(people, "dave")
+    other_ta = app.test_client()
+    log_in(other_ta, "ta2@example.edu", "Other TA", is_staff=True)
+    api(other_ta, "assign", [second])
+
+    response = api(people["staff"], "assign", [first, second])
+
+    assert "already been assigned" in str(response["messages"])
+    assert status_of(app, first) == TicketStatus.pending
+    with app.app_context():
+        assert db.session.get(Ticket, second).helper.name == "Other TA"
+
+
+def test_help_all_commits_once_and_sends_each_ticket_with_its_helper(app, people):
+    """One transaction, so the tickets stay locked until all are taken; the
+    events still show each ticket as the database has it."""
+    from sqlalchemy import event
+
+    alone = ticket_of(people, "bob")
+    tickets = [ticket_of(people, student) for student in ("alice", "carol", "dave")]
+    commits = []
+
+    def record(conn):
+        commits.append(conn)
+
+    def help_all(ticket_ids):
+        commits.clear()
+        body = people["staff"].post(f"{COURSE}/api/assign", json=ticket_ids).get_json()
+        return body, len(commits)
+
+    with app.app_context():
+        engine = db.engine
+    event.listen(engine, "commit", record)
+    try:
+        _, commits_for_one = help_all([alone])
+        api(people["staff"], "resolve", {"ticket_ids": [alone]})
+        body, commits_for_three = help_all(tickets)
+    finally:
+        event.remove(engine, "commit", record)
+    # The request's own bookkeeping may commit too, but no more for more tickets.
+    assert commits_for_three == commits_for_one
+    sent = [payload["ticket"] for kind, payload in body["updates"] if kind == "event"]
+    assert [ticket["id"] for ticket in sent] == tickets
+    assert all(ticket["helper"]["name"] == "TA Person" for ticket in sent)
+    assert all(status_of(app, ticket) == TicketStatus.assigned for ticket in tickets)
