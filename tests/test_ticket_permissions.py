@@ -163,6 +163,17 @@ def test_a_student_with_a_ticket_on_hold_cant_make_another(app, people, status):
     assert tickets_of(app, "alice@example.edu") == [ticket]
 
 
+@pytest.mark.parametrize("status", [TicketStatus.pending, TicketStatus.juggled])
+def test_asking_for_a_group_that_has_a_ticket_goes_to_it(app, people, status):
+    ticket, _ = group_ticket(app, people)
+    set_status(app, ticket, status)
+    with app.app_context():
+        group_id = Group.query.one().id
+    response = api(people["carol"], "create_group_ticket", {"id": group_id})
+    assert response["messages"][0]["text"] == "You are already on the queue"
+    assert response["redirect"] == f"/tickets/{ticket}/"
+
+
 @pytest.mark.parametrize("status", [TicketStatus.resolved, TicketStatus.deleted])
 def test_a_student_whose_ticket_is_closed_can_ask_again(app, people, status):
     ticket, _ = solo_ticket(app, people)
