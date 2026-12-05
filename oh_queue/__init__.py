@@ -20,7 +20,7 @@ from flask_compress import Compress
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from oh_queue.vite import vite_tags
-from oh_queue.models import db, TicketStatus
+from oh_queue.models import db
 
 logging.basicConfig(level=logging.INFO)
 
@@ -33,7 +33,7 @@ app.url_map.strict_slashes = False
 # Behind Cloud Run's proxy, so external URLs (like the Canvas login callback) are https.
 app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)
 
-app.jinja_env.globals.update({"TicketStatus": TicketStatus, "vite_tags": vite_tags})
+app.jinja_env.globals.update({"vite_tags": vite_tags})
 
 db.init_app(app)
 

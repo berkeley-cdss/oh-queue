@@ -25,7 +25,7 @@ import {
 } from "../state";
 import { MAX_TEXT_LENGTH } from "../limits";
 
-export function PartyGroupLayout({ state, loadGroup, socket }) {
+export function PartyGroupLayout({ state, loadGroup }) {
   const groupID = +useParams().id;
   const group = getGroup(state, groupID);
 
@@ -288,7 +288,6 @@ export function PartyGroupLayout({ state, loadGroup, socket }) {
             <ChatBox
               key={group.id}
               currentUser={state.currentUser}
-              socket={socket}
               id={group.id}
               messages={group.messages}
               mode="group"
@@ -309,7 +308,7 @@ export function PartyGroupLayout({ state, loadGroup, socket }) {
   );
 }
 
-export function PartyGroupLayoutButton({ color, children, disabled, onClick }) {
+function PartyGroupLayoutButton({ color, children, disabled, onClick }) {
   return (
     <button
       type="button"

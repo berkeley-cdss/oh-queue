@@ -533,13 +533,6 @@ def test_an_updated_call_link_must_be_text_and_not_too_long(app, queue, breakout
     assert call_url(app, queue["bob_ticket"]) == ""
 
 
-def test_staff_bulk_updates_check_call_links_too(app, queue, breakout_location):
-    response = api(queue["staff"], "update_tickets", [{"id": queue["bob_ticket"], "location_id": breakout_location,
-                                                       "call-link": "data:text/html,x"}])
-    assert response["messages"][0]["text"] == "Type the breakout room's name or number, not a link."
-    assert call_url(app, queue["bob_ticket"]) == ""
-
-
 def test_a_student_cant_set_another_students_call_link(app, queue, breakout_location):
     api(queue["alice"], "update_ticket", {"id": queue["bob_ticket"], "call-link": "meet.google.com/evil"})
     assert call_url(app, queue["bob_ticket"]) == ""
@@ -568,15 +561,13 @@ def test_a_group_can_set_its_breakout_room(app, queue, breakout_location, room, 
     assert response["call_url"] == group_call_url(app, queue["group"]) == saved
 
 
-@pytest.mark.parametrize("endpoint", ["update_group", "update_groups"])
-def test_a_group_cant_move(app, queue, breakout_location, endpoint):
+def test_a_group_cant_move(app, queue, breakout_location):
     """Nothing on the site moves a group, and its ticket and links are made
-    for its location, so update_group and update_groups refuse a move."""
+    for its location, so update_group refuses a move."""
     with app.app_context():
         before = db.session.get(Group, queue["group"]).location_id
     update = {"id": queue["group"], "location_id": breakout_location, "description": "moved"}
-    client = queue["staff"] if endpoint == "update_groups" else queue["bob"]
-    response = api(client, endpoint, [update] if endpoint == "update_groups" else update)
+    response = api(queue["bob"], "update_group", update)
     assert response["messages"][0]["text"] == "A group can't change its location."
     with app.app_context():
         group = db.session.get(Group, queue["group"])
@@ -591,13 +582,11 @@ def test_a_group_update_can_send_its_own_location(app, queue, form):
     assert response["description"] == "same"
 
 
-@pytest.mark.parametrize("endpoint", ["update_group", "update_groups"])
-def test_a_groups_breakout_room_cant_be_another_kind_of_link(app, queue, breakout_location, endpoint):
+def test_a_groups_breakout_room_cant_be_another_kind_of_link(app, queue, breakout_location):
     put_group_in(app, queue["group"], breakout_location)
     api(queue["bob"], "update_group", {"id": queue["group"], "call-link": "6"})
     update = {"id": queue["group"], "call-link": "javascript:alert(1)"}
-    client = queue["staff"] if endpoint == "update_groups" else queue["bob"]
-    response = api(client, endpoint, [update] if endpoint == "update_groups" else update)
+    response = api(queue["bob"], "update_group", update)
     assert response["messages"][0]["text"] == "Type the breakout room's name or number, not a link."
     assert group_call_url(app, queue["group"]) == "Breakout Room 6"
 
@@ -633,6 +622,20 @@ def test_a_groups_open_ticket_gets_its_new_call_link(app, queue):
     assert call_url(app, ticket_id) == "https://meet.google.com/new"
 
 
+def test_a_groups_new_call_link_is_recorded_once_in_its_tickets_history(app, queue):
+    from oh_queue.models import TicketEvent, TicketEventType
+
+    api(queue["bob"], "delete", [queue["bob_ticket"]])
+    api(queue["bob"], "create_group_ticket", {"id": queue["group"]})
+    with app.app_context():
+        ticket_id = db.session.get(Group, queue["group"]).ticket.id
+    api(queue["bob"], "update_group", {"id": queue["group"], "call-link": "meet.google.com/new"})
+    assert call_url(app, ticket_id) == "https://meet.google.com/new"
+    with app.app_context():
+        events = TicketEvent.query.filter_by(ticket_id=ticket_id, event_type=TicketEventType.update).count()
+    assert events == 1
+
+
 @pytest.mark.parametrize("endpoint", ["update_ticket", "update_group"])
 def test_a_call_link_cant_be_emptied_online_without_a_location_link(app, queue, endpoint):
     discord = add_location(app, "Discord", "", visible=True)
@@ -650,63 +653,12 @@ def test_a_call_link_cant_be_emptied_online_without_a_location_link(app, queue, 
     assert saved(app, item) == "https://meet.google.com/bob"
 
 
-def test_staff_bulk_group_updates_record_the_tickets_new_call_link(app, queue):
-    from oh_queue.models import TicketEvent, TicketEventType
-
-    api(queue["bob"], "delete", [queue["bob_ticket"]])
-    api(queue["bob"], "create_group_ticket", {"id": queue["group"]})
-    with app.app_context():
-        ticket_id = db.session.get(Group, queue["group"]).ticket.id
-    api(queue["staff"], "update_groups", [{"id": queue["group"], "call-link": "meet.google.com/bulk"}])
-    assert call_url(app, ticket_id) == "https://meet.google.com/bulk"
-    with app.app_context():
-        events = TicketEvent.query.filter_by(ticket_id=ticket_id, event_type=TicketEventType.update).count()
-    assert events == 1
-
-
-def test_a_staff_bulk_ticket_update_with_one_refused_call_link_changes_nothing(app, queue, breakout_location):
-    response = api(queue["staff"], "update_tickets", [
-        {"id": queue["alice_ticket"], "call-link": "meet.google.com/new"},
-        {"id": queue["bob_ticket"], "location_id": breakout_location, "call-link": "javascript:x"},
-    ])
-    assert response["messages"][0]["text"] == "Type the breakout room's name or number, not a link."
-    assert call_url(app, queue["alice_ticket"]) == "https://meet.google.com/alice"
-    assert call_url(app, queue["bob_ticket"]) == ""
-
-
 def test_a_call_link_sent_with_a_move_to_a_hidden_location_is_refused_with_the_move(app, queue):
     hidden = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
     response = api(queue["bob"], "update_ticket", {"id": queue["bob_ticket"], "location_id": hidden,
                                                    "call-link": "6"})
     assert response["messages"][0]["text"] == f"Unknown location (id: {hidden})"
     assert call_url(app, queue["bob_ticket"]) == ""
-
-
-def test_staff_bulk_group_updates_set_each_groups_call_link(app, queue):
-    api(queue["bob"], "delete", [queue["bob_ticket"]])
-    api(queue["bob"], "create_group_ticket", {"id": queue["group"]})
-    api(queue["alice"], "delete", [queue["alice_ticket"]])
-    api(queue["alice"], "create_group", {"assignment_id": assignment_id(app), "location_id": queue_location(app),
-                                         "question": "4", "call-link": "meet.google.com/alicegroup"})
-    with app.app_context():
-        bob_ticket = db.session.get(Group, queue["group"]).ticket.id
-        alice_group = Group.query.filter(Group.id != queue["group"]).one().id
-    api(queue["staff"], "update_groups", [{"id": queue["group"], "call-link": "meet.google.com/b2"},
-                                          {"id": alice_group, "call-link": "meet.google.com/a2"}])
-    assert group_call_url(app, queue["group"]) == call_url(app, bob_ticket) == "https://meet.google.com/b2"
-    assert group_call_url(app, alice_group) == "https://meet.google.com/a2"
-
-
-def test_a_staff_bulk_call_link_update_to_an_unknown_location_gets_a_warning(app, queue):
-    # (Groups can't move at all: see test_a_group_cant_move.)
-    response = api(queue["staff"], "update_tickets", [{"id": queue["bob_ticket"], "location_id": 99999,
-                                                       "call-link": "6"}])
-    assert response["messages"][0]["text"] == "Unknown location (id: 99999)"
-
-
-def queue_location(app):
-    with app.app_context():
-        return Location.query.filter_by(name="Cory").one().id
 
 
 def assignment_id(app):
@@ -722,13 +674,12 @@ def group_ticket_id(app, queue):
         return db.session.get(Group, queue["group"]).ticket.id
 
 
-@pytest.mark.parametrize("endpoint", ["update_ticket", "update_tickets"])
-def test_staff_cant_move_a_groups_ticket_away_from_its_group(app, queue, breakout_location, endpoint):
+def test_staff_cant_move_a_groups_ticket_away_from_its_group(app, queue, breakout_location):
     ticket_id = group_ticket_id(app, queue)
     with app.app_context():
         before = db.session.get(Ticket, ticket_id).location_id
     update = {"id": ticket_id, "location_id": breakout_location}
-    response = api(queue["staff"], endpoint, [update] if endpoint == "update_tickets" else update)
+    response = api(queue["staff"], "update_ticket", update)
     assert response["messages"][0]["text"] == "A group's ticket stays at its group's location."
     with app.app_context():
         assert db.session.get(Ticket, ticket_id).location_id == before
@@ -739,25 +690,14 @@ def test_staff_cant_move_a_groups_ticket_away_from_its_group(app, queue, breakou
     assert call_url(app, ticket_id) == "https://meet.google.com/later"
 
 
-@pytest.mark.parametrize("endpoint", ["update_ticket", "update_tickets", "update_group", "update_groups"])
+@pytest.mark.parametrize("endpoint", ["update_ticket", "update_group"])
 def test_an_update_naming_an_unknown_assignment_gets_a_warning(app, queue, endpoint):
-    item = queue["group"] if "group" in endpoint else queue["bob_ticket"]
-    update = {"id": item, "assignment_id": 424242, "question": "changed"}
-    client = queue["staff"] if endpoint.endswith("s") else queue["bob"]
-    response = api(client, endpoint, [update] if endpoint.endswith("s") else update)
+    item = queue["group"] if endpoint == "update_group" else queue["bob_ticket"]
+    response = api(queue["bob"], endpoint, {"id": item, "assignment_id": 424242, "question": "changed"})
     assert response["messages"][0]["text"] == "Unknown assignment (id: 424242)"
     with app.app_context():
-        model = Group if "group" in endpoint else Ticket
+        model = Group if endpoint == "update_group" else Ticket
         assert db.session.get(model, item).question != "changed"
-
-
-@pytest.mark.parametrize("endpoint, kind", [("update_tickets", "ticket"), ("update_groups", "group")])
-def test_a_bulk_update_naming_an_unknown_item_gets_a_warning(app, queue, endpoint, kind):
-    item = queue["group"] if kind == "group" else queue["bob_ticket"]
-    response = api(queue["staff"], endpoint, [{"id": item, "question": "changed"}, {"id": 999999, "question": "x"}])
-    assert response["messages"][0]["text"] == f"Unknown {kind} (id: 999999)"
-    with app.app_context():
-        assert db.session.get(Group if kind == "group" else Ticket, item).question != "changed"
 
 
 def test_a_groups_ticket_left_elsewhere_can_move_back_to_its_group(app, queue, breakout_location):
@@ -782,11 +722,8 @@ def test_ids_are_read_as_numbers(value, read):
     assert as_id(value) == read
 
 
-@pytest.mark.parametrize("endpoint", ["update_group", "update_groups"])
-def test_a_group_update_naming_a_location_that_isnt_an_id_gets_an_unknown_location_warning(app, queue, endpoint):
-    update = {"id": queue["group"], "location_id": None}
-    client = queue["staff"] if endpoint == "update_groups" else queue["bob"]
-    response = api(client, endpoint, [update] if endpoint == "update_groups" else update)
+def test_a_group_update_naming_a_location_that_isnt_an_id_gets_an_unknown_location_warning(app, queue):
+    response = api(queue["bob"], "update_group", {"id": queue["group"], "location_id": None})
     assert response["messages"][0]["text"] == "Unknown location (id: None)"
 
 
@@ -797,17 +734,16 @@ def test_an_assignment_id_that_isnt_a_number_gets_a_warning(app, queue, endpoint
     assert response["messages"][0]["text"] == "Unknown assignment (id: abc)"
 
 
-@pytest.mark.parametrize("endpoint", ["update_tickets", "update_groups"])
-def test_a_bulk_update_can_name_items_by_ids_sent_as_text(app, queue, endpoint):
-    item = queue["group"] if endpoint == "update_groups" else queue["bob_ticket"]
+@pytest.mark.parametrize("endpoint", ["update_ticket", "update_group"])
+def test_an_update_can_name_items_by_ids_sent_as_text(app, queue, endpoint):
+    item = queue["group"] if endpoint == "update_group" else queue["bob_ticket"]
     with app.app_context():
         assignment = str(Assignment.query.one().id)
-    response = api(queue["staff"], endpoint, [{"id": str(item), "assignment_id": assignment, "question": "7"}])
-    assert not (response or {}).get("messages"), response
+    api(queue["bob"], endpoint, {"id": str(item), "assignment_id": assignment, "question": "7"})
     with app.app_context():
-        assert db.session.get(Group if endpoint == "update_groups" else Ticket, item).question == "7"
+        assert db.session.get(Group if endpoint == "update_group" else Ticket, item).question == "7"
 
 
-def test_a_bulk_ticket_move_to_an_unknown_location_gets_a_warning(app, queue):
-    response = api(queue["staff"], "update_tickets", [{"id": queue["bob_ticket"], "location_id": 99999}])
+def test_a_ticket_move_to_an_unknown_location_gets_a_warning(app, queue):
+    response = api(queue["bob"], "update_ticket", {"id": queue["bob_ticket"], "location_id": 99999})
     assert response["messages"][0]["text"] == "Unknown location (id: 99999)"

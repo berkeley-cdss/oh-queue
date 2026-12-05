@@ -141,10 +141,6 @@ export class App extends React.Component {
     this.refresh();
   }
 
-  shouldNotify(ticket, type) {
-    return isStaff(this.state) && type === "create";
-  }
-
   updateTicket(data) {
     setTicket(this.state, data.ticket);
     this.refresh();
@@ -271,7 +267,6 @@ export class App extends React.Component {
                 <ByID
                   page={TicketLayout}
                   state={state}
-                  socket={this.socket}
                   loadTicket={this.loadTicket}
                 />
               }
@@ -282,7 +277,6 @@ export class App extends React.Component {
                 <ByID
                   page={PartyGroupLayout}
                   state={state}
-                  socket={this.socket}
                   loadGroup={this.loadGroup}
                 />
               }

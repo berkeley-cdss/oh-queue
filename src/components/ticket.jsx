@@ -103,7 +103,7 @@ export let Ticket = ({ state, ticket, independent }) => {
 
 // A ticket's row. Its title links to the ticket's page, for the people who can open
 // it, and the link covers the whole row (Bootstrap's stretched-link).
-export let TicketLink = ({ state, ticket, children, independent }) => {
+let TicketLink = ({ state, ticket, children, independent }) => {
   let highlight =
     ticketIsMine(state, ticket, true) || isTicketHelper(state, ticket);
   let link = ticketIsMine(state, ticket, true) || isStaff(state);
