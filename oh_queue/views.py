@@ -1388,7 +1388,9 @@ def apply_ticket_update(data, ticket=None):
 @requires_ticket_access
 def update_ticket(data, ticket):
     refused = (
-        refused_location(data, ticket.location_id)
+        group_ticket_move_error(data, ticket)
+        or refused_location(data, ticket.location_id)
+        or assignment_error(data, ticket_id=ticket.id)
         or text_error(data, TICKET_TEXT, ticket_id=ticket.id)
         or call_link_update_error(data, ticket)
     )
@@ -1408,8 +1410,17 @@ def update_tickets(arr):
         Ticket.id.in_(ticket_ids), Ticket.course == get_course()
     ).all()
     ticket_dict = {ticket.id: ticket for ticket in tickets}
+    missing = missing_item_error(arr, ticket_dict, "ticket")
+    if missing:
+        return missing
     for data in arr:
-        refused = text_error(data, TICKET_TEXT) or call_link_update_error(data, ticket_dict[data["id"]])
+        ticket = ticket_dict[data["id"]]
+        refused = (
+            group_ticket_move_error(data, ticket)
+            or assignment_error(data)
+            or text_error(data, TICKET_TEXT)
+            or call_link_update_error(data, ticket)
+        )
         if refused:
             return refused
     for data in arr:
@@ -1839,13 +1850,11 @@ def asks_for_call_link(location, item=None):
 
 def links_for_move(ticket, location):
     """A ticket's call and document links once it moves to location: only the
-    links it could have been made with there. A group's ticket keeps the
-    group's links in any online location, and a ticket moving between online
-    locations keeps its document link, whatever the settings say now."""
+    links it could have been made with there. A ticket moving between online
+    locations keeps its document link, whatever the settings say now. (A
+    group's ticket doesn't move: see group_ticket_move_error.)"""
     if not location.online:
         return "", ""
-    if ticket.group:
-        return ticket.call_url, ticket.doc_url
     call_link = ticket.call_url if asks_for_call_link(location) else ""
     if ticket.location.online:
         return call_link, ticket.doc_url
@@ -2137,13 +2146,48 @@ def linked_group_ticket(group):
     return None
 
 
+def moves(data, item):
+    """Whether an update would move a ticket or group to another location.
+    Compared as text, so "5" is location 5, as a database lookup reads it."""
+    return "location_id" in data and str(data["location_id"]) != str(item.location_id)
+
+
 def group_move_error(data, group):
     """The warning for an update that would move a group, or None. A group
     stays where it was made: nothing on the site moves one, and its ticket and
     links are made for that location."""
-    # Compared as text, so "5" is location 5, as a database lookup would read it.
-    if "location_id" in data and str(data["location_id"]) != str(group.location_id):
+    if moves(data, group):
         return socket_error("A group can't change its location.", category="warning", group_id=group.id)
+    return None
+
+
+def group_ticket_move_error(data, ticket):
+    """The warning for an update that would move a group's ticket, or None. It
+    stays at its group's location, which can't change either (group_move_error),
+    so the group's call link changes keep reaching it (linked_group_ticket)."""
+    if ticket.group and moves(data, ticket):
+        return socket_error("A group's ticket stays at its group's location.", category="warning",
+                            ticket_id=ticket.id)
+    return None
+
+
+def assignment_error(data, **page):
+    """The warning for an update naming an assignment the course doesn't
+    have, or None, so it gets a message instead of a 500."""
+    if "assignment_id" not in data:
+        return None
+    assignment_id = data["assignment_id"]
+    if Assignment.query.filter_by(course=get_course(), id=assignment_id).one_or_none() is None:
+        return socket_error("Unknown assignment (id: {})".format(assignment_id), category="warning", **page)
+    return None
+
+
+def missing_item_error(arr, found, kind):
+    """The warning for a bulk update naming a ticket or group (kind) the
+    course doesn't have, so it gets a message instead of a 500, or None."""
+    for data in arr:
+        if data["id"] not in found:
+            return socket_error("Unknown {} (id: {})".format(kind, data["id"]), category="warning")
     return None
 
 
@@ -2152,6 +2196,7 @@ def group_move_error(data, group):
 def update_group(data, group):
     refused = (
         group_move_error(data, group)
+        or assignment_error(data, group_id=group.id)
         or text_error(data, GROUP_TEXT, group_id=group.id)
         or call_link_update_error(data, group)
     )
@@ -2173,9 +2218,17 @@ def update_groups(arr):
         Group.id.in_(group_ids), Group.course == get_course()
     ).all()
     group_dict = {group.id: group for group in groups}
+    missing = missing_item_error(arr, group_dict, "group")
+    if missing:
+        return missing
     for data in arr:
         group = group_dict[data["id"]]
-        refused = group_move_error(data, group) or text_error(data, GROUP_TEXT) or call_link_update_error(data, group)
+        refused = (
+            group_move_error(data, group)
+            or assignment_error(data)
+            or text_error(data, GROUP_TEXT)
+            or call_link_update_error(data, group)
+        )
         if refused:
             return refused
     tickets = [apply_group_update(data, group_dict[data["id"]]) for data in arr]

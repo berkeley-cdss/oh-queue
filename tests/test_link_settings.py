@@ -148,13 +148,12 @@ def group_ticket(app, course, location):
         return Ticket.query.one().id
 
 
-def test_a_groups_ticket_keeps_the_groups_links_in_any_online_location(app, course):
+def test_a_groups_ticket_keeps_the_groups_links_whatever_the_settings_say_now(app, course):
     ticket_id = group_ticket(app, course, "Zoom")
     set_config(course, students_set_online_link="false", students_set_online_doc="false")
-    api(course["staff"], "update_ticket", {"id": ticket_id, "location_id": course["ids"]["Online"]})
     with app.app_context():
         assert (Ticket.query.one().call_url, Ticket.query.one().doc_url) == (CALL, DOC)
-    # Staff can change its call link there.
+    # Staff can change its call link where it is.
     new = "https://meet.google.com/new"
     assert message(api(course["staff"], "update_ticket", {"id": ticket_id, "call-link": new})) is None
     with app.app_context():

@@ -4,7 +4,7 @@ else's; signed-out visitors see only how many tickets there are."""
 
 import pytest
 
-from oh_queue.models import Assignment, Group, Location, db
+from oh_queue.models import Assignment, Group, Location, Ticket, db
 from tests.conftest import COURSE, log_in
 
 PRIVATE_TICKET_FIELDS = {"description", "call_url", "doc_url", "rerequest_threshold"}
@@ -212,7 +212,10 @@ def test_students_cant_join_a_group_whose_ticket_is_in_a_hidden_location(app, qu
     api(queue["bob"], "delete", [queue["bob_ticket"]])
     api(queue["bob"], "create_group_ticket", {"id": queue["group"]})
     group_ticket = [t for t in state(queue["bob"])["tickets"] if t["group_id"] == queue["group"]][0]["id"]
-    api(queue["staff"], "update_ticket", {"id": group_ticket, "location_id": hidden})
+    # A group's ticket can't move now, but older data can have one elsewhere.
+    with app.app_context():
+        db.session.get(Ticket, group_ticket).location_id = hidden
+        db.session.commit()
     assert location_links(queue["bob"])["Old Zoom"] == "https://zoom.example.edu/hidden"
     response = api(queue["alice"], "join_group", queue["group"])
     assert response["messages"][0]["text"] == "That group's location is closed, so it can't be joined."
@@ -711,3 +714,49 @@ def queue_location(app):
 def assignment_id(app):
     with app.app_context():
         return Assignment.query.filter_by(name="Hog").one().id
+
+
+def group_ticket_id(app, queue):
+    """The ticket Bob makes for his group, after deleting his own."""
+    api(queue["bob"], "delete", [queue["bob_ticket"]])
+    api(queue["bob"], "create_group_ticket", {"id": queue["group"]})
+    with app.app_context():
+        return db.session.get(Group, queue["group"]).ticket.id
+
+
+@pytest.mark.parametrize("endpoint", ["update_ticket", "update_tickets"])
+def test_staff_cant_move_a_groups_ticket_away_from_its_group(app, queue, breakout_location, endpoint):
+    ticket_id = group_ticket_id(app, queue)
+    with app.app_context():
+        before = db.session.get(Ticket, ticket_id).location_id
+    update = {"id": ticket_id, "location_id": breakout_location}
+    response = api(queue["staff"], endpoint, [update] if endpoint == "update_tickets" else update)
+    assert response["messages"][0]["text"] == "A group's ticket stays at its group's location."
+    with app.app_context():
+        assert db.session.get(Ticket, ticket_id).location_id == before
+    # Where it is, it can still be changed, and the group's call link reaches it.
+    response = api(queue["staff"], "update_ticket", {"id": ticket_id, "location_id": str(before), "question": "9"})
+    assert response["question"] == "9"
+    api(queue["bob"], "update_group", {"id": queue["group"], "call-link": "meet.google.com/later"})
+    assert call_url(app, ticket_id) == "https://meet.google.com/later"
+
+
+@pytest.mark.parametrize("endpoint", ["update_ticket", "update_tickets", "update_group", "update_groups"])
+def test_an_update_naming_an_unknown_assignment_gets_a_warning(app, queue, endpoint):
+    item = queue["group"] if "group" in endpoint else queue["bob_ticket"]
+    update = {"id": item, "assignment_id": 424242, "question": "changed"}
+    client = queue["staff"] if endpoint.endswith("s") else queue["bob"]
+    response = api(client, endpoint, [update] if endpoint.endswith("s") else update)
+    assert response["messages"][0]["text"] == "Unknown assignment (id: 424242)"
+    with app.app_context():
+        model = Group if "group" in endpoint else Ticket
+        assert db.session.get(model, item).question != "changed"
+
+
+@pytest.mark.parametrize("endpoint, kind", [("update_tickets", "ticket"), ("update_groups", "group")])
+def test_a_bulk_update_naming_an_unknown_item_gets_a_warning(app, queue, endpoint, kind):
+    item = queue["group"] if kind == "group" else queue["bob_ticket"]
+    response = api(queue["staff"], endpoint, [{"id": item, "question": "changed"}, {"id": 999999, "question": "x"}])
+    assert response["messages"][0]["text"] == f"Unknown {kind} (id: 999999)"
+    with app.app_context():
+        assert db.session.get(Group if kind == "group" else Ticket, item).question != "changed"
