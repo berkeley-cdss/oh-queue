@@ -138,6 +138,72 @@ def test_the_creator_leaving_takes_the_ticket_off_the_queue(app, people):
     assert status_of(app, ticket) == TicketStatus.deleted
 
 
+def helper_of(app, ticket):
+    with app.app_context():
+        t = db.session.get(Ticket, ticket)
+        return t.helper.email if t.helper else None
+
+
+STAFF_ACTIONS = {
+    "assign": lambda ticket: [ticket],
+    "return_to": lambda ticket: [ticket],
+    "juggle": lambda ticket: {"ticket_ids": [ticket]},
+}
+
+
+@pytest.mark.parametrize("action", STAFF_ACTIONS)
+@pytest.mark.parametrize("status", [TicketStatus.resolved, TicketStatus.deleted])
+def test_staff_actions_leave_a_closed_ticket_closed(app, people, action, status):
+    """As from a page that hadn't caught up with another TA resolving it, or
+    the student deleting it."""
+    ticket, _ = solo_ticket(app, people)
+    set_status(app, ticket, status)
+    response = api(people["staff"], action, STAFF_ACTIONS[action](ticket))
+    assert response["messages"][0]["text"] == "This ticket has already been resolved or deleted."
+    assert status_of(app, ticket) == status
+
+
+def test_help_all_with_a_closed_ticket_among_them_changes_none(app, people):
+    closed, _ = solo_ticket(app, people)
+    set_status(app, closed, TicketStatus.resolved)
+    redirect = api(people["dave"], "create", {**people["ids"], "question": "3"})["redirect"]
+    pending = int(redirect.strip("/").split("/")[-1])
+    response = api(people["staff"], "assign", [pending, closed])
+    assert response["messages"][0]["text"] == "This ticket has already been resolved or deleted."
+    assert (status_of(app, pending), status_of(app, closed)) == (TicketStatus.pending, TicketStatus.resolved)
+
+
+def test_revive_still_brings_a_closed_ticket_back(app, people):
+    ticket, _ = solo_ticket(app, people)
+    set_status(app, ticket, TicketStatus.resolved)
+    api(people["staff"], "unassign", [ticket])
+    assert status_of(app, ticket) == TicketStatus.pending
+
+
+@pytest.mark.parametrize("status", [TicketStatus.juggled, TicketStatus.rerequested])
+def test_continue_helping_a_held_ticket(app, people, status):
+    ticket, _ = solo_ticket(app, people)
+    api(people["staff"], "assign", [ticket])
+    set_status(app, ticket, status)
+    api(people["staff"], "return_to", [ticket])
+    assert status_of(app, ticket) == TicketStatus.assigned
+    # Twice, as from a double click, is fine.
+    assert "messages" not in (api(people["staff"], "return_to", [ticket]) or {})
+    assert status_of(app, ticket) == TicketStatus.assigned
+
+
+def test_continue_helping_doesnt_take_a_ticket_another_ta_has_taken(app, people):
+    other = app.test_client()
+    log_in(other, "ta2@example.edu", "Other TA", is_staff=True)
+    ticket, _ = solo_ticket(app, people)
+    api(people["staff"], "assign", [ticket])
+    api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+    api(other, "return_to", [ticket])
+    response = api(people["staff"], "return_to", [ticket])
+    assert response["messages"][0]["text"] == "This ticket has already been assigned to another staff member."
+    assert helper_of(app, ticket) == "ta2@example.edu"
+
+
 def test_another_groups_members_cant_change_a_ticket(app, people):
     solo, _ = solo_ticket(app, people)
     grouped, _ = group_ticket(app, people)

@@ -1215,6 +1215,22 @@ def resolve(data):
     return get_next_ticket(location)
 
 
+def staff_action_warning(text):
+    return {
+        "messages": [{"category": "warning", "text": text, "ttl": 3000}],
+        "redirect": "/",
+    }
+
+
+def closed_ticket_error(tickets):
+    """The warning for a staff action on a ticket that's since been resolved
+    or deleted, as from a page that hasn't caught up, or None. Staff bring
+    a closed ticket back on purpose with Revive (unassign), not these."""
+    if any(ticket.status not in active_statuses for ticket in tickets):
+        return staff_action_warning("This ticket has already been resolved or deleted.")
+    return None
+
+
 @api("juggle")
 @is_staff
 def juggle(data):
@@ -1223,6 +1239,9 @@ def juggle(data):
     """
     ticket_ids = data.get("ticket_ids")
     tickets = get_tickets(ticket_ids)
+    refused = closed_ticket_error(tickets)
+    if refused:
+        return refused
     location = None
     for ticket in tickets:
         ticket.status = TicketStatus.juggled
@@ -1244,18 +1263,14 @@ def juggle(data):
 @is_staff
 def assign(ticket_ids):
     tickets = get_tickets(ticket_ids, True)
+    refused = closed_ticket_error(tickets)
+    if refused:
+        return refused
 
     for ticket in tickets:
 
         if ticket.status == TicketStatus.assigned and ticket.helper_id != current_user.id:
-            return {
-                "messages": [{
-                    "category": "warning",
-                    "text": "This ticket has already been assigned to another staff member.",
-                    "ttl": 3000,
-                }],
-                "redirect": "/",
-            }
+            return staff_action_warning("This ticket has already been assigned to another staff member.")
 
         ticket.status = TicketStatus.assigned
         ticket.helper_id = current_user.id
@@ -1266,7 +1281,14 @@ def assign(ticket_ids):
 @api("return_to")
 @is_staff
 def return_to(ticket_ids):
+    """Continue helping with tickets on hold (juggled or rerequested)."""
     tickets = get_tickets(ticket_ids, True)
+    refused = closed_ticket_error(tickets)
+    if refused:
+        return refused
+    # Not one another staff member has taken since the page loaded.
+    if any(t.status == TicketStatus.assigned and t.helper_id != current_user.id for t in tickets):
+        return staff_action_warning("This ticket has already been assigned to another staff member.")
     for ticket in tickets:
         ticket.status = TicketStatus.assigned
 
