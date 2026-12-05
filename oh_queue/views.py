@@ -1451,15 +1451,28 @@ def update_assignment(data):
     return assignment_json(assignment)
 
 
+def online_name_error(name):
+    """The warning for naming a location "Online", in any case or with spaces
+    around it, or None. The course's Online location is found by that name,
+    so another would be taken for it."""
+    if isinstance(name, str) and name.strip().casefold() == "online":
+        return socket_error(
+            "Online is the course's own online location: choose another name.",
+            category="warning",
+        )
+    return None
+
+
 @api("add_location")
 @is_staff
 def add_location(data):
     too_long = text_error(data, NAME_TEXT)
     if too_long:
         return too_long
+    refused = online_name_error(data.get("name"))
+    if refused:
+        return refused
     name = data["name"]
-    if name == "Online":
-        return
     location = Location(name=name, course=get_course(), link="", online=False)
     db.session.add(location)
     db.session.commit()
@@ -1479,7 +1492,13 @@ def update_location(data):
     too_long = text_error(data, NAME_TEXT)
     if too_long:
         return too_long
+    # The Online location's settings are on the Online page, not here.
+    if location.name == "Online":
+        return socket_error("The Online location can't be changed here.", category="warning")
     if "name" in data:
+        refused = online_name_error(data["name"])
+        if refused:
+            return refused
         location.name = data["name"]
     if "visible" in data:
         location.visible = data["visible"]
@@ -1488,8 +1507,6 @@ def update_location(data):
         location.online = data["online"]
     if location.link:
         location.online = True
-    if location.name == "Online":
-        return
     db.session.commit()
 
     emit_state(["locations"])
