@@ -700,3 +700,54 @@ def test_reassign_wont_reopen_a_closed_ticket(app, people):
         {"ticket_ids": [ticket], "take_over_from": staff_id(app, "ta@example.edu")})
     assert "already been closed" in str(response["messages"])
     assert status_of(app, ticket) == TicketStatus.deleted
+
+
+@pytest.fixture()
+def lock_log(monkeypatch):
+    """What create and create_group_ticket lock, and when they look for a
+    ticket already on the queue, in order. SQLite has no row locks, so this
+    is what the tests can check of them."""
+    from oh_queue import views
+    from oh_queue.models import Ticket as TicketModel
+
+    log = []
+    lock_rows, for_user = views.lock_rows, TicketModel.for_user.__func__
+
+    def logged_lock(model, row_id):
+        log.append(model.__name__)
+        lock_rows(model, row_id)
+
+    def logged_for_user(cls, user):
+        log.append("for_user")
+        return for_user(cls, user)
+
+    monkeypatch.setattr(views, "lock_rows", logged_lock)
+    monkeypatch.setattr(TicketModel, "for_user", classmethod(logged_for_user))
+    return log
+
+
+def test_making_a_ticket_locks_the_student_before_checking_theyre_not_on_the_queue(app, people, lock_log):
+    """So a double submit can't add two tickets."""
+    ticket_of(people, "alice")
+    assert lock_log == ["User", "for_user"]
+
+
+def test_asking_for_a_group_ticket_locks_the_student_then_the_group_first(app, people, lock_log):
+    """So two members asking at once can't add two tickets for the group."""
+    ticket, _ = group_ticket(app, people)
+    assert lock_log[-3:] == ["User", "Group", "for_user"]
+    with app.app_context():
+        group = Group.query.one()
+        assert group.ticket_id == ticket
+        assert db.session.get(Ticket, ticket).status == TicketStatus.pending
+
+
+def test_the_lock_leaves_rows_that_refer_to_the_locked_one_writable():
+    from sqlalchemy.dialects import postgresql
+
+    from oh_queue.models import User
+
+    from oh_queue.views import row_lock
+
+    compiled = str(row_lock(User, 1).compile(dialect=postgresql.dialect()))
+    assert compiled.endswith("FOR NO KEY UPDATE")
