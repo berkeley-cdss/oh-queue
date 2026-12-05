@@ -2336,10 +2336,16 @@ def create_group_ticket(data, group):
                             category="warning")
     # Two members asking at once would each find no ticket and both add one,
     # leaving one on the queue with no group. The user first, then the group,
-    # always in that order. Then the group again, as the lock found it.
+    # always in that order. Then the group again, and its ticket, as the lock
+    # found them: while this waited, the group may have closed, or a TA
+    # resolved its ticket, and the session would still hold the old ones.
     lock_current_user()
     lock_rows(Group, group.id)
     db.session.refresh(group)
+    if group.group_status != GroupStatus.active:
+        return socket_error("That group has closed.", category="warning")
+    if group.ticket:
+        db.session.refresh(group.ticket)
     # To the ticket that's already on the queue: the group's, or their own,
     # as create does.
     if group.ticket and group.ticket.status in active_statuses:
