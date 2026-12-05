@@ -2156,6 +2156,32 @@ def load_group(group_id):
         return group_json(group)
 
 
+def ticket_outside_groups(user):
+    """The user's oldest ticket on the queue that isn't a group's: the
+    one they keep whatever group they join or leave. A group's ticket goes with
+    the group, or is deleted if its creator leaves (leave_current_groups)."""
+    groups_tickets = db.select(Group.ticket_id).where(Group.ticket_id.is_not(None))
+    return Ticket.query.filter(
+        Ticket.user_id == user.id,
+        Ticket.course == get_course(),
+        Ticket.status.in_(active_statuses),
+        Ticket.id.not_in(groups_tickets),
+    ).order_by(Ticket.created, Ticket.id).first()
+
+
+def group_members_on_queue(group):
+    """The group's students, other than the current user, who have a ticket of
+    their own on the queue (ticket_outside_groups), by name."""
+    members = [
+        attendance.user
+        for attendance in group.attendees
+        if attendance.group_attendance_status == GroupAttendanceStatus.present
+        and attendance.user_id != current_user.id
+        and not attendance.user.is_staff
+    ]
+    return sorted((user for user in members if ticket_outside_groups(user)), key=lambda user: user.name)
+
+
 @api("join_group")
 @logged_in
 def join_group(data):
@@ -2178,6 +2204,19 @@ def join_group(data):
         # Joining gives the links of the group's locations (own_location_ids).
         if not all(map(usable_location, group_location_ids(group))):
             return socket_error("That group's location is closed, so it can't be joined.", category="warning")
+        # Every member shares the group's ticket: Ticket.for_user counts it as
+        # theirs, so create refuses them another. A student who already has one
+        # of their own would be on the queue twice. create_group_ticket refuses
+        # the same for the members already in. Before the magic word, so this
+        # isn't counted as a wrong one.
+        own_ticket = None if current_user.is_staff else ticket_outside_groups(current_user)
+        if own_ticket and group.ticket and group.ticket.status in active_statuses:
+            return socket_error(
+                "You're already on the queue. Resolve or delete your ticket before joining a "
+                "group that's asked for help.",
+                category="warning",
+                ticket_id=own_ticket.id,
+            )
         # Staff join groups to help, as they take tickets, without one.
         refused = None if current_user.is_staff else magic_word_error(data.get("magic_word"))
         if refused:
@@ -2319,6 +2358,17 @@ def create_group_ticket(data, group):
     held = Ticket.for_user(current_user)
     if held:
         return socket_error("You are already on the queue", category="warning", ticket_id=held.id)
+    # Nor anyone else in the group, who'd share this ticket on top of their own,
+    # as join_group refuses. Staff join to help, so theirs don't count.
+    on_queue = group_members_on_queue(group)
+    if on_queue:
+        names = ", ".join(member.name for member in on_queue)
+        verb = "is" if len(on_queue) == 1 else "are"
+        return socket_error(
+            f"{names} {verb} already on the queue. They need to resolve or delete their own "
+            "ticket, or leave the group, before the group asks for help.",
+            category="warning",
+        )
 
     ticket = Ticket(
         status=TicketStatus.pending,
