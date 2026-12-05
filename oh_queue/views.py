@@ -2156,6 +2156,19 @@ def load_group(group_id):
         return group_json(group)
 
 
+def ticket_outside_groups():
+    """The current user's oldest ticket on the queue that isn't a group's: the
+    one they keep whatever group they join or leave. A group's ticket goes with
+    the group, or is deleted if its creator leaves (leave_current_groups)."""
+    groups_tickets = db.select(Group.ticket_id).where(Group.ticket_id.is_not(None))
+    return Ticket.query.filter(
+        Ticket.user_id == current_user.id,
+        Ticket.course == get_course(),
+        Ticket.status.in_(active_statuses),
+        Ticket.id.not_in(groups_tickets),
+    ).order_by(Ticket.created, Ticket.id).first()
+
+
 @api("join_group")
 @logged_in
 def join_group(data):
@@ -2178,6 +2191,17 @@ def join_group(data):
         # Joining gives the links of the group's locations (own_location_ids).
         if not all(map(usable_location, group_location_ids(group))):
             return socket_error("That group's location is closed, so it can't be joined.", category="warning")
+        # The group's ticket would be theirs too (Ticket.for_user), so a student
+        # with one of their own would be on the queue twice. Before the magic
+        # word, so this isn't counted as a wrong one.
+        own_ticket = None if current_user.is_staff else ticket_outside_groups()
+        if own_ticket and group.ticket and group.ticket.status in active_statuses:
+            return socket_error(
+                "You're already on the queue. Resolve or delete your ticket before joining a "
+                "group that's asked for help.",
+                category="warning",
+                ticket_id=own_ticket.id,
+            )
         # Staff join groups to help, as they take tickets, without one.
         refused = None if current_user.is_staff else magic_word_error(data.get("magic_word"))
         if refused:

@@ -730,3 +730,58 @@ def test_reassign_wont_reopen_a_closed_ticket(app, people):
         {"ticket_ids": [ticket], "take_over_from": staff_id(app, "ta@example.edu")})
     assert "already been closed" in str(response["messages"])
     assert status_of(app, ticket) == TicketStatus.deleted
+
+
+def members_of(app, group_id):
+    with app.app_context():
+        return sorted(
+            attendance.user.email
+            for attendance in db.session.get(Group, group_id).attendees
+            if attendance.group_attendance_status.name == "present"
+        )
+
+
+def test_a_student_with_a_ticket_cant_join_a_group_that_has_one(app, people):
+    """The group's ticket would be theirs too, so they'd be on the queue twice."""
+    group_ticket(app, people)
+    with app.app_context():
+        group_id = Group.query.one().id
+    own = ticket_of(people, "dave")
+
+    response = api(people["dave"], "join_group", group_id)
+
+    assert "already on the queue" in response["messages"][0]["text"]
+    assert response["redirect"] == f"/tickets/{own}/"
+    assert "dave@example.edu" not in members_of(app, group_id)
+
+
+def test_a_student_with_a_ticket_can_join_a_group_without_one(app, people):
+    api(people["bob"], "create_group", {**people["ids"], "question": "2"})
+    with app.app_context():
+        group_id = Group.query.one().id
+    ticket_of(people, "dave")
+
+    assert api(people["dave"], "join_group", group_id)["redirect"] == f"/groups/{group_id}/"
+    assert "dave@example.edu" in members_of(app, group_id)
+
+
+def test_a_student_whose_ticket_was_resolved_can_join_a_group_that_has_one(app, people):
+    group_ticket(app, people)
+    with app.app_context():
+        group_id = Group.query.one().id
+    set_status(app, ticket_of(people, "dave"), TicketStatus.resolved)
+
+    api(people["dave"], "join_group", group_id)
+
+    assert "dave@example.edu" in members_of(app, group_id)
+
+
+def test_staff_with_a_ticket_can_still_join_a_group_to_help(app, people):
+    group_ticket(app, people)
+    with app.app_context():
+        group_id = Group.query.one().id
+    ticket_of(people, "staff")
+
+    api(people["staff"], "join_group", group_id)
+
+    assert "ta@example.edu" in members_of(app, group_id)
