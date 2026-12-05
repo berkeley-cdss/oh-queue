@@ -618,6 +618,20 @@ def test_a_groups_open_ticket_gets_its_new_call_link(app, queue):
     assert call_url(app, ticket_id) == "https://meet.google.com/new"
 
 
+def test_a_groups_new_call_link_is_recorded_once_in_its_tickets_history(app, queue):
+    from oh_queue.models import TicketEvent, TicketEventType
+
+    api(queue["bob"], "delete", [queue["bob_ticket"]])
+    api(queue["bob"], "create_group_ticket", {"id": queue["group"]})
+    with app.app_context():
+        ticket_id = db.session.get(Group, queue["group"]).ticket.id
+    api(queue["bob"], "update_group", {"id": queue["group"], "call-link": "meet.google.com/new"})
+    assert call_url(app, ticket_id) == "https://meet.google.com/new"
+    with app.app_context():
+        events = TicketEvent.query.filter_by(ticket_id=ticket_id, event_type=TicketEventType.update).count()
+    assert events == 1
+
+
 @pytest.mark.parametrize("endpoint", ["update_ticket", "update_group"])
 def test_a_call_link_cant_be_emptied_online_without_a_location_link(app, queue, endpoint):
     discord = add_location(app, "Discord", "", visible=True)

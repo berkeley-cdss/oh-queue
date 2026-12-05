@@ -79,13 +79,17 @@ def test_groups_refuse_long_text(app, people):
 
     api(people["alice"], "create_group", {**people["ids"], "question": "2"})
     with app.app_context():
-        group_id = Group.query.one().id
+        group = Group.query.one()
+        group_id, description = group.id, group.description
     long_description = "d" * (MAX_TEXT_LENGTH + 1)
     response = api(people["alice"], "update_group", {"id": group_id, "description": long_description})
     assert "too long" in warning(response)
     assert response["redirect"] == f"/groups/{group_id}/"
+    response = api(people["alice"], "update_group", {"id": group_id, "question": long_question})
+    assert "too long" in warning(response)
     with app.app_context():
-        assert db.session.get(Group, group_id).description != long_description
+        group = db.session.get(Group, group_id)
+        assert (group.description, group.question) == (description, "2")
 
 
 def test_chat_refuses_long_message(app, people):
