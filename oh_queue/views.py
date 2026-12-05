@@ -2114,12 +2114,6 @@ def apply_group_update(data, group=None):
         ).one()
     if "question" in data:
         group.question = data["question"]
-    if "location_id" in data:
-        group.location = updated_location(data["location_id"], group.location_id)
-        # A group only has links in an online location, as when it's made there.
-        if not group.location.online:
-            group.call_url, group.doc_url = "", ""
-        group.call_url = call_link_for_move(group.call_url, group.location)
     if "call-link" in data:
         group.call_url = process_call_link(data["call-link"], group.location) if group.location.online else ""
         # Its helper joins the call from the group's ticket, so that has it too,
@@ -2143,11 +2137,20 @@ def linked_group_ticket(group):
     return None
 
 
+def group_move_error(data, group):
+    """The warning for an update that would move a group, or None. A group
+    stays where it was made: nothing on the site moves one, and its ticket and
+    links are made for that location."""
+    if "location_id" in data and data["location_id"] != group.location_id:
+        return socket_error("A group can't change its location.", category="warning", group_id=group.id)
+    return None
+
+
 @api("update_group")
 @requires_group_access
 def update_group(data, group):
     refused = (
-        refused_location(data, group.location_id)
+        group_move_error(data, group)
         or text_error(data, GROUP_TEXT, group_id=group.id)
         or call_link_update_error(data, group)
     )
@@ -2170,7 +2173,8 @@ def update_groups(arr):
     ).all()
     group_dict = {group.id: group for group in groups}
     for data in arr:
-        refused = text_error(data, GROUP_TEXT) or call_link_update_error(data, group_dict[data["id"]])
+        group = group_dict[data["id"]]
+        refused = group_move_error(data, group) or text_error(data, GROUP_TEXT) or call_link_update_error(data, group)
         if refused:
             return refused
     tickets = [apply_group_update(data, group_dict[data["id"]]) for data in arr]

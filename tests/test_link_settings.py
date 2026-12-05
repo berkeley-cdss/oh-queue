@@ -96,21 +96,6 @@ def test_a_ticket_moved_keeps_only_the_links_it_could_have_been_made_with(app, c
         assert (Ticket.query.one().call_url, Ticket.query.one().doc_url) == ("", "")
 
 
-def test_a_group_moved_in_person_loses_its_links(app, course):
-    set_config(course, party_enabled="true")
-    form = {"assignment_id": course["ids"]["assignment"], "location_id": course["ids"]["Zoom"],
-            "question": "q", "call-link": CALL, "doc-link": DOC}
-    api(course["student"], "create_group", form)
-    with app.app_context():
-        group_id = Group.query.one().id
-    api(course["student"], "update_group", {"id": group_id, "location_id": course["ids"]["Online"]})
-    with app.app_context():
-        assert (Group.query.one().call_url, Group.query.one().doc_url) == (CALL, DOC)
-    api(course["student"], "update_group", {"id": group_id, "location_id": course["ids"]["Cory"]})
-    with app.app_context():
-        assert (Group.query.one().call_url, Group.query.one().doc_url) == ("", "")
-
-
 def test_a_ticket_edited_where_it_is_keeps_its_links(app, course):
     set_config(course, students_set_online_link="true", students_set_online_doc="true")
     request_help(app, course, "Online")
