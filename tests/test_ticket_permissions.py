@@ -457,3 +457,52 @@ def test_help_all_commits_once_and_sends_each_ticket_with_its_helper(app, people
     assert [ticket["id"] for ticket in sent] == tickets
     assert all(ticket["helper"]["name"] == "TA Person" for ticket in sent)
     assert all(status_of(app, ticket) == TicketStatus.assigned for ticket in tickets)
+
+
+def test_help_all_wont_reopen_a_closed_ticket(app, people):
+    """A page that hasn't caught up may still list a ticket the student deleted."""
+    open_ticket, closed = ticket_of(people, "alice"), ticket_of(people, "dave")
+    api(people["dave"], "delete", [closed])
+
+    response = api(people["staff"], "assign", [open_ticket, closed])
+
+    assert "already been closed" in str(response["messages"])
+    assert status_of(app, open_ticket) == TicketStatus.pending
+    assert status_of(app, closed) == TicketStatus.deleted
+
+
+def test_continue_helping_wont_take_a_ticket_someone_else_took_over(app, people):
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "assign", [ticket])
+    api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+    other_ta = app.test_client()
+    log_in(other_ta, "ta2@example.edu", "Other TA", is_staff=True)
+    api(other_ta, "release_holds", {"ticket_ids": [ticket], "to_me": True})
+
+    response = api(people["staff"], "return_to", [ticket])
+
+    assert "no longer yours" in str(response["messages"])
+    with app.app_context():
+        held = db.session.get(Ticket, ticket)
+        assert held.status == TicketStatus.juggled
+        assert held.helper.name == "Other TA"
+
+
+def test_continue_helping_a_ticket_you_put_on_hold(app, people):
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "assign", [ticket])
+    api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+
+    assert api(people["staff"], "return_to", [ticket]) is None
+
+    with app.app_context():
+        helped = db.session.get(Ticket, ticket)
+        assert helped.status == TicketStatus.assigned
+        assert helped.helper.name == "TA Person"
+
+
+def test_revive_still_puts_a_closed_ticket_back_on_the_queue(app, people):
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "resolve", {"ticket_ids": [ticket]})
+    api(people["staff"], "unassign", [ticket])
+    assert status_of(app, ticket) == TicketStatus.pending
