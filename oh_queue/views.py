@@ -1356,10 +1356,7 @@ def load_ticket(ticket_id):
         return ticket_json(ticket)
 
 
-def apply_ticket_update(data, ticket=None):
-    if not ticket:
-        ticket_id = data["id"]
-        ticket = Ticket.query.filter_by(id=ticket_id, course=get_course()).one()
+def apply_ticket_update(data, ticket):
     if "description" in data:
         ticket.description = data["description"]
     if "location_id" in data:
@@ -1398,24 +1395,6 @@ def update_ticket(data, ticket):
     db.session.commit()
     emit_event(ticket, TicketEventType.update)
     return ticket_json(ticket)
-
-
-@api("update_tickets")
-@is_staff
-def update_tickets(arr):
-    ticket_ids = [data["id"] for data in arr]
-    tickets = Ticket.query.filter(
-        Ticket.id.in_(ticket_ids), Ticket.course == get_course()
-    ).all()
-    ticket_dict = {ticket.id: ticket for ticket in tickets}
-    for data in arr:
-        refused = text_error(data, TICKET_TEXT) or call_link_update_error(data, ticket_dict[data["id"]])
-        if refused:
-            return refused
-    for data in arr:
-        apply_ticket_update(data, ticket_dict[data["id"]])
-    db.session.commit()
-    return emit_state(["tickets"])
 
 
 @api("add_assignment")
@@ -2102,10 +2081,7 @@ def leave_group(group_id):
     return socket_redirect()
 
 
-def apply_group_update(data, group=None):
-    if not group:
-        group_id = data["id"]
-        group = Group.query.filter_by(id=group_id, course=get_course()).one()
+def apply_group_update(data, group):
     if "description" in data:
         group.description = data["description"]
     if "assignment_id" in data:
@@ -2159,27 +2135,6 @@ def update_group(data, group):
     if ticket:
         emit_event(ticket, TicketEventType.update)
     return group_json(group)
-
-
-@api("update_groups")
-@is_staff
-def update_groups(arr):
-    group_ids = [data["id"] for data in arr]
-    groups = Group.query.filter(
-        Group.id.in_(group_ids), Group.course == get_course()
-    ).all()
-    group_dict = {group.id: group for group in groups}
-    for data in arr:
-        refused = text_error(data, GROUP_TEXT) or call_link_update_error(data, group_dict[data["id"]])
-        if refused:
-            return refused
-    tickets = [apply_group_update(data, group_dict[data["id"]]) for data in arr]
-    db.session.commit()
-    # As update_group does, so each changed ticket's history shows it.
-    for ticket in tickets:
-        if ticket:
-            emit_event(ticket, TicketEventType.update)
-    return emit_state(["groups"])
 
 
 @api("create_group_ticket")

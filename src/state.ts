@@ -162,10 +162,6 @@ export function ticketTimeToReRequest(ticket: Ticket): string {
   return moment.utc(ticket.rerequest_threshold).fromNow();
 }
 
-export function isPending(ticket: Ticket): boolean {
-  return ticket.status === "pending";
-}
-
 export function isActive(ticket: Ticket): boolean {
   return ["pending", "assigned", "juggled", "rerequested"].includes(
     ticket.status,
@@ -442,7 +438,7 @@ export function isGroupMissing(state: State, id: number): boolean {
   return state.missingGroups.has(id);
 }
 
-export function groupIsActive(group: Group): boolean {
+function groupIsActive(group: Group): boolean {
   return group.group_status === "active";
 }
 

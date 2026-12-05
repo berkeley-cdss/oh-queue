@@ -103,7 +103,7 @@ export function ActivityLogLayout({ state }) {
   );
 }
 
-export function UserList({ users }) {
+function UserList({ users }) {
   const [page, setPage] = React.useState(0);
 
   return (

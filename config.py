@@ -91,8 +91,6 @@ else:
     )
 SQLALCHEMY_TRACK_MODIFICATIONS = False
 
-LOCAL_TIMEZONE = os.getenv("TIMEZONE", "US/Pacific")
-
 # As in seating and sections, development uses the fake Canvas
 # (oh_queue/fake_canvas.py) unless MOCK_CANVAS=false, so a fresh checkout can
 # sign in through /dev_login/ without Canvas credentials. Production always

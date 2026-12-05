@@ -43,7 +43,7 @@ export function AdminMagicWordForm({ config }) {
   );
 }
 
-export function InnerAdminMagicWordForm({
+function InnerAdminMagicWordForm({
   mode,
   data,
   onModeChange,

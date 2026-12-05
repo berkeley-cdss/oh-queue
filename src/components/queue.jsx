@@ -136,7 +136,7 @@ export let Queue = ({ state }) => {
   );
 };
 
-export let TicketList = ({ tickets, state, status }) => {
+let TicketList = ({ tickets, state, status }) => {
   let filteredTickets = applyFilter(state.filter, tickets);
   let items = filteredTickets.map((ticket) => (
     <Ticket key={ticket.id} state={state} ticket={ticket} />
