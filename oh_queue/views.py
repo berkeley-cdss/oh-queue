@@ -2164,8 +2164,9 @@ def group_move_error(data, group):
 def group_ticket_move_error(data, ticket):
     """The warning for an update that would move a group's ticket, or None. It
     stays at its group's location, which can't change either (group_move_error),
-    so the group's call link changes keep reaching it (linked_group_ticket)."""
-    if ticket.group and moves(data, ticket):
+    so the group's call link changes keep reaching it (linked_group_ticket).
+    One that older data left elsewhere can still move back to its group."""
+    if ticket.group and moves(data, ticket) and moves(data, ticket.group):
         return socket_error("A group's ticket stays at its group's location.", category="warning",
                             ticket_id=ticket.id)
     return None

@@ -760,3 +760,15 @@ def test_a_bulk_update_naming_an_unknown_item_gets_a_warning(app, queue, endpoin
     assert response["messages"][0]["text"] == f"Unknown {kind} (id: 999999)"
     with app.app_context():
         assert db.session.get(Group if kind == "group" else Ticket, item).question != "changed"
+
+
+def test_a_groups_ticket_left_elsewhere_can_move_back_to_its_group(app, queue, breakout_location):
+    ticket_id = group_ticket_id(app, queue)
+    with app.app_context():
+        home = db.session.get(Group, queue["group"]).location_id
+        db.session.get(Ticket, ticket_id).location_id = breakout_location
+        db.session.commit()
+    response = api(queue["staff"], "update_ticket", {"id": ticket_id, "location_id": home})
+    assert response["location_id"] == home
+    api(queue["bob"], "update_group", {"id": queue["group"], "call-link": "meet.google.com/back"})
+    assert call_url(app, ticket_id) == "https://meet.google.com/back"
