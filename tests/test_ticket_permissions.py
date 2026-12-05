@@ -159,6 +159,7 @@ def test_a_student_with_a_ticket_on_hold_cant_make_another(app, people, status):
         group_id = Group.query.one().id
     response = api(people["alice"], "create_group_ticket", {"id": group_id})
     assert response["messages"][0]["text"] == "You are already on the queue"
+    assert response["redirect"] == f"/tickets/{ticket}/"
     assert tickets_of(app, "alice@example.edu") == [ticket]
 
 
@@ -171,19 +172,25 @@ def test_a_student_whose_ticket_is_closed_can_ask_again(app, people, status):
     assert len(tickets_of(app, "alice@example.edu")) == 2
 
 
-def test_a_student_already_holding_two_tickets_is_pointed_to_the_first(app, people):
+def test_a_student_already_holding_two_tickets_is_pointed_to_the_oldest(app, people):
     """Students the old check let make a second ticket get a warning, not an error."""
-    first, _ = solo_ticket(app, people)
-    set_status(app, first, TicketStatus.juggled)
+    import datetime
+
+    newer, _ = solo_ticket(app, people)
+    set_status(app, newer, TicketStatus.juggled)
     with app.app_context():
-        old = db.session.get(Ticket, first)
-        second = Ticket(user_id=old.user_id, status=TicketStatus.pending, question="6", description="",
-                        assignment_id=old.assignment_id, location_id=old.location_id, course=old.course)
-        db.session.add(second)
+        held = db.session.get(Ticket, newer)
+        # Made earlier, though added later, so neither the id nor the order
+        # rows come back in picks it.
+        older = Ticket(user_id=held.user_id, status=TicketStatus.pending, question="6", description="",
+                       assignment_id=held.assignment_id, location_id=held.location_id, course=held.course,
+                       created=held.created - datetime.timedelta(minutes=5))
+        db.session.add(older)
         db.session.commit()
+        older = older.id
     response = api(people["alice"], "create", {**people["ids"], "question": "7", "description": ""})
     assert response["messages"][0]["text"] == "You are already on the queue"
-    assert response["redirect"] == f"/tickets/{first}/"
+    assert response["redirect"] == f"/tickets/{older}/"
 
 
 def test_another_groups_members_cant_change_a_ticket(app, people):
