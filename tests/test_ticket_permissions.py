@@ -732,6 +732,112 @@ def test_reassign_wont_reopen_a_closed_ticket(app, people):
     assert status_of(app, ticket) == TicketStatus.deleted
 
 
+@pytest.fixture()
+def lock_log(monkeypatch):
+    """What create and create_group_ticket lock, and when they look for a
+    ticket already on the queue, in order. SQLite has no row locks, so this
+    is what the tests can check of them."""
+    from oh_queue import views
+    from oh_queue.models import Ticket as TicketModel
+
+    log = []
+    lock_rows, for_user = views.lock_rows, TicketModel.for_user.__func__
+
+    def logged_lock(model, row_id):
+        log.append(model.__name__)
+        lock_rows(model, row_id)
+
+    def logged_for_user(cls, user):
+        log.append("for_user")
+        return for_user(cls, user)
+
+    monkeypatch.setattr(views, "lock_rows", logged_lock)
+    monkeypatch.setattr(TicketModel, "for_user", classmethod(logged_for_user))
+    return log
+
+
+def test_making_a_ticket_locks_the_student_before_checking_theyre_not_on_the_queue(app, people, lock_log):
+    """So a double submit can't add two tickets."""
+    ticket_of(people, "alice")
+    assert lock_log == ["User", "for_user"]
+
+
+def test_asking_for_a_group_ticket_locks_the_student_then_the_group_first(app, people, lock_log):
+    """So two members asking at once can't add two tickets for the group."""
+    ticket, _ = group_ticket(app, people)
+    assert lock_log[-3:] == ["User", "Group", "for_user"]
+    with app.app_context():
+        group = Group.query.one()
+        assert group.ticket_id == ticket
+        assert db.session.get(Ticket, ticket).status == TicketStatus.pending
+
+
+@pytest.fixture()
+def while_waiting_for_the_group(monkeypatch):
+    """Run a change, committed on a connection of its own, when
+    create_group_ticket locks the group: what another request finishing
+    while this one waited on the lock would leave. The group's ticket is
+    loaded into the session first, and held, as an earlier read in the
+    request might: the session only keeps objects something refers to."""
+    from oh_queue import views
+
+    changes, held = [], []
+    lock_rows = views.lock_rows
+
+    def lock_after_changes(model, row_id):
+        if model is Group:
+            held.append(db.session.get(Group, row_id).ticket)
+            with db.engine.connect() as connection:
+                for change in changes:
+                    connection.execute(change)
+                connection.commit()
+        lock_rows(model, row_id)
+
+    monkeypatch.setattr(views, "lock_rows", lock_after_changes)
+    return changes
+
+
+def test_a_group_closed_while_asking_for_its_ticket_gets_none(app, people, while_waiting_for_the_group):
+    from oh_queue.models import GroupStatus
+
+    api(people["bob"], "create_group", {**people["ids"], "question": "2"})
+    with app.app_context():
+        group_id = Group.query.one().id
+    while_waiting_for_the_group.append(
+        db.update(Group).where(Group.id == group_id).values(group_status=GroupStatus.resolved))
+
+    response = api(people["bob"], "create_group_ticket", {"id": group_id})
+
+    assert response["messages"][0]["text"] == "That group has closed."
+    assert tickets_of(app, "bob@example.edu") == []
+
+
+def test_a_group_ticket_resolved_while_asking_again_lets_the_group_ask(app, people, while_waiting_for_the_group):
+    ticket, _ = group_ticket(app, people)
+    with app.app_context():
+        group_id = Group.query.one().id
+    while_waiting_for_the_group.append(
+        db.update(Ticket).where(Ticket.id == ticket).values(status=TicketStatus.resolved))
+
+    response = api(people["carol"], "create_group_ticket", {"id": group_id})
+
+    assert response is None
+    with app.app_context():
+        new = db.session.get(Group, group_id).ticket
+        assert new.id != ticket and new.status == TicketStatus.pending
+
+
+def test_the_lock_leaves_rows_that_refer_to_the_locked_one_writable():
+    from sqlalchemy.dialects import postgresql
+
+    from oh_queue.models import User
+
+    from oh_queue.views import row_lock
+
+    compiled = str(row_lock(User, 1).compile(dialect=postgresql.dialect()))
+    assert compiled.endswith("FOR NO KEY UPDATE")
+
+
 def members_of(app, group_id):
     with app.app_context():
         return sorted(
