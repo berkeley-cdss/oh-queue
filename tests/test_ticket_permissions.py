@@ -630,3 +630,73 @@ def test_a_refused_continue_counts_every_ticket_chosen(app, people):
     response = api(people["staff"], "return_to", [back, taken])
 
     assert "None of them were changed" in str(response["messages"])
+
+
+def staff_id(app, email):
+    with app.app_context():
+        from oh_queue.models import User
+
+        return User.query.filter_by(email=email).one().id
+
+
+def test_reassign_takes_a_ticket_from_the_staff_member_helping_it(app, people):
+    """Reassign asks first, then takes the ticket, as Help won't."""
+    ticket = ticket_of(people, "alice")
+    other_ta = other_staff(app)
+    api(other_ta, "assign", [ticket])
+    other_id = staff_id(app, "ta2@example.edu")
+
+    assert "already been assigned" in str(api(people["staff"], "assign", [ticket])["messages"])
+    assert "already been assigned" in str(
+        api(people["staff"], "assign", {"ticket_ids": [ticket]})["messages"])
+    assert api(people["staff"], "assign", {"ticket_ids": [ticket], "take_over_from": other_id}) is None
+
+    with app.app_context():
+        helped = db.session.get(Ticket, ticket)
+        assert helped.status == TicketStatus.assigned
+        assert helped.helper.name == "TA Person"
+
+
+def test_reassign_wont_take_a_ticket_that_changed_hands(app, people):
+    """The page showed Other TA helping, but a third TA has it now."""
+    ticket = ticket_of(people, "alice")
+    api(other_staff(app), "assign", [ticket])
+    other_id = staff_id(app, "ta2@example.edu")
+    third_ta = app.test_client()
+    log_in(third_ta, "ta3@example.edu", "Third TA", is_staff=True)
+    api(third_ta, "assign", {"ticket_ids": [ticket], "take_over_from": other_id})
+
+    response = api(people["staff"], "assign", {"ticket_ids": [ticket], "take_over_from": other_id})
+
+    assert "changed hands" in str(response["messages"])
+    with app.app_context():
+        assert db.session.get(Ticket, ticket).helper.name == "Third TA"
+
+
+def test_reassign_wont_take_a_ticket_put_on_hold(app, people):
+    """Taking a hold is Take over, which asks first."""
+    ticket = ticket_of(people, "alice")
+    other_ta = other_staff(app)
+    api(other_ta, "assign", [ticket])
+    api(other_ta, "juggle", {"ticket_ids": [ticket]})
+
+    response = api(
+        people["staff"], "assign",
+        {"ticket_ids": [ticket], "take_over_from": staff_id(app, "ta2@example.edu")})
+
+    assert "gone on hold" in str(response["messages"])
+    with app.app_context():
+        held = db.session.get(Ticket, ticket)
+        assert held.status == TicketStatus.juggled
+        assert held.helper.name == "Other TA"
+
+
+def test_reassign_wont_reopen_a_closed_ticket(app, people):
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "assign", [ticket])
+    api(people["alice"], "delete", [ticket])
+    response = api(
+        people["staff"], "assign",
+        {"ticket_ids": [ticket], "take_over_from": staff_id(app, "ta@example.edu")})
+    assert "already been closed" in str(response["messages"])
+    assert status_of(app, ticket) == TicketStatus.deleted

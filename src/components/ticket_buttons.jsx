@@ -99,7 +99,16 @@ export class TicketButtons extends React.Component {
 
   reassign() {
     if (!confirm("Reassign this ticket?")) return;
-    app.makeRequest("assign", [this.props.ticket.id], true);
+    // Taking it from the staff member helping it, which Help would refuse.
+    // Naming them, so if it's changed hands since, no one else loses it.
+    app.makeRequest(
+      "assign",
+      {
+        ticket_ids: [this.props.ticket.id],
+        take_over_from: this.props.ticket.helper.id,
+      },
+      true,
+    );
   }
 
   next() {
