@@ -1375,10 +1375,7 @@ def load_ticket(ticket_id):
         return ticket_json(ticket)
 
 
-def apply_ticket_update(data, ticket=None):
-    if not ticket:
-        ticket_id = data["id"]
-        ticket = Ticket.query.filter_by(id=ticket_id, course=get_course()).one()
+def apply_ticket_update(data, ticket):
     if "description" in data:
         ticket.description = data["description"]
     if "location_id" in data:
@@ -1419,35 +1416,6 @@ def update_ticket(data, ticket):
     db.session.commit()
     emit_event(ticket, TicketEventType.update)
     return ticket_json(ticket)
-
-
-@api("update_tickets")
-@is_staff
-def update_tickets(arr):
-    ticket_ids = [as_id(data["id"]) for data in arr]
-    tickets = Ticket.query.filter(
-        Ticket.id.in_(ticket_ids), Ticket.course == get_course()
-    ).all()
-    ticket_dict = {ticket.id: ticket for ticket in tickets}
-    missing = missing_item_error(arr, ticket_dict, "ticket")
-    if missing:
-        return missing
-    for data in arr:
-        ticket = ticket_dict[as_id(data["id"])]
-        # As update_ticket does, so an unknown location gets a warning, not a 400.
-        refused = (
-            refused_location(data, ticket.location_id)
-            or group_ticket_move_error(data, ticket)
-            or assignment_error(data)
-            or text_error(data, TICKET_TEXT)
-            or call_link_update_error(data, ticket)
-        )
-        if refused:
-            return refused
-    for data in arr:
-        apply_ticket_update(data, ticket_dict[as_id(data["id"])])
-    db.session.commit()
-    return emit_state(["tickets"])
 
 
 @api("add_assignment")
@@ -2132,10 +2100,7 @@ def leave_group(group_id):
     return socket_redirect()
 
 
-def apply_group_update(data, group=None):
-    if not group:
-        group_id = data["id"]
-        group = Group.query.filter_by(id=group_id, course=get_course()).one()
+def apply_group_update(data, group):
     if "description" in data:
         group.description = data["description"]
     if "assignment_id" in data:
@@ -2206,15 +2171,6 @@ def assignment_error(data, **page):
     return None
 
 
-def missing_item_error(arr, found, kind):
-    """The warning for a bulk update naming a ticket or group (kind) the
-    course doesn't have, so it gets a message instead of a 500, or None."""
-    for data in arr:
-        if as_id(data["id"]) not in found:
-            return socket_error("Unknown {} (id: {})".format(kind, data["id"]), category="warning")
-    return None
-
-
 @api("update_group")
 @requires_group_access
 def update_group(data, group):
@@ -2232,36 +2188,6 @@ def update_group(data, group):
     if ticket:
         emit_event(ticket, TicketEventType.update)
     return group_json(group)
-
-
-@api("update_groups")
-@is_staff
-def update_groups(arr):
-    group_ids = [as_id(data["id"]) for data in arr]
-    groups = Group.query.filter(
-        Group.id.in_(group_ids), Group.course == get_course()
-    ).all()
-    group_dict = {group.id: group for group in groups}
-    missing = missing_item_error(arr, group_dict, "group")
-    if missing:
-        return missing
-    for data in arr:
-        group = group_dict[as_id(data["id"])]
-        refused = (
-            group_move_error(data, group)
-            or assignment_error(data)
-            or text_error(data, GROUP_TEXT)
-            or call_link_update_error(data, group)
-        )
-        if refused:
-            return refused
-    tickets = [apply_group_update(data, group_dict[as_id(data["id"])]) for data in arr]
-    db.session.commit()
-    # As update_group does, so each changed ticket's history shows it.
-    for ticket in tickets:
-        if ticket:
-            emit_event(ticket, TicketEventType.update)
-    return emit_state(["groups"])
 
 
 @api("create_group_ticket")

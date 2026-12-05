@@ -25,7 +25,7 @@ import {
 } from "../state";
 import { MAX_DESCRIPTION_LENGTH } from "../limits";
 
-export function TicketLayout({ loadTicket, state, socket }) {
+export function TicketLayout({ loadTicket, state }) {
   let id = +useParams().id;
   let ticket = getTicket(state, id);
 
@@ -160,7 +160,6 @@ export function TicketLayout({ loadTicket, state, socket }) {
               <ChatBox
                 key={id}
                 currentUser={state.currentUser}
-                socket={socket}
                 mode={group ? "group" : "ticket"}
                 messages={group ? group.messages : ticket.messages}
                 id={group ? group.id : id}

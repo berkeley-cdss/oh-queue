@@ -404,15 +404,6 @@ class Ticket(db.Model):
                 cls.status.in_([TicketStatus.pending, TicketStatus.assigned]),
             ).one_or_none()
 
-    @classmethod
-    def by_status(cls, status=None):
-        """Tickets in any of the states as status.
-        @param status: Iterable containing TicketStatus values
-        """
-        if status is None:
-            status = [TicketStatus.pending, TicketStatus.assigned]
-        return cls.query.filter(cls.status.in_(status)).order_by(cls.created).all()
-
 
 TicketEventType = enum.Enum(
     "TicketEventType",

@@ -27,10 +27,6 @@ def in_offering() -> bool:
     return "offering" in g
 
 
-def get_canvas_course_id() -> int:
-    return g.offering.canvas_id
-
-
 def get_course() -> str:
     """The key stored in each row's ``course`` column."""
     return g.offering.key

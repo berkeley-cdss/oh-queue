@@ -144,7 +144,7 @@ def run_server():
 
     DebugToolbarExtension(app)
 
-    host = app.config.get("HOST") or os.environ.get("HOST", "0.0.0.0")
+    host = app.config["HOST"]
     port = int(app.config.get("PORT") or os.environ.get("PORT", 3000))
 
     print(f"Starting development server on {host}:{port}...")

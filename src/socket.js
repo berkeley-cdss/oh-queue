@@ -1,4 +1,4 @@
-export function timeoutPromise(ms, promise) {
+function timeoutPromise(ms, promise) {
   return new Promise((resolve, reject) => {
     const timeoutId = setTimeout(() => {
       reject(new Error("promise timeout"));
@@ -16,7 +16,7 @@ export function timeoutPromise(ms, promise) {
   });
 }
 
-export async function post(endpoint, data, skipTimeout) {
+async function post(endpoint, data) {
   const promise = fetch(endpoint, {
     method: "POST",
     cache: "no-cache",
@@ -25,9 +25,6 @@ export async function post(endpoint, data, skipTimeout) {
     },
     body: JSON.stringify(data),
   });
-  if (skipTimeout) {
-    return promise;
-  }
   return timeoutPromise(10000, promise).then((resp) => {
     // Refused (no longer enrolled in the course), gone (the course was
     // hidden) or unavailable (the database doesn't match the migrations): if
@@ -92,10 +89,6 @@ export class Socket {
     for (const handler of this.handlers.get(event) || []) {
       handler(args);
     }
-  }
-
-  removeAllListeners(eventType) {
-    this.handlers.delete(eventType);
   }
 
   // Sends requests one at a time, in order. Returns a promise of whether this
