@@ -26,7 +26,7 @@
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.18.4",
     "remark-gfm": "^4.0.1",
-    "sweetalert2": "^11.26.25"
+    "sweetalert2": "^11.26.26"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
