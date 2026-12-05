@@ -1765,13 +1765,14 @@ def leave_current_groups():
             group_attendance_status=GroupAttendanceStatus.present,
         ).all()
 
-        if prev_attendance.group.ticket and (
-            not other_attendances
-            or prev_attendance.group.ticket.user_id == current_user.id
+        ticket = prev_attendance.group.ticket
+        if ticket and ticket.status in active_statuses and (
+            not other_attendances or ticket.user_id == current_user.id
         ):
-            # delete the ticket if the group is closed or the ticket creator leaves
-            prev_attendance.group.ticket.status = TicketStatus.deleted
-            emit_event(prev_attendance.group.ticket, TicketEventType.delete)
+            # Take the ticket off the queue if the group is closed or the
+            # ticket's creator leaves. A resolved ticket stays resolved.
+            ticket.status = TicketStatus.deleted
+            emit_event(ticket, TicketEventType.delete)
 
         if not other_attendances:
             prev_attendance.group.group_status = GroupStatus.resolved
@@ -2247,7 +2248,8 @@ def delete_group_worker(group, *, emit):
         attendance.group_attendance_status = GroupAttendanceStatus.gone
     if emit:
         emit_group_event(group, "group_closed")
-    if group.ticket:
+    # Only a ticket still on the queue: a resolved one stays resolved.
+    if group.ticket and group.ticket.status in active_statuses:
         group.ticket.status = TicketStatus.deleted
         if emit:
             emit_event(group.ticket, TicketEventType.delete)

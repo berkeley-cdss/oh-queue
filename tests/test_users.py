@@ -319,7 +319,11 @@ def test_new_groups_arent_closed_before_anyone_checks_in(app):
     assert group_status(app, group_id) == GroupStatus.active
 
 
-def test_abandoned_groups_tickets_are_deleted(app):
+@pytest.mark.parametrize("status, after", [
+    (TicketStatus.pending, TicketStatus.deleted),
+    (TicketStatus.resolved, TicketStatus.resolved),
+])
+def test_abandoned_groups_tickets_are_deleted_unless_resolved(app, status, after):
     student = app.test_client()
     log_in(student, "student@example.edu", is_staff=False)
     group_id = make_group(app, "cs61a", "student@example.edu")
@@ -328,7 +332,7 @@ def test_abandoned_groups_tickets_are_deleted(app):
         assignment = Assignment(name="Hog", visible=True, course="cs61a")
         db.session.add(assignment)
         db.session.flush()
-        ticket = Ticket(user=User.query.one(), status=TicketStatus.pending, question="1", description="",
+        ticket = Ticket(user=User.query.one(), status=status, question="1", description="",
                         assignment_id=assignment.id, location_id=group.location_id, course="cs61a")
         db.session.add(ticket)
         db.session.flush()
@@ -340,7 +344,7 @@ def test_abandoned_groups_tickets_are_deleted(app):
     app.test_client().post(COURSE + "/api/connect", json={})
     assert group_status(app, group_id) == GroupStatus.resolved
     with app.app_context():
-        assert db.session.get(Ticket, ticket_id).status == TicketStatus.deleted
+        assert db.session.get(Ticket, ticket_id).status == after
 
 
 def test_each_course_looks_for_abandoned_groups_every_few_minutes(app, monkeypatch):
