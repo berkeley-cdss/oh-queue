@@ -1215,7 +1215,14 @@ def resolve(data):
     return get_next_ticket(location)
 
 
-def staff_action_warning(text):
+def staff_action_warning(tickets, what):
+    """A warning that the action changed nothing because a ticket's state
+    (what, such as "has already been resolved") has changed since the page
+    loaded, saying so for several tickets, as from Help all."""
+    if len(tickets) > 1:
+        text = f"One of these tickets {what}, so none were changed."
+    else:
+        text = f"This ticket {what}."
     return {
         "messages": [{"category": "warning", "text": text, "ttl": 3000}],
         "redirect": "/",
@@ -1227,7 +1234,15 @@ def closed_ticket_error(tickets):
     or deleted, as from a page that hasn't caught up, or None. Staff bring
     a closed ticket back on purpose with Revive (unassign), not these."""
     if any(ticket.status not in active_statuses for ticket in tickets):
-        return staff_action_warning("This ticket has already been resolved or deleted.")
+        return staff_action_warning(tickets, "has already been resolved or deleted")
+    return None
+
+
+def taken_ticket_error(tickets):
+    """The warning for a ticket another staff member has taken since the
+    page loaded, or None."""
+    if any(t.status == TicketStatus.assigned and t.helper_id != current_user.id for t in tickets):
+        return staff_action_warning(tickets, "has already been assigned to another staff member")
     return None
 
 
@@ -1238,10 +1253,14 @@ def juggle(data):
     Gets ticket_ids and places them all on the juggle queue for the corresponding staff member
     """
     ticket_ids = data.get("ticket_ids")
-    tickets = get_tickets(ticket_ids)
-    refused = closed_ticket_error(tickets)
+    # Locked, so a resolve at the same moment can't land between the check and the change.
+    tickets = get_tickets(ticket_ids, True)
+    refused = closed_ticket_error(tickets) or taken_ticket_error(tickets)
     if refused:
         return refused
+    # Come Back Later is for the ticket you're helping.
+    if any(t.status != TicketStatus.assigned for t in tickets):
+        return staff_action_warning(tickets, "isn't assigned to you anymore")
     location = None
     for ticket in tickets:
         ticket.status = TicketStatus.juggled
@@ -1263,15 +1282,12 @@ def juggle(data):
 @is_staff
 def assign(ticket_ids):
     tickets = get_tickets(ticket_ids, True)
-    refused = closed_ticket_error(tickets)
+    # All of them first, so a refusal leaves every ticket as it was.
+    refused = closed_ticket_error(tickets) or taken_ticket_error(tickets)
     if refused:
         return refused
 
     for ticket in tickets:
-
-        if ticket.status == TicketStatus.assigned and ticket.helper_id != current_user.id:
-            return staff_action_warning("This ticket has already been assigned to another staff member.")
-
         ticket.status = TicketStatus.assigned
         ticket.helper_id = current_user.id
         emit_event(ticket, TicketEventType.assign)
@@ -1281,14 +1297,16 @@ def assign(ticket_ids):
 @api("return_to")
 @is_staff
 def return_to(ticket_ids):
-    """Continue helping with tickets on hold (juggled or rerequested)."""
+    """Continue helping with tickets you've put on hold (juggled or
+    rerequested), or already assigned to you again, as from a double click.
+    Another staff member's hold is taken over with Take over (release_holds),
+    which asks first."""
     tickets = get_tickets(ticket_ids, True)
-    refused = closed_ticket_error(tickets)
+    refused = closed_ticket_error(tickets) or taken_ticket_error(tickets)
     if refused:
         return refused
-    # Not one another staff member has taken since the page loaded.
-    if any(t.status == TicketStatus.assigned and t.helper_id != current_user.id for t in tickets):
-        return staff_action_warning("This ticket has already been assigned to another staff member.")
+    if any(t.status == TicketStatus.pending or t.helper_id != current_user.id for t in tickets):
+        return staff_action_warning(tickets, "isn't on hold for you anymore")
     for ticket in tickets:
         ticket.status = TicketStatus.assigned
 

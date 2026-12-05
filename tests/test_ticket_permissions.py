@@ -84,6 +84,7 @@ def act(app, people, action, client, ticket):
         set_status(app, ticket, before)
         response = api(client, "resolve", {"ticket_ids": [ticket]})
     elif action == "rerequest":
+        api(people["staff"], "assign", [ticket])
         api(people["staff"], "juggle", {"ticket_ids": [ticket]})
         before = TicketStatus.juggled
         response = api(client, "rerequest", {"ticket_ids": [ticket]})
@@ -169,7 +170,8 @@ def test_help_all_with_a_closed_ticket_among_them_changes_none(app, people):
     redirect = api(people["dave"], "create", {**people["ids"], "question": "3"})["redirect"]
     pending = int(redirect.strip("/").split("/")[-1])
     response = api(people["staff"], "assign", [pending, closed])
-    assert response["messages"][0]["text"] == "This ticket has already been resolved or deleted."
+    assert response["messages"][0]["text"] == (
+        "One of these tickets has already been resolved or deleted, so none were changed.")
     assert (status_of(app, pending), status_of(app, closed)) == (TicketStatus.pending, TicketStatus.resolved)
 
 
@@ -192,16 +194,69 @@ def test_continue_helping_a_held_ticket(app, people, status):
     assert status_of(app, ticket) == TicketStatus.assigned
 
 
-def test_continue_helping_doesnt_take_a_ticket_another_ta_has_taken(app, people):
-    other = app.test_client()
-    log_in(other, "ta2@example.edu", "Other TA", is_staff=True)
+@pytest.fixture()
+def other_ta(app):
+    client = app.test_client()
+    log_in(client, "ta2@example.edu", "Other TA", is_staff=True)
+    return client
+
+
+def held_ticket(app, people):
+    """Alice's ticket, which the TA helped and then put on hold."""
     ticket, _ = solo_ticket(app, people)
     api(people["staff"], "assign", [ticket])
     api(people["staff"], "juggle", {"ticket_ids": [ticket]})
-    api(other, "return_to", [ticket])
+    return ticket
+
+
+def test_continue_helping_doesnt_take_a_ticket_another_ta_has_taken(app, people, other_ta):
+    ticket = held_ticket(app, people)
+    # The other TA takes it over (asked first, on the page) and helps.
+    api(other_ta, "release_holds", {"ticket_ids": [ticket], "to_me": True})
+    api(other_ta, "return_to", [ticket])
     response = api(people["staff"], "return_to", [ticket])
     assert response["messages"][0]["text"] == "This ticket has already been assigned to another staff member."
     assert helper_of(app, ticket) == "ta2@example.edu"
+
+
+def test_continue_helping_is_only_for_your_own_hold(app, people, other_ta):
+    """Another TA takes a hold over with Take over, which asks first."""
+    ticket = held_ticket(app, people)
+    response = api(other_ta, "return_to", [ticket])
+    assert response["messages"][0]["text"] == "This ticket isn't on hold for you anymore."
+    assert (status_of(app, ticket), helper_of(app, ticket)) == (TicketStatus.juggled, "ta@example.edu")
+
+
+def test_continue_helping_a_ticket_put_back_on_the_queue_is_refused(app, people):
+    ticket = held_ticket(app, people)
+    api(people["staff"], "unassign", [ticket])
+    response = api(people["staff"], "return_to", [ticket])
+    assert response["messages"][0]["text"] == "This ticket isn't on hold for you anymore."
+    assert status_of(app, ticket) == TicketStatus.pending
+
+
+def test_come_back_later_is_only_for_the_ticket_youre_helping(app, people, other_ta):
+    ticket, _ = solo_ticket(app, people)
+    # Not one nobody is helping...
+    response = api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+    assert response["messages"][0]["text"] == "This ticket isn't assigned to you anymore."
+    assert status_of(app, ticket) == TicketStatus.pending
+    # ...or one another TA has taken.
+    api(other_ta, "assign", [ticket])
+    response = api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+    assert response["messages"][0]["text"] == "This ticket has already been assigned to another staff member."
+    assert (status_of(app, ticket), helper_of(app, ticket)) == (TicketStatus.assigned, "ta2@example.edu")
+
+
+def test_help_all_with_a_ticket_another_ta_has_taken_changes_none(app, people, other_ta):
+    first, _ = solo_ticket(app, people)
+    redirect = api(people["dave"], "create", {**people["ids"], "question": "3"})["redirect"]
+    taken = int(redirect.strip("/").split("/")[-1])
+    api(other_ta, "assign", [taken])
+    response = api(people["staff"], "assign", [first, taken])
+    assert response["messages"][0]["text"] == (
+        "One of these tickets has already been assigned to another staff member, so none were changed.")
+    assert (status_of(app, first), helper_of(app, taken)) == (TicketStatus.pending, "ta2@example.edu")
 
 
 def test_another_groups_members_cant_change_a_ticket(app, people):
@@ -261,6 +316,7 @@ def test_rerequesting_takes_a_juggled_ticket_past_its_wait(app, people):
     ticket, _ = solo_ticket(app, people)
     assert refused(api(people["alice"], "rerequest", {"ticket_ids": [ticket]}))
     api(people["staff"], "update_config", {"key": "juggling_delay", "value": "60"})
+    api(people["staff"], "assign", [ticket])
     api(people["staff"], "juggle", {"ticket_ids": [ticket]})
     assert refused(api(people["alice"], "rerequest", {"ticket_ids": [ticket]}))
     assert status_of(app, ticket) == TicketStatus.juggled
