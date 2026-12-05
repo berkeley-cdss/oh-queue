@@ -84,6 +84,7 @@ def act(app, people, action, client, ticket):
         set_status(app, ticket, before)
         response = api(client, "resolve", {"ticket_ids": [ticket]})
     elif action == "rerequest":
+        api(people["staff"], "assign", [ticket])
         api(people["staff"], "juggle", {"ticket_ids": [ticket]})
         before = TicketStatus.juggled
         response = api(client, "rerequest", {"ticket_ids": [ticket]})
@@ -325,6 +326,7 @@ def test_rerequesting_takes_a_juggled_ticket_past_its_wait(app, people):
     ticket, _ = solo_ticket(app, people)
     assert refused(api(people["alice"], "rerequest", {"ticket_ids": [ticket]}))
     api(people["staff"], "update_config", {"key": "juggling_delay", "value": "60"})
+    api(people["staff"], "assign", [ticket])
     api(people["staff"], "juggle", {"ticket_ids": [ticket]})
     assert refused(api(people["alice"], "rerequest", {"ticket_ids": [ticket]}))
     assert status_of(app, ticket) == TicketStatus.juggled
@@ -431,3 +433,300 @@ def test_a_users_tickets_find_their_resolvers_in_one_query(app, people):
     resolvers = {t["id"]: t["resolver"]["name"] for t in result["tickets"]}
     assert resolvers == {tickets[0]: "Alice Student", tickets[1]: "TA Person", tickets[2]: "Alice Student"}
     assert sum("ticket_event" in statement for statement in statements) == 1
+
+
+def ticket_of(people, student):
+    """A ticket of the student's own: each student can have only one."""
+    redirect = api(people[student], "create", {**people["ids"], "question": "1", "description": "bug"})["redirect"]
+    return int(redirect.strip("/").split("/")[-1])
+
+
+def test_help_all_refused_partway_assigns_none_of_the_tickets(app, people):
+    """Help all checks every ticket before taking any, so one already taken by
+    another TA leaves the others on the queue."""
+    first, second = ticket_of(people, "alice"), ticket_of(people, "dave")
+    other_ta = app.test_client()
+    log_in(other_ta, "ta2@example.edu", "Other TA", is_staff=True)
+    api(other_ta, "assign", [second])
+
+    response = api(people["staff"], "assign", [first, second])
+
+    assert "already been assigned" in str(response["messages"])
+    assert status_of(app, first) == TicketStatus.pending
+    with app.app_context():
+        assert db.session.get(Ticket, second).helper.name == "Other TA"
+
+
+def test_help_all_commits_once_and_sends_each_ticket_with_its_helper(app, people):
+    """One transaction, so the tickets stay locked until all are taken; the
+    events still show each ticket as the database has it."""
+    from sqlalchemy import event
+
+    alone = ticket_of(people, "bob")
+    tickets = [ticket_of(people, student) for student in ("alice", "carol", "dave")]
+    commits = []
+
+    def record(conn):
+        commits.append(conn)
+
+    def help_all(ticket_ids):
+        commits.clear()
+        body = people["staff"].post(f"{COURSE}/api/assign", json=ticket_ids).get_json()
+        return body, len(commits)
+
+    with app.app_context():
+        engine = db.engine
+    event.listen(engine, "commit", record)
+    try:
+        _, commits_for_one = help_all([alone])
+        api(people["staff"], "resolve", {"ticket_ids": [alone]})
+        body, commits_for_three = help_all(tickets)
+    finally:
+        event.remove(engine, "commit", record)
+    # The request's own bookkeeping may commit too, but no more for more tickets.
+    assert commits_for_three == commits_for_one
+    sent = [payload["ticket"] for kind, payload in body["updates"] if kind == "event"]
+    assert [ticket["id"] for ticket in sent] == tickets
+    assert all(ticket["helper"]["name"] == "TA Person" for ticket in sent)
+    assert all(status_of(app, ticket) == TicketStatus.assigned for ticket in tickets)
+
+
+def test_help_all_wont_reopen_a_closed_ticket(app, people):
+    """A page that hasn't caught up may still list a ticket the student deleted."""
+    open_ticket, closed = ticket_of(people, "alice"), ticket_of(people, "dave")
+    api(people["dave"], "delete", [closed])
+
+    response = api(people["staff"], "assign", [open_ticket, closed])
+
+    assert "already been closed" in str(response["messages"])
+    assert status_of(app, open_ticket) == TicketStatus.pending
+    assert status_of(app, closed) == TicketStatus.deleted
+
+
+def test_continue_helping_wont_take_a_ticket_someone_else_took_over(app, people):
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "assign", [ticket])
+    api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+    other_ta = app.test_client()
+    log_in(other_ta, "ta2@example.edu", "Other TA", is_staff=True)
+    api(other_ta, "release_holds", {"ticket_ids": [ticket], "to_me": True})
+
+    response = api(people["staff"], "return_to", [ticket])
+
+    assert "no longer yours" in str(response["messages"])
+    with app.app_context():
+        held = db.session.get(Ticket, ticket)
+        assert held.status == TicketStatus.juggled
+        assert held.helper.name == "Other TA"
+
+
+def test_continue_helping_a_ticket_you_put_on_hold(app, people):
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "assign", [ticket])
+    api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+
+    assert api(people["staff"], "return_to", [ticket]) is None
+
+    with app.app_context():
+        helped = db.session.get(Ticket, ticket)
+        assert helped.status == TicketStatus.assigned
+        assert helped.helper.name == "TA Person"
+
+
+def test_revive_still_puts_a_closed_ticket_back_on_the_queue(app, people):
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "resolve", {"ticket_ids": [ticket]})
+    api(people["staff"], "unassign", [ticket])
+    assert status_of(app, ticket) == TicketStatus.pending
+
+
+def other_staff(app):
+    client = app.test_client()
+    log_in(client, "ta2@example.edu", "Other TA", is_staff=True)
+    return client
+
+
+def test_help_wont_take_a_ticket_another_staff_member_has_on_hold(app, people):
+    """Taking over someone's hold is Take over, which asks first."""
+    ticket = ticket_of(people, "alice")
+    other_ta = other_staff(app)
+    api(other_ta, "assign", [ticket])
+    api(other_ta, "juggle", {"ticket_ids": [ticket]})
+
+    response = api(people["staff"], "assign", [ticket])
+
+    assert "already been assigned" in str(response["messages"])
+    with app.app_context():
+        held = db.session.get(Ticket, ticket)
+        assert held.status == TicketStatus.juggled
+        assert held.helper.name == "Other TA"
+
+
+def test_come_back_later_wont_reopen_a_closed_ticket(app, people):
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "assign", [ticket])
+    api(people["alice"], "resolve", {"ticket_ids": [ticket]})
+
+    response = api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+
+    assert "no longer yours" in str(response["messages"])
+    assert status_of(app, ticket) == TicketStatus.resolved
+
+
+def test_come_back_later_wont_hold_a_ticket_someone_else_took(app, people):
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "assign", [ticket])
+    other_staff(app)
+    # Another TA took it while this TA's page still showed it as theirs.
+    with app.app_context():
+        from oh_queue.models import User
+
+        other_ta = User.query.filter_by(email="ta2@example.edu").one()
+        db.session.get(Ticket, ticket).helper_id = other_ta.id
+        db.session.commit()
+
+    response = api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+
+    assert "no longer yours" in str(response["messages"])
+    assert status_of(app, ticket) == TicketStatus.assigned
+
+
+def test_continue_helping_twice_records_it_once(app, people):
+    from oh_queue.models import TicketEvent, TicketEventType
+
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "assign", [ticket])
+    api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+
+    assert api(people["staff"], "return_to", [ticket]) is None
+    assert api(people["staff"], "return_to", [ticket]) is None
+
+    with app.app_context():
+        assert TicketEvent.query.filter_by(
+            ticket_id=ticket, event_type=TicketEventType.return_to).count() == 1
+
+
+def test_come_back_later_twice_wont_undo_a_rerequest(app, people):
+    """A second Come back later skips the ticket already on hold, and refuses
+    once the student has asked for help again."""
+    from oh_queue.models import TicketEvent, TicketEventType
+
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "assign", [ticket])
+    api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+    api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+    with app.app_context():
+        assert TicketEvent.query.filter_by(
+            ticket_id=ticket, event_type=TicketEventType.juggle).count() == 1
+
+    api(people["alice"], "rerequest", {"ticket_ids": [ticket]})
+    response = api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+
+    assert "asked for help again" in str(response["messages"])
+    assert status_of(app, ticket) == TicketStatus.rerequested
+
+
+def test_come_back_later_wont_hold_a_ticket_nobody_has(app, people):
+    """As when another TA requeued it while this TA's page still showed it."""
+    ticket = ticket_of(people, "alice")
+    response = api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+    assert "no longer yours" in str(response["messages"])
+    assert status_of(app, ticket) == TicketStatus.pending
+
+
+def test_help_twice_records_it_once(app, people):
+    from oh_queue.models import TicketEvent, TicketEventType
+
+    ticket = ticket_of(people, "alice")
+    assert api(people["staff"], "assign", [ticket]) is None
+    assert api(people["staff"], "assign", [ticket]) is None
+    with app.app_context():
+        assert TicketEvent.query.filter_by(
+            ticket_id=ticket, event_type=TicketEventType.assign).count() == 1
+
+
+def test_a_refused_continue_counts_every_ticket_chosen(app, people):
+    """The several-ticket wording, though one was skipped as already back."""
+    back, taken = ticket_of(people, "alice"), ticket_of(people, "dave")
+    api(people["staff"], "assign", [back, taken])
+    api(people["staff"], "juggle", {"ticket_ids": [taken]})
+    other_staff(app)
+    with app.app_context():
+        from oh_queue.models import User
+
+        db.session.get(Ticket, taken).helper_id = User.query.filter_by(email="ta2@example.edu").one().id
+        db.session.commit()
+
+    response = api(people["staff"], "return_to", [back, taken])
+
+    assert "None of them were changed" in str(response["messages"])
+
+
+def staff_id(app, email):
+    with app.app_context():
+        from oh_queue.models import User
+
+        return User.query.filter_by(email=email).one().id
+
+
+def test_reassign_takes_a_ticket_from_the_staff_member_helping_it(app, people):
+    """Reassign asks first, then takes the ticket, as Help won't."""
+    ticket = ticket_of(people, "alice")
+    other_ta = other_staff(app)
+    api(other_ta, "assign", [ticket])
+    other_id = staff_id(app, "ta2@example.edu")
+
+    assert "already been assigned" in str(api(people["staff"], "assign", [ticket])["messages"])
+    assert "already been assigned" in str(
+        api(people["staff"], "assign", {"ticket_ids": [ticket]})["messages"])
+    assert api(people["staff"], "assign", {"ticket_ids": [ticket], "take_over_from": other_id}) is None
+
+    with app.app_context():
+        helped = db.session.get(Ticket, ticket)
+        assert helped.status == TicketStatus.assigned
+        assert helped.helper.name == "TA Person"
+
+
+def test_reassign_wont_take_a_ticket_that_changed_hands(app, people):
+    """The page showed Other TA helping, but a third TA has it now."""
+    ticket = ticket_of(people, "alice")
+    api(other_staff(app), "assign", [ticket])
+    other_id = staff_id(app, "ta2@example.edu")
+    third_ta = app.test_client()
+    log_in(third_ta, "ta3@example.edu", "Third TA", is_staff=True)
+    api(third_ta, "assign", {"ticket_ids": [ticket], "take_over_from": other_id})
+
+    response = api(people["staff"], "assign", {"ticket_ids": [ticket], "take_over_from": other_id})
+
+    assert "changed hands" in str(response["messages"])
+    with app.app_context():
+        assert db.session.get(Ticket, ticket).helper.name == "Third TA"
+
+
+def test_reassign_wont_take_a_ticket_put_on_hold(app, people):
+    """Taking a hold is Take over, which asks first."""
+    ticket = ticket_of(people, "alice")
+    other_ta = other_staff(app)
+    api(other_ta, "assign", [ticket])
+    api(other_ta, "juggle", {"ticket_ids": [ticket]})
+
+    response = api(
+        people["staff"], "assign",
+        {"ticket_ids": [ticket], "take_over_from": staff_id(app, "ta2@example.edu")})
+
+    assert "gone on hold" in str(response["messages"])
+    with app.app_context():
+        held = db.session.get(Ticket, ticket)
+        assert held.status == TicketStatus.juggled
+        assert held.helper.name == "Other TA"
+
+
+def test_reassign_wont_reopen_a_closed_ticket(app, people):
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "assign", [ticket])
+    api(people["alice"], "delete", [ticket])
+    response = api(
+        people["staff"], "assign",
+        {"ticket_ids": [ticket], "take_over_from": staff_id(app, "ta@example.edu")})
+    assert "already been closed" in str(response["messages"])
+    assert status_of(app, ticket) == TicketStatus.deleted
