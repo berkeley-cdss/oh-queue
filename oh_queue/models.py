@@ -395,14 +395,18 @@ class Ticket(db.Model):
 
     @classmethod
     def for_user(cls, user):
+        """The user's ticket still on the queue in this course: pending,
+        assigned, juggled or rerequested, as the page counts it."""
         if user and user.is_authenticated:
             from oh_queue.offering import get_course
 
+            # The oldest, since one only counting pending and assigned tickets
+            # let a student with a juggled or rerequested ticket make another.
             return cls.query.filter(
                 cls.user_id == user.id,
                 cls.course == get_course(),
-                cls.status.in_([TicketStatus.pending, TicketStatus.assigned]),
-            ).one_or_none()
+                cls.status.in_(active_statuses),
+            ).order_by(cls.created, cls.id).first()
 
     @classmethod
     def by_status(cls, status=None):
