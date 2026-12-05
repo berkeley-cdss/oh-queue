@@ -1111,15 +1111,17 @@ def create(form):
 
 
 def get_tickets(ticket_ids, lock=False):
+    # In order of id, locked or not: a bulk action holds each ticket's row
+    # lock from its first change until its one commit, so two on the same
+    # tickets must take them in the same order rather than each waiting on
+    # the other.
     query = Ticket.query.filter(
         Ticket.id.in_(ticket_ids), Ticket.course == get_course()
-    )
+    ).order_by(Ticket.id)
     if lock:
         # Only the tickets: Postgres can't lock the chat messages that are
         # outer-joined onto them.
-        # In order of id, so two bulk actions on the same tickets lock them in
-        # the same order rather than each waiting on the other.
-        query = query.with_for_update(of=Ticket).order_by(Ticket.id).populate_existing()
+        query = query.with_for_update(of=Ticket).populate_existing()
     return query.all()
 
 
@@ -1261,7 +1263,12 @@ def assign(ticket_ids):
         return {
             "messages": [{
                 "category": "warning",
-                "text": "This ticket has already been assigned to another staff member.",
+                "text": (
+                    "This ticket has already been assigned to another staff member."
+                    if len(tickets) == 1
+                    else "One of these tickets has already been assigned to another staff "
+                    "member, so none of them were assigned."
+                ),
                 "ttl": 3000,
             }],
             "redirect": "/",
