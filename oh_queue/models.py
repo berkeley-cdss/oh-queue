@@ -396,15 +396,28 @@ class Ticket(db.Model):
     @classmethod
     def for_user(cls, user):
         """The user's ticket still on the queue in this course: pending,
-        assigned, juggled or rerequested, as the page counts it."""
+        assigned, juggled or rerequested, as the page counts it. A group's
+        ticket is every member's, as owns_ticket says, so it's theirs too."""
         if user and user.is_authenticated:
             from oh_queue.offering import get_course
 
+            course = get_course()
+            # The tickets of the groups the user is in now.
+            their_groups_tickets = (
+                db.select(Group.ticket_id)
+                .join(GroupAttendance, GroupAttendance.group_id == Group.id)
+                .where(
+                    GroupAttendance.user_id == user.id,
+                    GroupAttendance.group_attendance_status == GroupAttendanceStatus.present,
+                    Group.course == course,
+                    Group.ticket_id.is_not(None),
+                )
+            )
             # The oldest, since one only counting pending and assigned tickets
             # let a student with a juggled or rerequested ticket make another.
             return cls.query.filter(
-                cls.user_id == user.id,
-                cls.course == get_course(),
+                db.or_(cls.user_id == user.id, cls.id.in_(their_groups_tickets)),
+                cls.course == course,
                 cls.status.in_(active_statuses),
             ).order_by(cls.created, cls.id).first()
 
