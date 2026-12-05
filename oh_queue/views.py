@@ -1126,6 +1126,12 @@ def get_tickets(ticket_ids):
     )
 
 
+def someone_elses(ticket):
+    """Whether another staff member is helping the ticket or holding it for
+    later: juggled or rerequested tickets keep their helper."""
+    return ticket.helper_id is not None and ticket.helper_id != current_user.id
+
+
 def refused_tickets(tickets, one, many):
     """A refusal of a staff action on these tickets, none of which it changed:
     ``one`` says why for a single ticket, ``many`` for several."""
@@ -1248,6 +1254,15 @@ def juggle(data):
     """
     ticket_ids = data.get("ticket_ids")
     tickets = get_tickets(ticket_ids)
+    # From a page that hasn't caught up: putting a closed ticket on hold would
+    # bring it back, and one someone else has taken is theirs to hold.
+    if any(ticket.status not in active_statuses or someone_elses(ticket) for ticket in tickets):
+        return refused_tickets(
+            tickets,
+            "This ticket is no longer yours to put on hold: someone else has it, or it was closed.",
+            "One of these tickets is no longer yours to put on hold: someone else has it, or it "
+            "was closed. None of them were changed.",
+        )
     location = None
     for ticket in tickets:
         ticket.status = TicketStatus.juggled
@@ -1270,16 +1285,6 @@ def juggle(data):
 def assign(ticket_ids):
     tickets = get_tickets(ticket_ids)
     # All of them first, so a refusal leaves every ticket as it was.
-    if any(
-        ticket.status == TicketStatus.assigned and ticket.helper_id != current_user.id
-        for ticket in tickets
-    ):
-        return refused_tickets(
-            tickets,
-            "This ticket has already been assigned to another staff member.",
-            "One of these tickets has already been assigned to another staff member, "
-            "so none of them were assigned.",
-        )
     # A page that hasn't caught up yet may still list a ticket the student
     # deleted or someone resolved: helping it would put it back on the queue.
     if any(ticket.status not in active_statuses for ticket in tickets):
@@ -1287,6 +1292,15 @@ def assign(ticket_ids):
             tickets,
             "This ticket has already been closed.",
             "One of these tickets has already been closed, so none of them were assigned.",
+        )
+    # Including one another staff member has on hold: taking that over is
+    # Take over (release_holds), which asks first.
+    if any(someone_elses(ticket) for ticket in tickets):
+        return refused_tickets(
+            tickets,
+            "This ticket has already been assigned to another staff member.",
+            "One of these tickets has already been assigned to another staff member, "
+            "so none of them were assigned.",
         )
     for ticket in tickets:
         ticket.status = TicketStatus.assigned
@@ -1300,9 +1314,16 @@ def assign(ticket_ids):
 def return_to(ticket_ids):
     """Continue helping tickets the current user put on hold. Taking over
     someone else's is release_holds, which asks first."""
-    tickets = get_tickets(ticket_ids)
+    # One already back with them, as after a double click, is left as it is
+    # rather than given a second return_to in its history.
+    tickets = [
+        ticket
+        for ticket in get_tickets(ticket_ids)
+        if not (ticket.status == TicketStatus.assigned and ticket.helper_id == current_user.id)
+    ]
     if any(
-        ticket.helper_id != current_user.id or ticket.status not in active_statuses
+        ticket.helper_id != current_user.id
+        or ticket.status not in (TicketStatus.juggled, TicketStatus.rerequested)
         for ticket in tickets
     ):
         return refused_tickets(
