@@ -249,7 +249,10 @@ export function getTicket(state: State, id: number): Ticket | undefined {
 
 export function setTicket(state: State, ticket: Ticket): void {
   if (ticketIsMine(state, ticket, true)) {
-    const oldTicket = getMyTicket(state);
+    // This ticket as the page last had it: not getMyTicket, which is only a
+    // ticket the person made themselves, so a group's other members would
+    // never be told, and which may be another of their tickets.
+    const oldTicket = getTicket(state, ticket.id);
     if (oldTicket) {
       if (oldTicket.status === "pending" && ticket.status === "assigned") {
         const location = ticketLocation(state, ticket);

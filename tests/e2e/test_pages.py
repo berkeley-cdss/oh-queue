@@ -123,6 +123,52 @@ def test_request_and_resolve_ticket(site, app):
     assert site.console_errors() == []
 
 
+def test_group_member_is_told_their_name_is_called(site, app):
+    """A group's member who didn't make the group's ticket is told, too, when staff
+    start helping it."""
+    site.log_in(STAFF)
+    site.visit(COURSE + "/")
+    site.log_in(STUDENT)
+    site.visit(COURSE + "/")
+    with app.app_context():
+        ConfigEntry.query.filter_by(course="cs61a", key="party_enabled").one().value = "true"
+        maker = student_in_cs61a("maker@example.edu", "Ticket Maker")
+        member = User.query.filter_by(email=STUDENT.email).one()
+        ticket = Ticket(user=maker, status=TicketStatus.pending, question="3", description="",
+                        assignment_id=1, location_id=1, course="cs61a")
+        db.session.add_all([maker, ticket])
+        db.session.flush()
+        group = Group(question="3", description="", assignment_id=1, location_id=1, course="cs61a",
+                      group_status=GroupStatus.active, ticket_id=ticket.id)
+        db.session.add(group)
+        db.session.flush()
+        db.session.add_all([
+            GroupAttendance(group_id=group.id, user_id=user.id, course="cs61a",
+                            group_attendance_status=GroupAttendanceStatus.present)
+            for user in (maker, member)
+        ])
+        db.session.commit()
+        ticket_id = ticket.id
+    # The page is in the background, and records the notifications it shows.
+    site.scripts.append(site.add_script("""(() => {
+        window.notifications = [];
+        window.Notification = function (title) { window.notifications.push(title); };
+        window.Notification.permission = "granted";
+        document.hasFocus = () => false;
+    })();"""))
+    site.visit(COURSE + "/party")
+    site.settle()
+    with app.app_context():
+        ticket = db.session.get(Ticket, ticket_id)
+        ticket.status = TicketStatus.assigned
+        ticket.helper = User.query.filter_by(email=STAFF.email).one()
+        db.session.commit()
+    # the page polls every ten seconds
+    site.wait(lambda: site.driver.execute_script("return window.notifications").count(
+        "Your name is being called") == 1, timeout=25)
+    assert site.console_errors() == []
+
+
 def config_value(app, key):
     with app.app_context():
         return ConfigEntry.query.filter_by(course="cs61a", key=key).one().value
