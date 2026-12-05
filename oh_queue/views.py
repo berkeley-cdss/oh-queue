@@ -1110,19 +1110,39 @@ def create(form):
     return socket_redirect(ticket_id=ticket.id)
 
 
-def get_tickets(ticket_ids, lock=False):
-    # In order of id, locked or not: a bulk action holds each ticket's row
-    # lock from its first change until its one commit, so two on the same
-    # tickets must take them in the same order rather than each waiting on
-    # the other.
-    query = Ticket.query.filter(
-        Ticket.id.in_(ticket_ids), Ticket.course == get_course()
-    ).order_by(Ticket.id)
-    if lock:
-        # Only the tickets: Postgres can't lock the chat messages that are
-        # outer-joined onto them.
-        query = query.with_for_update(of=Ticket).populate_existing()
-    return query.all()
+def get_tickets(ticket_ids):
+    """The tickets, locked until the request commits, so what an action checks
+    and decides from them is still true when it writes: no one else can take,
+    hold or close one in between. In order of id, so two actions on the same
+    tickets take them in the same order rather than each waiting on the other.
+    Only the tickets: Postgres can't lock the chat messages that are
+    outer-joined onto them."""
+    return (
+        Ticket.query.filter(Ticket.id.in_(ticket_ids), Ticket.course == get_course())
+        .order_by(Ticket.id)
+        .with_for_update(of=Ticket)
+        .populate_existing()
+        .all()
+    )
+
+
+def someone_elses(ticket):
+    """Whether another staff member is helping the ticket or holding it for
+    later: juggled or rerequested tickets keep their helper."""
+    return ticket.helper_id is not None and ticket.helper_id != current_user.id
+
+
+def refused_tickets(tickets, one, many):
+    """A refusal of a staff action on these tickets, none of which it changed:
+    ``one`` says why for a single ticket, ``many`` for several."""
+    return {
+        "messages": [{
+            "category": "warning",
+            "text": one if len(tickets) == 1 else many,
+            "ttl": 3000,
+        }],
+        "redirect": "/",
+    }
 
 
 def get_next_ticket(location=None):
@@ -1233,7 +1253,27 @@ def juggle(data):
     Gets ticket_ids and places them all on the juggle queue for the corresponding staff member
     """
     ticket_ids = data.get("ticket_ids")
-    tickets = get_tickets(ticket_ids)
+    requested = get_tickets(ticket_ids)
+    # One they already put on hold, as after a double click, is left as it is.
+    tickets = [
+        ticket
+        for ticket in requested
+        if not (ticket.status == TicketStatus.juggled and ticket.helper_id == current_user.id)
+    ]
+    # Only tickets they're helping. From a page that hasn't caught up, anything
+    # else would bring back a closed ticket, hold one someone else has or nobody
+    # has, or undo the student asking for help again.
+    if any(
+        ticket.status != TicketStatus.assigned or ticket.helper_id != current_user.id
+        for ticket in tickets
+    ):
+        return refused_tickets(
+            requested,
+            "This ticket is no longer yours to put on hold: it was closed, someone else has it, "
+            "or the student asked for help again.",
+            "One of these tickets is no longer yours to put on hold: it was closed, someone else "
+            "has it, or the student asked for help again. None of them were changed.",
+        )
     location = None
     for ticket in tickets:
         ticket.status = TicketStatus.juggled
@@ -1254,26 +1294,29 @@ def juggle(data):
 @api("assign")
 @is_staff
 def assign(ticket_ids):
-    tickets = get_tickets(ticket_ids, True)
+    tickets = get_tickets(ticket_ids)
     # All of them first, so a refusal leaves every ticket as it was.
-    if any(
-        ticket.status == TicketStatus.assigned and ticket.helper_id != current_user.id
-        for ticket in tickets
-    ):
-        return {
-            "messages": [{
-                "category": "warning",
-                "text": (
-                    "This ticket has already been assigned to another staff member."
-                    if len(tickets) == 1
-                    else "One of these tickets has already been assigned to another staff "
-                    "member, so none of them were assigned."
-                ),
-                "ttl": 3000,
-            }],
-            "redirect": "/",
-        }
+    # A page that hasn't caught up yet may still list a ticket the student
+    # deleted or someone resolved: helping it would put it back on the queue.
+    if any(ticket.status not in active_statuses for ticket in tickets):
+        return refused_tickets(
+            tickets,
+            "This ticket has already been closed.",
+            "One of these tickets has already been closed, so none of them were assigned.",
+        )
+    # Including one another staff member has on hold: taking that over is
+    # Take over (release_holds), which asks first.
+    if any(someone_elses(ticket) for ticket in tickets):
+        return refused_tickets(
+            tickets,
+            "This ticket has already been assigned to another staff member.",
+            "One of these tickets has already been assigned to another staff member, "
+            "so none of them were assigned.",
+        )
     for ticket in tickets:
+        # Already theirs, as after a double click: no second assign in its history.
+        if ticket.status == TicketStatus.assigned and ticket.helper_id == current_user.id:
+            continue
         ticket.status = TicketStatus.assigned
         ticket.helper_id = current_user.id
         emit_event(ticket, TicketEventType.assign)
@@ -1283,11 +1326,29 @@ def assign(ticket_ids):
 @api("return_to")
 @is_staff
 def return_to(ticket_ids):
-    tickets = get_tickets(ticket_ids, True)
+    """Continue helping tickets the current user put on hold. Taking over
+    someone else's is release_holds, which asks first."""
+    # One already back with them, as after a double click, is left as it is
+    # rather than given a second return_to in its history.
+    requested = get_tickets(ticket_ids)
+    tickets = [
+        ticket
+        for ticket in requested
+        if not (ticket.status == TicketStatus.assigned and ticket.helper_id == current_user.id)
+    ]
+    if any(
+        ticket.helper_id != current_user.id
+        or ticket.status not in (TicketStatus.juggled, TicketStatus.rerequested)
+        for ticket in tickets
+    ):
+        return refused_tickets(
+            requested,
+            "This ticket is no longer yours to continue: someone else has it, or it was closed.",
+            "One of these tickets is no longer yours to continue: someone else has it, or it "
+            "was closed. None of them were changed.",
+        )
     for ticket in tickets:
         ticket.status = TicketStatus.assigned
-
-        ticket.helper_id = current_user.id
         emit_event(ticket, TicketEventType.return_to)
 
     db.session.commit()
@@ -1297,7 +1358,7 @@ def return_to(ticket_ids):
 @logged_in
 def rerequest(data):
     ticket_ids = data.get("ticket_ids")
-    tickets = get_tickets(ticket_ids, lock=True)
+    tickets = get_tickets(ticket_ids)
     # Asking for help again is the student's or group's call, not staff's.
     # Only juggled tickets have a threshold, and only after it passes.
     if not all(
@@ -1321,7 +1382,7 @@ def rerequest(data):
 @logged_in
 def cancel_rerequest(data):
     ticket_ids = data.get("ticket_ids")
-    tickets = get_tickets(ticket_ids, lock=True)
+    tickets = get_tickets(ticket_ids)
     if not all(
         owns_ticket(ticket) and ticket.status == TicketStatus.rerequested
         for ticket in tickets

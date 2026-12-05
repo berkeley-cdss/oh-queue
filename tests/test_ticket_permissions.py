@@ -84,6 +84,7 @@ def act(app, people, action, client, ticket):
         set_status(app, ticket, before)
         response = api(client, "resolve", {"ticket_ids": [ticket]})
     elif action == "rerequest":
+        api(people["staff"], "assign", [ticket])
         api(people["staff"], "juggle", {"ticket_ids": [ticket]})
         before = TicketStatus.juggled
         response = api(client, "rerequest", {"ticket_ids": [ticket]})
@@ -295,6 +296,7 @@ def test_rerequesting_takes_a_juggled_ticket_past_its_wait(app, people):
     ticket, _ = solo_ticket(app, people)
     assert refused(api(people["alice"], "rerequest", {"ticket_ids": [ticket]}))
     api(people["staff"], "update_config", {"key": "juggling_delay", "value": "60"})
+    api(people["staff"], "assign", [ticket])
     api(people["staff"], "juggle", {"ticket_ids": [ticket]})
     assert refused(api(people["alice"], "rerequest", {"ticket_ids": [ticket]}))
     assert status_of(app, ticket) == TicketStatus.juggled
@@ -457,3 +459,174 @@ def test_help_all_commits_once_and_sends_each_ticket_with_its_helper(app, people
     assert [ticket["id"] for ticket in sent] == tickets
     assert all(ticket["helper"]["name"] == "TA Person" for ticket in sent)
     assert all(status_of(app, ticket) == TicketStatus.assigned for ticket in tickets)
+
+
+def test_help_all_wont_reopen_a_closed_ticket(app, people):
+    """A page that hasn't caught up may still list a ticket the student deleted."""
+    open_ticket, closed = ticket_of(people, "alice"), ticket_of(people, "dave")
+    api(people["dave"], "delete", [closed])
+
+    response = api(people["staff"], "assign", [open_ticket, closed])
+
+    assert "already been closed" in str(response["messages"])
+    assert status_of(app, open_ticket) == TicketStatus.pending
+    assert status_of(app, closed) == TicketStatus.deleted
+
+
+def test_continue_helping_wont_take_a_ticket_someone_else_took_over(app, people):
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "assign", [ticket])
+    api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+    other_ta = app.test_client()
+    log_in(other_ta, "ta2@example.edu", "Other TA", is_staff=True)
+    api(other_ta, "release_holds", {"ticket_ids": [ticket], "to_me": True})
+
+    response = api(people["staff"], "return_to", [ticket])
+
+    assert "no longer yours" in str(response["messages"])
+    with app.app_context():
+        held = db.session.get(Ticket, ticket)
+        assert held.status == TicketStatus.juggled
+        assert held.helper.name == "Other TA"
+
+
+def test_continue_helping_a_ticket_you_put_on_hold(app, people):
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "assign", [ticket])
+    api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+
+    assert api(people["staff"], "return_to", [ticket]) is None
+
+    with app.app_context():
+        helped = db.session.get(Ticket, ticket)
+        assert helped.status == TicketStatus.assigned
+        assert helped.helper.name == "TA Person"
+
+
+def test_revive_still_puts_a_closed_ticket_back_on_the_queue(app, people):
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "resolve", {"ticket_ids": [ticket]})
+    api(people["staff"], "unassign", [ticket])
+    assert status_of(app, ticket) == TicketStatus.pending
+
+
+def other_staff(app):
+    client = app.test_client()
+    log_in(client, "ta2@example.edu", "Other TA", is_staff=True)
+    return client
+
+
+def test_help_wont_take_a_ticket_another_staff_member_has_on_hold(app, people):
+    """Taking over someone's hold is Take over, which asks first."""
+    ticket = ticket_of(people, "alice")
+    other_ta = other_staff(app)
+    api(other_ta, "assign", [ticket])
+    api(other_ta, "juggle", {"ticket_ids": [ticket]})
+
+    response = api(people["staff"], "assign", [ticket])
+
+    assert "already been assigned" in str(response["messages"])
+    with app.app_context():
+        held = db.session.get(Ticket, ticket)
+        assert held.status == TicketStatus.juggled
+        assert held.helper.name == "Other TA"
+
+
+def test_come_back_later_wont_reopen_a_closed_ticket(app, people):
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "assign", [ticket])
+    api(people["alice"], "resolve", {"ticket_ids": [ticket]})
+
+    response = api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+
+    assert "no longer yours" in str(response["messages"])
+    assert status_of(app, ticket) == TicketStatus.resolved
+
+
+def test_come_back_later_wont_hold_a_ticket_someone_else_took(app, people):
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "assign", [ticket])
+    other_staff(app)
+    # Another TA took it while this TA's page still showed it as theirs.
+    with app.app_context():
+        from oh_queue.models import User
+
+        other_ta = User.query.filter_by(email="ta2@example.edu").one()
+        db.session.get(Ticket, ticket).helper_id = other_ta.id
+        db.session.commit()
+
+    response = api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+
+    assert "no longer yours" in str(response["messages"])
+    assert status_of(app, ticket) == TicketStatus.assigned
+
+
+def test_continue_helping_twice_records_it_once(app, people):
+    from oh_queue.models import TicketEvent, TicketEventType
+
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "assign", [ticket])
+    api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+
+    assert api(people["staff"], "return_to", [ticket]) is None
+    assert api(people["staff"], "return_to", [ticket]) is None
+
+    with app.app_context():
+        assert TicketEvent.query.filter_by(
+            ticket_id=ticket, event_type=TicketEventType.return_to).count() == 1
+
+
+def test_come_back_later_twice_wont_undo_a_rerequest(app, people):
+    """A second Come back later skips the ticket already on hold, and refuses
+    once the student has asked for help again."""
+    from oh_queue.models import TicketEvent, TicketEventType
+
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "assign", [ticket])
+    api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+    api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+    with app.app_context():
+        assert TicketEvent.query.filter_by(
+            ticket_id=ticket, event_type=TicketEventType.juggle).count() == 1
+
+    api(people["alice"], "rerequest", {"ticket_ids": [ticket]})
+    response = api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+
+    assert "asked for help again" in str(response["messages"])
+    assert status_of(app, ticket) == TicketStatus.rerequested
+
+
+def test_come_back_later_wont_hold_a_ticket_nobody_has(app, people):
+    """As when another TA requeued it while this TA's page still showed it."""
+    ticket = ticket_of(people, "alice")
+    response = api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+    assert "no longer yours" in str(response["messages"])
+    assert status_of(app, ticket) == TicketStatus.pending
+
+
+def test_help_twice_records_it_once(app, people):
+    from oh_queue.models import TicketEvent, TicketEventType
+
+    ticket = ticket_of(people, "alice")
+    assert api(people["staff"], "assign", [ticket]) is None
+    assert api(people["staff"], "assign", [ticket]) is None
+    with app.app_context():
+        assert TicketEvent.query.filter_by(
+            ticket_id=ticket, event_type=TicketEventType.assign).count() == 1
+
+
+def test_a_refused_continue_counts_every_ticket_chosen(app, people):
+    """The several-ticket wording, though one was skipped as already back."""
+    back, taken = ticket_of(people, "alice"), ticket_of(people, "dave")
+    api(people["staff"], "assign", [back, taken])
+    api(people["staff"], "juggle", {"ticket_ids": [taken]})
+    other_staff(app)
+    with app.app_context():
+        from oh_queue.models import User
+
+        db.session.get(Ticket, taken).helper_id = User.query.filter_by(email="ta2@example.edu").one().id
+        db.session.commit()
+
+    response = api(people["staff"], "return_to", [back, taken])
+
+    assert "None of them were changed" in str(response["messages"])
