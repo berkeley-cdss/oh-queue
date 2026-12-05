@@ -785,3 +785,46 @@ def test_staff_with_a_ticket_can_still_join_a_group_to_help(app, people):
     api(people["staff"], "join_group", group_id)
 
     assert "ta@example.edu" in members_of(app, group_id)
+
+
+def test_a_group_cant_ask_for_help_while_a_member_has_a_ticket(app, people):
+    """Dave joined before the group asked, so its ticket would put him on twice."""
+    api(people["bob"], "create_group", {**people["ids"], "question": "2"})
+    with app.app_context():
+        group_id = Group.query.one().id
+    own = ticket_of(people, "dave")
+    api(people["dave"], "join_group", group_id)
+
+    response = api(people["bob"], "create_group_ticket", {"id": group_id})
+
+    assert response["messages"][0]["text"].startswith("Dave Student is already on the queue")
+    with app.app_context():
+        assert db.session.get(Group, group_id).ticket is None
+        assert Ticket.query.filter(Ticket.id != own).count() == 0
+
+
+def test_a_group_can_ask_for_help_once_the_member_resolves_theirs(app, people):
+    api(people["bob"], "create_group", {**people["ids"], "question": "2"})
+    with app.app_context():
+        group_id = Group.query.one().id
+    own = ticket_of(people, "dave")
+    api(people["dave"], "join_group", group_id)
+    set_status(app, own, TicketStatus.resolved)
+
+    api(people["bob"], "create_group_ticket", {"id": group_id})
+
+    with app.app_context():
+        assert db.session.get(Group, group_id).ticket is not None
+
+
+def test_staff_with_a_ticket_dont_stop_a_group_asking_for_help(app, people):
+    api(people["bob"], "create_group", {**people["ids"], "question": "2"})
+    with app.app_context():
+        group_id = Group.query.one().id
+    ticket_of(people, "staff")
+    api(people["staff"], "join_group", group_id)
+
+    api(people["bob"], "create_group_ticket", {"id": group_id})
+
+    with app.app_context():
+        assert db.session.get(Group, group_id).ticket is not None
