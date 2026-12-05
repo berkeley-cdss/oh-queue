@@ -138,6 +138,37 @@ def test_the_creator_leaving_takes_the_ticket_off_the_queue(app, people):
     assert status_of(app, ticket) == TicketStatus.deleted
 
 
+def close_group(app, people, how):
+    with app.app_context():
+        group_id = Group.query.one().id
+    if how == "creator_leaves":
+        api(people["bob"], "leave_group", group_id)
+    elif how == "everyone_leaves":
+        api(people["carol"], "leave_group", group_id)
+        api(people["bob"], "leave_group", group_id)
+    else:
+        api(people["staff"], "delete_group", group_id)
+
+
+@pytest.mark.parametrize("how", ["creator_leaves", "everyone_leaves", "staff_closes"])
+@pytest.mark.parametrize("status, after", [
+    (TicketStatus.resolved, TicketStatus.resolved),
+    (TicketStatus.juggled, TicketStatus.deleted),
+])
+def test_closing_a_group_only_takes_a_ticket_still_on_the_queue_off_it(app, people, how, status, after):
+    """A group's resolved ticket is its record of being helped: the group
+    closing, or its creator leaving, doesn't turn it into a deleted one."""
+    from oh_queue.models import TicketEvent, TicketEventType
+
+    ticket, _ = group_ticket(app, people)
+    set_status(app, ticket, status)
+    close_group(app, people, how)
+    assert status_of(app, ticket) == after
+    with app.app_context():
+        deletes = TicketEvent.query.filter_by(ticket_id=ticket, event_type=TicketEventType.delete).count()
+    assert deletes == (1 if after == TicketStatus.deleted else 0)
+
+
 def test_another_groups_members_cant_change_a_ticket(app, people):
     solo, _ = solo_ticket(app, people)
     grouped, _ = group_ticket(app, people)
