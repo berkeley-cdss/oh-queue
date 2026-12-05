@@ -84,6 +84,7 @@ def act(app, people, action, client, ticket):
         set_status(app, ticket, before)
         response = api(client, "resolve", {"ticket_ids": [ticket]})
     elif action == "rerequest":
+        api(people["staff"], "assign", [ticket])
         api(people["staff"], "juggle", {"ticket_ids": [ticket]})
         before = TicketStatus.juggled
         response = api(client, "rerequest", {"ticket_ids": [ticket]})
@@ -295,6 +296,7 @@ def test_rerequesting_takes_a_juggled_ticket_past_its_wait(app, people):
     ticket, _ = solo_ticket(app, people)
     assert refused(api(people["alice"], "rerequest", {"ticket_ids": [ticket]}))
     api(people["staff"], "update_config", {"key": "juggling_delay", "value": "60"})
+    api(people["staff"], "assign", [ticket])
     api(people["staff"], "juggle", {"ticket_ids": [ticket]})
     assert refused(api(people["alice"], "rerequest", {"ticket_ids": [ticket]}))
     assert status_of(app, ticket) == TicketStatus.juggled
@@ -572,3 +574,59 @@ def test_continue_helping_twice_records_it_once(app, people):
     with app.app_context():
         assert TicketEvent.query.filter_by(
             ticket_id=ticket, event_type=TicketEventType.return_to).count() == 1
+
+
+def test_come_back_later_twice_wont_undo_a_rerequest(app, people):
+    """A second Come back later skips the ticket already on hold, and refuses
+    once the student has asked for help again."""
+    from oh_queue.models import TicketEvent, TicketEventType
+
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "assign", [ticket])
+    api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+    api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+    with app.app_context():
+        assert TicketEvent.query.filter_by(
+            ticket_id=ticket, event_type=TicketEventType.juggle).count() == 1
+
+    api(people["alice"], "rerequest", {"ticket_ids": [ticket]})
+    response = api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+
+    assert "asked for help again" in str(response["messages"])
+    assert status_of(app, ticket) == TicketStatus.rerequested
+
+
+def test_come_back_later_wont_hold_a_ticket_nobody_has(app, people):
+    """As when another TA requeued it while this TA's page still showed it."""
+    ticket = ticket_of(people, "alice")
+    response = api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+    assert "no longer yours" in str(response["messages"])
+    assert status_of(app, ticket) == TicketStatus.pending
+
+
+def test_help_twice_records_it_once(app, people):
+    from oh_queue.models import TicketEvent, TicketEventType
+
+    ticket = ticket_of(people, "alice")
+    assert api(people["staff"], "assign", [ticket]) is None
+    assert api(people["staff"], "assign", [ticket]) is None
+    with app.app_context():
+        assert TicketEvent.query.filter_by(
+            ticket_id=ticket, event_type=TicketEventType.assign).count() == 1
+
+
+def test_a_refused_continue_counts_every_ticket_chosen(app, people):
+    """The several-ticket wording, though one was skipped as already back."""
+    back, taken = ticket_of(people, "alice"), ticket_of(people, "dave")
+    api(people["staff"], "assign", [back, taken])
+    api(people["staff"], "juggle", {"ticket_ids": [taken]})
+    other_staff(app)
+    with app.app_context():
+        from oh_queue.models import User
+
+        db.session.get(Ticket, taken).helper_id = User.query.filter_by(email="ta2@example.edu").one().id
+        db.session.commit()
+
+    response = api(people["staff"], "return_to", [back, taken])
+
+    assert "None of them were changed" in str(response["messages"])

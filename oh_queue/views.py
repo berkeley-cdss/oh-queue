@@ -1253,15 +1253,26 @@ def juggle(data):
     Gets ticket_ids and places them all on the juggle queue for the corresponding staff member
     """
     ticket_ids = data.get("ticket_ids")
-    tickets = get_tickets(ticket_ids)
-    # From a page that hasn't caught up: putting a closed ticket on hold would
-    # bring it back, and one someone else has taken is theirs to hold.
-    if any(ticket.status not in active_statuses or someone_elses(ticket) for ticket in tickets):
+    requested = get_tickets(ticket_ids)
+    # One they already put on hold, as after a double click, is left as it is.
+    tickets = [
+        ticket
+        for ticket in requested
+        if not (ticket.status == TicketStatus.juggled and ticket.helper_id == current_user.id)
+    ]
+    # Only tickets they're helping. From a page that hasn't caught up, anything
+    # else would bring back a closed ticket, hold one someone else has or nobody
+    # has, or undo the student asking for help again.
+    if any(
+        ticket.status != TicketStatus.assigned or ticket.helper_id != current_user.id
+        for ticket in tickets
+    ):
         return refused_tickets(
-            tickets,
-            "This ticket is no longer yours to put on hold: someone else has it, or it was closed.",
-            "One of these tickets is no longer yours to put on hold: someone else has it, or it "
-            "was closed. None of them were changed.",
+            requested,
+            "This ticket is no longer yours to put on hold: it was closed, someone else has it, "
+            "or the student asked for help again.",
+            "One of these tickets is no longer yours to put on hold: it was closed, someone else "
+            "has it, or the student asked for help again. None of them were changed.",
         )
     location = None
     for ticket in tickets:
@@ -1303,6 +1314,9 @@ def assign(ticket_ids):
             "so none of them were assigned.",
         )
     for ticket in tickets:
+        # Already theirs, as after a double click: no second assign in its history.
+        if ticket.status == TicketStatus.assigned and ticket.helper_id == current_user.id:
+            continue
         ticket.status = TicketStatus.assigned
         ticket.helper_id = current_user.id
         emit_event(ticket, TicketEventType.assign)
@@ -1316,9 +1330,10 @@ def return_to(ticket_ids):
     someone else's is release_holds, which asks first."""
     # One already back with them, as after a double click, is left as it is
     # rather than given a second return_to in its history.
+    requested = get_tickets(ticket_ids)
     tickets = [
         ticket
-        for ticket in get_tickets(ticket_ids)
+        for ticket in requested
         if not (ticket.status == TicketStatus.assigned and ticket.helper_id == current_user.id)
     ]
     if any(
@@ -1327,7 +1342,7 @@ def return_to(ticket_ids):
         for ticket in tickets
     ):
         return refused_tickets(
-            tickets,
+            requested,
             "This ticket is no longer yours to continue: someone else has it, or it was closed.",
             "One of these tickets is no longer yours to continue: someone else has it, or it "
             "was closed. None of them were changed.",
