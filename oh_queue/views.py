@@ -1314,6 +1314,7 @@ def assign(data):
             "This ticket has already been closed.",
             "One of these tickets has already been closed, so none of them were assigned.",
         )
+
     # Including one another staff member has on hold: taking a hold is Take
     # over (release_holds), which asks first.
     def may_take(ticket):
