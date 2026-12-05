@@ -583,12 +583,10 @@ def test_a_group_cant_move(app, queue, breakout_location, endpoint):
         assert (group.location_id, group.description) == (before, "study group")
 
 
-@pytest.mark.parametrize("as_text", [False, True])
-def test_a_group_update_can_send_its_own_location(app, queue, as_text):
+@pytest.mark.parametrize("form", [int, str, lambda i: f"0{i}", lambda i: f" {i} ", float])
+def test_a_group_update_can_send_its_own_location(app, queue, form):
     with app.app_context():
-        here = db.session.get(Group, queue["group"]).location_id
-    if as_text:
-        here = str(here)
+        here = form(db.session.get(Group, queue["group"]).location_id)
     response = api(queue["bob"], "update_group", {"id": queue["group"], "location_id": here, "description": "same"})
     assert response["description"] == "same"
 
@@ -772,3 +770,44 @@ def test_a_groups_ticket_left_elsewhere_can_move_back_to_its_group(app, queue, b
     assert response["location_id"] == home
     api(queue["bob"], "update_group", {"id": queue["group"], "call-link": "meet.google.com/back"})
     assert call_url(app, ticket_id) == "https://meet.google.com/back"
+
+
+@pytest.mark.parametrize("value, read", [
+    (5, 5), (5.0, 5), ("5", 5), ("05", 5), (" 5 ", 5),
+    (None, None), ("abc", None), (5.5, None), (True, None), ("", None), ("５", None), ([5], None),
+])
+def test_ids_are_read_as_numbers(value, read):
+    from oh_queue.views import as_id
+
+    assert as_id(value) == read
+
+
+@pytest.mark.parametrize("endpoint", ["update_group", "update_groups"])
+def test_a_group_update_naming_a_location_that_isnt_an_id_gets_an_unknown_location_warning(app, queue, endpoint):
+    update = {"id": queue["group"], "location_id": None}
+    client = queue["staff"] if endpoint == "update_groups" else queue["bob"]
+    response = api(client, endpoint, [update] if endpoint == "update_groups" else update)
+    assert response["messages"][0]["text"] == "Unknown location (id: None)"
+
+
+@pytest.mark.parametrize("endpoint", ["update_ticket", "update_group"])
+def test_an_assignment_id_that_isnt_a_number_gets_a_warning(app, queue, endpoint):
+    item = queue["group"] if endpoint == "update_group" else queue["bob_ticket"]
+    response = api(queue["bob"], endpoint, {"id": item, "assignment_id": "abc"})
+    assert response["messages"][0]["text"] == "Unknown assignment (id: abc)"
+
+
+@pytest.mark.parametrize("endpoint", ["update_tickets", "update_groups"])
+def test_a_bulk_update_can_name_items_by_ids_sent_as_text(app, queue, endpoint):
+    item = queue["group"] if endpoint == "update_groups" else queue["bob_ticket"]
+    with app.app_context():
+        assignment = str(Assignment.query.one().id)
+    response = api(queue["staff"], endpoint, [{"id": str(item), "assignment_id": assignment, "question": "7"}])
+    assert not (response or {}).get("messages"), response
+    with app.app_context():
+        assert db.session.get(Group if endpoint == "update_groups" else Ticket, item).question == "7"
+
+
+def test_a_bulk_ticket_move_to_an_unknown_location_gets_a_warning(app, queue):
+    response = api(queue["staff"], "update_tickets", [{"id": queue["bob_ticket"], "location_id": 99999}])
+    assert response["messages"][0]["text"] == "Unknown location (id: 99999)"
