@@ -218,11 +218,30 @@ def can_see_location_links():
     return lambda location: location.visible or location.id in own
 
 
+def as_id(value):
+    """A row id sent in a request, as a number: 5 from 5, 5.0, "5", "05" or
+    " 5 ", and None from anything else (null, "abc", 5.5, true), so lookups
+    and comparisons read ids the same way, and none reaches the database as
+    text it can't compare with an id column."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, float):
+        return int(value) if value.is_integer() else None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
+        return int(value.strip())
+    return None
+
+
 def usable_location(location_id, current_id=None):
     """The course's location with this id, if the current user may put a ticket
     or group there, or join a group there: staff anywhere, students only in
     visible locations or the one it's already in, so they can't reach a hidden
     location's link (own_location_ids)."""
+    location_id = as_id(location_id)
+    if location_id is None:
+        return None
     location = Location.query.filter_by(course=get_course(), id=location_id).one_or_none()
     if location and not (current_user.is_staff or location.visible or location.id == current_id):
         return None
@@ -1375,7 +1394,7 @@ def apply_ticket_update(data, ticket=None):
         ticket.call_url = process_call_link(data["call-link"], ticket.location)
     if "assignment_id" in data:
         ticket.assignment = Assignment.query.filter_by(
-            course=get_course(), id=data["assignment_id"]
+            course=get_course(), id=as_id(data["assignment_id"])
         ).one()
     if "question" in data:
         ticket.question = data["question"]
@@ -1389,6 +1408,8 @@ def apply_ticket_update(data, ticket=None):
 def update_ticket(data, ticket):
     refused = (
         refused_location(data, ticket.location_id)
+        or group_ticket_move_error(data, ticket)
+        or assignment_error(data, ticket_id=ticket.id)
         or text_error(data, TICKET_TEXT, ticket_id=ticket.id)
         or call_link_update_error(data, ticket)
     )
@@ -1403,17 +1424,28 @@ def update_ticket(data, ticket):
 @api("update_tickets")
 @is_staff
 def update_tickets(arr):
-    ticket_ids = [data["id"] for data in arr]
+    ticket_ids = [as_id(data["id"]) for data in arr]
     tickets = Ticket.query.filter(
         Ticket.id.in_(ticket_ids), Ticket.course == get_course()
     ).all()
     ticket_dict = {ticket.id: ticket for ticket in tickets}
+    missing = missing_item_error(arr, ticket_dict, "ticket")
+    if missing:
+        return missing
     for data in arr:
-        refused = text_error(data, TICKET_TEXT) or call_link_update_error(data, ticket_dict[data["id"]])
+        ticket = ticket_dict[as_id(data["id"])]
+        # As update_ticket does, so an unknown location gets a warning, not a 400.
+        refused = (
+            refused_location(data, ticket.location_id)
+            or group_ticket_move_error(data, ticket)
+            or assignment_error(data)
+            or text_error(data, TICKET_TEXT)
+            or call_link_update_error(data, ticket)
+        )
         if refused:
             return refused
     for data in arr:
-        apply_ticket_update(data, ticket_dict[data["id"]])
+        apply_ticket_update(data, ticket_dict[as_id(data["id"])])
     db.session.commit()
     return emit_state(["tickets"])
 
@@ -1839,13 +1871,11 @@ def asks_for_call_link(location, item=None):
 
 def links_for_move(ticket, location):
     """A ticket's call and document links once it moves to location: only the
-    links it could have been made with there. A group's ticket keeps the
-    group's links in any online location, and a ticket moving between online
-    locations keeps its document link, whatever the settings say now."""
+    links it could have been made with there. A ticket moving between online
+    locations keeps its document link, whatever the settings say now. (A
+    group's ticket doesn't move: see group_ticket_move_error.)"""
     if not location.online:
         return "", ""
-    if ticket.group:
-        return ticket.call_url, ticket.doc_url
     call_link = ticket.call_url if asks_for_call_link(location) else ""
     if ticket.location.online:
         return call_link, ticket.doc_url
@@ -2110,16 +2140,10 @@ def apply_group_update(data, group=None):
         group.description = data["description"]
     if "assignment_id" in data:
         group.assignment = Assignment.query.filter_by(
-            course=get_course(), id=data["assignment_id"]
+            course=get_course(), id=as_id(data["assignment_id"])
         ).one()
     if "question" in data:
         group.question = data["question"]
-    if "location_id" in data:
-        group.location = updated_location(data["location_id"], group.location_id)
-        # A group only has links in an online location, as when it's made there.
-        if not group.location.online:
-            group.call_url, group.doc_url = "", ""
-        group.call_url = call_link_for_move(group.call_url, group.location)
     if "call-link" in data:
         group.call_url = process_call_link(data["call-link"], group.location) if group.location.online else ""
         # Its helper joins the call from the group's ticket, so that has it too,
@@ -2143,11 +2167,60 @@ def linked_group_ticket(group):
     return None
 
 
+def moves(data, item):
+    """Whether an update would move a ticket or group to another location (or
+    names one that can't be read as an id: see as_id)."""
+    return "location_id" in data and as_id(data["location_id"]) != item.location_id
+
+
+def group_move_error(data, group):
+    """The warning for an update that would move a group, or None. A group
+    stays where it was made: nothing on the site moves one, and its ticket and
+    links are made for that location."""
+    if moves(data, group):
+        if as_id(data["location_id"]) is None:
+            return refused_location(data, group.location_id)
+        return socket_error("A group can't change its location.", category="warning", group_id=group.id)
+    return None
+
+
+def group_ticket_move_error(data, ticket):
+    """The warning for an update that would move a group's ticket, or None. It
+    stays at its group's location, which can't change either (group_move_error),
+    so the group's call link changes keep reaching it (linked_group_ticket).
+    One that older data left elsewhere can still move back to its group."""
+    if ticket.group and moves(data, ticket) and moves(data, ticket.group):
+        return socket_error("A group's ticket stays at its group's location.", category="warning",
+                            ticket_id=ticket.id)
+    return None
+
+
+def assignment_error(data, **page):
+    """The warning for an update naming an assignment the course doesn't
+    have, or None, so it gets a message instead of a 500."""
+    if "assignment_id" not in data:
+        return None
+    assignment_id = as_id(data["assignment_id"])
+    if assignment_id is None or Assignment.query.filter_by(course=get_course(), id=assignment_id).one_or_none() is None:
+        return socket_error("Unknown assignment (id: {})".format(data["assignment_id"]), category="warning", **page)
+    return None
+
+
+def missing_item_error(arr, found, kind):
+    """The warning for a bulk update naming a ticket or group (kind) the
+    course doesn't have, so it gets a message instead of a 500, or None."""
+    for data in arr:
+        if as_id(data["id"]) not in found:
+            return socket_error("Unknown {} (id: {})".format(kind, data["id"]), category="warning")
+    return None
+
+
 @api("update_group")
 @requires_group_access
 def update_group(data, group):
     refused = (
-        refused_location(data, group.location_id)
+        group_move_error(data, group)
+        or assignment_error(data, group_id=group.id)
         or text_error(data, GROUP_TEXT, group_id=group.id)
         or call_link_update_error(data, group)
     )
@@ -2164,16 +2237,25 @@ def update_group(data, group):
 @api("update_groups")
 @is_staff
 def update_groups(arr):
-    group_ids = [data["id"] for data in arr]
+    group_ids = [as_id(data["id"]) for data in arr]
     groups = Group.query.filter(
         Group.id.in_(group_ids), Group.course == get_course()
     ).all()
     group_dict = {group.id: group for group in groups}
+    missing = missing_item_error(arr, group_dict, "group")
+    if missing:
+        return missing
     for data in arr:
-        refused = text_error(data, GROUP_TEXT) or call_link_update_error(data, group_dict[data["id"]])
+        group = group_dict[as_id(data["id"])]
+        refused = (
+            group_move_error(data, group)
+            or assignment_error(data)
+            or text_error(data, GROUP_TEXT)
+            or call_link_update_error(data, group)
+        )
         if refused:
             return refused
-    tickets = [apply_group_update(data, group_dict[data["id"]]) for data in arr]
+    tickets = [apply_group_update(data, group_dict[as_id(data["id"])]) for data in arr]
     db.session.commit()
     # As update_group does, so each changed ticket's history shows it.
     for ticket in tickets:
