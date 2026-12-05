@@ -2205,12 +2205,13 @@ def create_group_ticket(data, group):
     if usable_location(group.location_id) is None:
         return socket_error("The group's location is closed. Move the group to an open one first.",
                             category="warning")
-    if (
-        group.ticket
-        and group.ticket.status not in [TicketStatus.resolved, TicketStatus.deleted]
-        or Ticket.for_user(current_user)
-    ):
-        return socket_error("You are already on the queue", category="warning")
+    # To the ticket that's already on the queue: the group's, or their own,
+    # as create does.
+    if group.ticket and group.ticket.status in active_statuses:
+        return socket_error("You are already on the queue", category="warning", ticket_id=group.ticket.id)
+    held = Ticket.for_user(current_user)
+    if held:
+        return socket_error("You are already on the queue", category="warning", ticket_id=held.id)
 
     ticket = Ticket(
         status=TicketStatus.pending,

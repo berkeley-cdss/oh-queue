@@ -138,6 +138,72 @@ def test_the_creator_leaving_takes_the_ticket_off_the_queue(app, people):
     assert status_of(app, ticket) == TicketStatus.deleted
 
 
+def tickets_of(app, email):
+    from oh_queue.models import User
+
+    with app.app_context():
+        user = User.query.filter_by(email=email).one()
+        return sorted(t.id for t in Ticket.query.filter_by(user_id=user.id))
+
+
+@pytest.mark.parametrize("status", [TicketStatus.assigned, TicketStatus.juggled, TicketStatus.rerequested])
+def test_a_student_with_a_ticket_on_hold_cant_make_another(app, people, status):
+    ticket, _ = solo_ticket(app, people)
+    set_status(app, ticket, status)
+    response = api(people["alice"], "create", {**people["ids"], "question": "5", "description": ""})
+    assert response["messages"][0]["text"] == "You are already on the queue"
+    assert response["redirect"] == f"/tickets/{ticket}/"
+    # Nor one for a group.
+    api(people["alice"], "create_group", {**people["ids"], "question": "5"})
+    with app.app_context():
+        group_id = Group.query.one().id
+    response = api(people["alice"], "create_group_ticket", {"id": group_id})
+    assert response["messages"][0]["text"] == "You are already on the queue"
+    assert response["redirect"] == f"/tickets/{ticket}/"
+    assert tickets_of(app, "alice@example.edu") == [ticket]
+
+
+@pytest.mark.parametrize("status", [TicketStatus.pending, TicketStatus.juggled])
+def test_asking_for_a_group_that_has_a_ticket_goes_to_it(app, people, status):
+    ticket, _ = group_ticket(app, people)
+    set_status(app, ticket, status)
+    with app.app_context():
+        group_id = Group.query.one().id
+    response = api(people["carol"], "create_group_ticket", {"id": group_id})
+    assert response["messages"][0]["text"] == "You are already on the queue"
+    assert response["redirect"] == f"/tickets/{ticket}/"
+
+
+@pytest.mark.parametrize("status", [TicketStatus.resolved, TicketStatus.deleted])
+def test_a_student_whose_ticket_is_closed_can_ask_again(app, people, status):
+    ticket, _ = solo_ticket(app, people)
+    set_status(app, ticket, status)
+    response = api(people["alice"], "create", {**people["ids"], "question": "5", "description": ""})
+    assert "messages" not in response
+    assert len(tickets_of(app, "alice@example.edu")) == 2
+
+
+def test_a_student_already_holding_two_tickets_is_pointed_to_the_oldest(app, people):
+    """Students the old check let make a second ticket get a warning, not an error."""
+    import datetime
+
+    newer, _ = solo_ticket(app, people)
+    set_status(app, newer, TicketStatus.juggled)
+    with app.app_context():
+        held = db.session.get(Ticket, newer)
+        # Made earlier, though added later, so neither the id nor the order
+        # rows come back in picks it.
+        older = Ticket(user_id=held.user_id, status=TicketStatus.pending, question="6", description="",
+                       assignment_id=held.assignment_id, location_id=held.location_id, course=held.course,
+                       created=held.created - datetime.timedelta(minutes=5))
+        db.session.add(older)
+        db.session.commit()
+        older = older.id
+    response = api(people["alice"], "create", {**people["ids"], "question": "7", "description": ""})
+    assert response["messages"][0]["text"] == "You are already on the queue"
+    assert response["redirect"] == f"/tickets/{older}/"
+
+
 def close_group(app, people, how):
     with app.app_context():
         group_id = Group.query.one().id
