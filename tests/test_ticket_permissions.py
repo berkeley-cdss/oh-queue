@@ -630,3 +630,29 @@ def test_a_refused_continue_counts_every_ticket_chosen(app, people):
     response = api(people["staff"], "return_to", [back, taken])
 
     assert "None of them were changed" in str(response["messages"])
+
+
+def test_reassign_takes_a_ticket_another_staff_member_is_helping(app, people):
+    """Reassign asks first, then takes the ticket, as Help won't."""
+    ticket = ticket_of(people, "alice")
+    other_ta = app.test_client()
+    log_in(other_ta, "ta2@example.edu", "Other TA", is_staff=True)
+    api(other_ta, "assign", [ticket])
+
+    assert "already been assigned" in str(api(people["staff"], "assign", [ticket])["messages"])
+    assert "already been assigned" in str(
+        api(people["staff"], "assign", {"ticket_ids": [ticket]})["messages"])
+    assert api(people["staff"], "assign", {"ticket_ids": [ticket], "take_over": True}) is None
+
+    with app.app_context():
+        helped = db.session.get(Ticket, ticket)
+        assert helped.status == TicketStatus.assigned
+        assert helped.helper.name == "TA Person"
+
+
+def test_reassign_wont_reopen_a_closed_ticket(app, people):
+    ticket = ticket_of(people, "alice")
+    api(people["alice"], "delete", [ticket])
+    response = api(people["staff"], "assign", {"ticket_ids": [ticket], "take_over": True})
+    assert "already been closed" in str(response["messages"])
+    assert status_of(app, ticket) == TicketStatus.deleted

@@ -1293,7 +1293,14 @@ def juggle(data):
 
 @api("assign")
 @is_staff
-def assign(ticket_ids):
+def assign(data):
+    """Help tickets: a list of their ids, or {"ticket_ids": [...], "take_over":
+    true} from the Reassign button, which asks first and so may take a ticket
+    another staff member is helping. Help and help all refuse one."""
+    if isinstance(data, dict):
+        ticket_ids, take_over = data.get("ticket_ids"), data.get("take_over") is True
+    else:
+        ticket_ids, take_over = data, False
     tickets = get_tickets(ticket_ids)
     # All of them first, so a refusal leaves every ticket as it was.
     # A page that hasn't caught up yet may still list a ticket the student
@@ -1304,9 +1311,9 @@ def assign(ticket_ids):
             "This ticket has already been closed.",
             "One of these tickets has already been closed, so none of them were assigned.",
         )
-    # Including one another staff member has on hold: taking that over is
-    # Take over (release_holds), which asks first.
-    if any(someone_elses(ticket) for ticket in tickets):
+    # Including one another staff member has on hold. Taking a ticket from
+    # someone is Reassign (take_over) or Take over (release_holds), which ask.
+    if not take_over and any(someone_elses(ticket) for ticket in tickets):
         return refused_tickets(
             tickets,
             "This ticket has already been assigned to another staff member.",
