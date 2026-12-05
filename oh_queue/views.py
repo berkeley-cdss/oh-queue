@@ -2141,7 +2141,8 @@ def group_move_error(data, group):
     """The warning for an update that would move a group, or None. A group
     stays where it was made: nothing on the site moves one, and its ticket and
     links are made for that location."""
-    if "location_id" in data and data["location_id"] != group.location_id:
+    # Compared as text, so "5" is location 5, as a database lookup would read it.
+    if "location_id" in data and str(data["location_id"]) != str(group.location_id):
         return socket_error("A group can't change its location.", category="warning", group_id=group.id)
     return None
 

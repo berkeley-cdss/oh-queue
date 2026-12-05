@@ -580,9 +580,12 @@ def test_a_group_cant_move(app, queue, breakout_location, endpoint):
         assert (group.location_id, group.description) == (before, "study group")
 
 
-def test_a_group_update_can_send_its_own_location(app, queue):
+@pytest.mark.parametrize("as_text", [False, True])
+def test_a_group_update_can_send_its_own_location(app, queue, as_text):
     with app.app_context():
         here = db.session.get(Group, queue["group"]).location_id
+    if as_text:
+        here = str(here)
     response = api(queue["bob"], "update_group", {"id": queue["group"], "location_id": here, "description": "same"})
     assert response["description"] == "same"
 
