@@ -4,7 +4,7 @@ else's; signed-out visitors see only how many tickets there are."""
 
 import pytest
 
-from oh_queue.models import Assignment, Group, Location, db
+from oh_queue.models import Assignment, Group, Location, Ticket, db
 from tests.conftest import COURSE, log_in
 
 PRIVATE_TICKET_FIELDS = {"description", "call_url", "doc_url", "rerequest_threshold"}
@@ -113,6 +113,13 @@ def test_only_staff_see_who_is_online(queue):
         assert presence["staff"] == 1
 
 
+def put_group_in(app, group_id, location_id):
+    """Puts a group in a location, as if it had been made there: groups can't move."""
+    with app.app_context():
+        db.session.get(Group, group_id).location_id = location_id
+        db.session.commit()
+
+
 def add_location(app, name, link, visible):
     with app.app_context():
         location = Location(name=name, visible=visible, online=True, link=link, course="cs61a")
@@ -157,21 +164,17 @@ def test_students_see_visible_location_links_and_their_own(app, queue):
 
 def test_group_members_see_their_group_location_link(app, queue):
     hidden = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
-    api(queue["staff"], "update_group", {"id": queue["group"], "location_id": hidden})
+    put_group_in(app, queue["group"], hidden)
     assert location_links(queue["bob"])["Old Zoom"] == "https://zoom.example.edu/hidden"
     assert location_links(queue["alice"])["Old Zoom"] == ""
 
 
-def test_students_cant_move_a_ticket_or_group_to_a_hidden_location(app, queue):
+def test_students_cant_move_a_ticket_to_a_hidden_location(app, queue):
     hidden = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
-    for name, payload in (("update_ticket", {"id": queue["bob_ticket"], "location_id": hidden}),
-                          ("update_group", {"id": queue["group"], "location_id": hidden})):
-        # A warning, as the create form gets, not an error that reloads the page.
-        response = api(queue["bob"], name, payload)
-        assert response["messages"][0]["text"] == f"Unknown location (id: {hidden})"
+    # A warning, as the create form gets, not an error that reloads the page.
+    response = api(queue["bob"], "update_ticket", {"id": queue["bob_ticket"], "location_id": hidden})
+    assert response["messages"][0]["text"] == f"Unknown location (id: {hidden})"
     assert location_links(queue["bob"])["Old Zoom"] == ""
-    with app.app_context():
-        assert db.session.get(Group, queue["group"]).location_id != hidden
 
 
 def test_students_cant_open_a_ticket_or_group_in_a_hidden_location(app, queue):
@@ -197,7 +200,7 @@ def test_students_can_keep_a_ticket_in_a_location_hidden_since(app, queue):
 
 def test_students_cant_join_a_group_in_a_hidden_location(app, queue):
     hidden = add_location(app, "Old Zoom", "https://zoom.example.edu/hidden", visible=False)
-    api(queue["staff"], "update_group", {"id": queue["group"], "location_id": hidden})
+    put_group_in(app, queue["group"], hidden)
     response = api(queue["alice"], "join_group", queue["group"])
     assert response["messages"][0]["text"] == "That group's location is closed, so it can't be joined."
     assert location_links(queue["alice"])["Old Zoom"] == ""
@@ -209,7 +212,10 @@ def test_students_cant_join_a_group_whose_ticket_is_in_a_hidden_location(app, qu
     api(queue["bob"], "delete", [queue["bob_ticket"]])
     api(queue["bob"], "create_group_ticket", {"id": queue["group"]})
     group_ticket = [t for t in state(queue["bob"])["tickets"] if t["group_id"] == queue["group"]][0]["id"]
-    api(queue["staff"], "update_ticket", {"id": group_ticket, "location_id": hidden})
+    # A group's ticket can't move now, but older data can have one elsewhere.
+    with app.app_context():
+        db.session.get(Ticket, group_ticket).location_id = hidden
+        db.session.commit()
     assert location_links(queue["bob"])["Old Zoom"] == "https://zoom.example.edu/hidden"
     response = api(queue["alice"], "join_group", queue["group"])
     assert response["messages"][0]["text"] == "That group's location is closed, so it can't be joined."
@@ -467,19 +473,8 @@ def test_a_call_link_is_kept_when_it_still_fits_after_a_move(app, queue, breakou
 
     # An https link is a room as typed at a location with its own link.
     api(queue["staff"], "update_ticket", {"id": queue["alice_ticket"], "location_id": breakout_location})
-    api(queue["bob"], "update_group", {"id": queue["group"], "location_id": breakout_location})
     with app.app_context():
         assert db.session.get(Ticket, queue["alice_ticket"]).call_url == "https://meet.google.com/alice"
-        assert db.session.get(Group, queue["group"]).call_url == "https://meet.google.com/bobgroup"
-
-
-def test_a_call_link_that_isnt_a_room_is_dropped_when_its_group_moves_to_a_breakout_location(app, queue, breakout_location):
-    with app.app_context():
-        db.session.get(Group, queue["group"]).call_url = "mailto:x"
-        db.session.commit()
-    api(queue["bob"], "update_group", {"id": queue["group"], "location_id": breakout_location})
-    with app.app_context():
-        assert db.session.get(Group, queue["group"]).call_url is None
 
 
 def call_url(app, ticket_id):
@@ -561,27 +556,36 @@ def group_call_url(app, group_id):
 
 @pytest.mark.parametrize("room, saved", [("6", "Breakout Room 6"), ("Room: 5 (back)", "Room: 5 (back)"), ("", "")])
 def test_a_group_can_set_its_breakout_room(app, queue, breakout_location, room, saved):
-    api(queue["bob"], "update_group", {"id": queue["group"], "location_id": breakout_location, "call-link": "3"})
+    put_group_in(app, queue["group"], breakout_location)
     response = api(queue["bob"], "update_group", {"id": queue["group"], "call-link": room})
     assert response["call_url"] == group_call_url(app, queue["group"]) == saved
 
 
-def test_a_group_that_moves_can_set_a_new_call_link(app, queue, breakout_location):
-    api(queue["bob"], "update_group", {"id": queue["group"], "location_id": breakout_location, "call-link": "Room A"})
+def test_a_group_cant_move(app, queue, breakout_location):
+    """Nothing on the site moves a group, and its ticket and links are made
+    for its location, so update_group refuses a move."""
     with app.app_context():
-        cory = Location.query.filter_by(name="Cory").one().id
-    api(queue["bob"], "update_group", {"id": queue["group"], "location_id": cory})
-    assert group_call_url(app, queue["group"]) is None
-    api(queue["bob"], "update_group", {"id": queue["group"], "call-link": "meet.google.com/new"})
-    assert group_call_url(app, queue["group"]) == "https://meet.google.com/new"
+        before = db.session.get(Group, queue["group"]).location_id
+    update = {"id": queue["group"], "location_id": breakout_location, "description": "moved"}
+    response = api(queue["bob"], "update_group", update)
+    assert response["messages"][0]["text"] == "A group can't change its location."
+    with app.app_context():
+        group = db.session.get(Group, queue["group"])
+        assert (group.location_id, group.description) == (before, "study group")
 
 
-@pytest.mark.parametrize("move", [True, False])
-def test_a_groups_breakout_room_cant_be_another_kind_of_link(app, queue, breakout_location, move):
-    api(queue["bob"], "update_group", {"id": queue["group"], "location_id": breakout_location, "call-link": "6"})
+@pytest.mark.parametrize("form", [int, str, lambda i: f"0{i}", lambda i: f" {i} ", float])
+def test_a_group_update_can_send_its_own_location(app, queue, form):
+    with app.app_context():
+        here = form(db.session.get(Group, queue["group"]).location_id)
+    response = api(queue["bob"], "update_group", {"id": queue["group"], "location_id": here, "description": "same"})
+    assert response["description"] == "same"
+
+
+def test_a_groups_breakout_room_cant_be_another_kind_of_link(app, queue, breakout_location):
+    put_group_in(app, queue["group"], breakout_location)
+    api(queue["bob"], "update_group", {"id": queue["group"], "call-link": "6"})
     update = {"id": queue["group"], "call-link": "javascript:alert(1)"}
-    if move:
-        update["location_id"] = add_location(app, "Other Zoom", "https://zoom.example.edu/other", visible=True)
     response = api(queue["bob"], "update_group", update)
     assert response["messages"][0]["text"] == "Type the breakout room's name or number, not a link."
     assert group_call_url(app, queue["group"]) == "Breakout Room 6"
@@ -637,7 +641,11 @@ def test_a_call_link_cant_be_emptied_online_without_a_location_link(app, queue, 
     discord = add_location(app, "Discord", "", visible=True)
     item = queue["bob_ticket"] if endpoint == "update_ticket" else queue["group"]
     saved = call_url if endpoint == "update_ticket" else group_call_url
-    api(queue["bob"], endpoint, {"id": item, "location_id": discord, "call-link": "meet.google.com/bob"})
+    if endpoint == "update_group":
+        put_group_in(app, item, discord)
+        api(queue["bob"], endpoint, {"id": item, "call-link": "meet.google.com/bob"})
+    else:
+        api(queue["bob"], endpoint, {"id": item, "location_id": discord, "call-link": "meet.google.com/bob"})
     assert saved(app, item) == "https://meet.google.com/bob"
     for empty in ["", "   ", None]:
         response = api(queue["bob"], endpoint, {"id": item, "call-link": empty})
@@ -656,3 +664,86 @@ def test_a_call_link_sent_with_a_move_to_a_hidden_location_is_refused_with_the_m
 def assignment_id(app):
     with app.app_context():
         return Assignment.query.filter_by(name="Hog").one().id
+
+
+def group_ticket_id(app, queue):
+    """The ticket Bob makes for his group, after deleting his own."""
+    api(queue["bob"], "delete", [queue["bob_ticket"]])
+    api(queue["bob"], "create_group_ticket", {"id": queue["group"]})
+    with app.app_context():
+        return db.session.get(Group, queue["group"]).ticket.id
+
+
+def test_staff_cant_move_a_groups_ticket_away_from_its_group(app, queue, breakout_location):
+    ticket_id = group_ticket_id(app, queue)
+    with app.app_context():
+        before = db.session.get(Ticket, ticket_id).location_id
+    update = {"id": ticket_id, "location_id": breakout_location}
+    response = api(queue["staff"], "update_ticket", update)
+    assert response["messages"][0]["text"] == "A group's ticket stays at its group's location."
+    with app.app_context():
+        assert db.session.get(Ticket, ticket_id).location_id == before
+    # Where it is, it can still be changed, and the group's call link reaches it.
+    response = api(queue["staff"], "update_ticket", {"id": ticket_id, "location_id": str(before), "question": "9"})
+    assert response["question"] == "9"
+    api(queue["bob"], "update_group", {"id": queue["group"], "call-link": "meet.google.com/later"})
+    assert call_url(app, ticket_id) == "https://meet.google.com/later"
+
+
+@pytest.mark.parametrize("endpoint", ["update_ticket", "update_group"])
+def test_an_update_naming_an_unknown_assignment_gets_a_warning(app, queue, endpoint):
+    item = queue["group"] if endpoint == "update_group" else queue["bob_ticket"]
+    response = api(queue["bob"], endpoint, {"id": item, "assignment_id": 424242, "question": "changed"})
+    assert response["messages"][0]["text"] == "Unknown assignment (id: 424242)"
+    with app.app_context():
+        model = Group if endpoint == "update_group" else Ticket
+        assert db.session.get(model, item).question != "changed"
+
+
+def test_a_groups_ticket_left_elsewhere_can_move_back_to_its_group(app, queue, breakout_location):
+    ticket_id = group_ticket_id(app, queue)
+    with app.app_context():
+        home = db.session.get(Group, queue["group"]).location_id
+        db.session.get(Ticket, ticket_id).location_id = breakout_location
+        db.session.commit()
+    response = api(queue["staff"], "update_ticket", {"id": ticket_id, "location_id": home})
+    assert response["location_id"] == home
+    api(queue["bob"], "update_group", {"id": queue["group"], "call-link": "meet.google.com/back"})
+    assert call_url(app, ticket_id) == "https://meet.google.com/back"
+
+
+@pytest.mark.parametrize("value, read", [
+    (5, 5), (5.0, 5), ("5", 5), ("05", 5), (" 5 ", 5),
+    (None, None), ("abc", None), (5.5, None), (True, None), ("", None), ("５", None), ([5], None),
+])
+def test_ids_are_read_as_numbers(value, read):
+    from oh_queue.views import as_id
+
+    assert as_id(value) == read
+
+
+def test_a_group_update_naming_a_location_that_isnt_an_id_gets_an_unknown_location_warning(app, queue):
+    response = api(queue["bob"], "update_group", {"id": queue["group"], "location_id": None})
+    assert response["messages"][0]["text"] == "Unknown location (id: None)"
+
+
+@pytest.mark.parametrize("endpoint", ["update_ticket", "update_group"])
+def test_an_assignment_id_that_isnt_a_number_gets_a_warning(app, queue, endpoint):
+    item = queue["group"] if endpoint == "update_group" else queue["bob_ticket"]
+    response = api(queue["bob"], endpoint, {"id": item, "assignment_id": "abc"})
+    assert response["messages"][0]["text"] == "Unknown assignment (id: abc)"
+
+
+@pytest.mark.parametrize("endpoint", ["update_ticket", "update_group"])
+def test_an_update_can_name_items_by_ids_sent_as_text(app, queue, endpoint):
+    item = queue["group"] if endpoint == "update_group" else queue["bob_ticket"]
+    with app.app_context():
+        assignment = str(Assignment.query.one().id)
+    api(queue["bob"], endpoint, {"id": str(item), "assignment_id": assignment, "question": "7"})
+    with app.app_context():
+        assert db.session.get(Group if endpoint == "update_group" else Ticket, item).question == "7"
+
+
+def test_a_ticket_move_to_an_unknown_location_gets_a_warning(app, queue):
+    response = api(queue["bob"], "update_ticket", {"id": queue["bob_ticket"], "location_id": 99999})
+    assert response["messages"][0]["text"] == "Unknown location (id: 99999)"
