@@ -1803,8 +1803,8 @@ def leave_current_groups():
         ):
             # Take the ticket off the queue if the group is closed or the
             # ticket's creator leaves. A resolved ticket stays resolved.
-            prev_attendance.group.ticket.status = TicketStatus.deleted
-            emit_event(prev_attendance.group.ticket, TicketEventType.delete)
+            ticket.status = TicketStatus.deleted
+            emit_event(ticket, TicketEventType.delete)
 
         if not other_attendances:
             prev_attendance.group.group_status = GroupStatus.resolved
