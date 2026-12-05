@@ -356,7 +356,13 @@ def emit_event(ticket, event_type):
         event_type=event_type, ticket=ticket, user=current_user, course=get_course()
     )
     db.session.add(ticket_event)
-    db.session.commit()
+    # The caller commits once it has changed everything: a commit here would
+    # release the locks get_tickets took, and a refusal partway through a bulk
+    # action would leave the earlier tickets changed. Flushing and expiring the
+    # ticket instead sends it as the database now has it, with its helper and
+    # history loaded again, as the commit used to.
+    db.session.flush()
+    db.session.expire(ticket)
     add_response("event", {"type": event_type.name, "ticket": ticket_json(ticket)})
 
 
@@ -1100,6 +1106,7 @@ def create(form):
     db.session.commit()
 
     emit_event(ticket, TicketEventType.create)
+    db.session.commit()
     return socket_redirect(ticket_id=ticket.id)
 
 
@@ -1110,7 +1117,9 @@ def get_tickets(ticket_ids, lock=False):
     if lock:
         # Only the tickets: Postgres can't lock the chat messages that are
         # outer-joined onto them.
-        query = query.with_for_update(of=Ticket)
+        # In order of id, so two bulk actions on the same tickets lock them in
+        # the same order rather than each waiting on the other.
+        query = query.with_for_update(of=Ticket).order_by(Ticket.id).populate_existing()
     return query.all()
 
 
@@ -1244,19 +1253,20 @@ def juggle(data):
 @is_staff
 def assign(ticket_ids):
     tickets = get_tickets(ticket_ids, True)
-
+    # All of them first, so a refusal leaves every ticket as it was.
+    if any(
+        ticket.status == TicketStatus.assigned and ticket.helper_id != current_user.id
+        for ticket in tickets
+    ):
+        return {
+            "messages": [{
+                "category": "warning",
+                "text": "This ticket has already been assigned to another staff member.",
+                "ttl": 3000,
+            }],
+            "redirect": "/",
+        }
     for ticket in tickets:
-
-        if ticket.status == TicketStatus.assigned and ticket.helper_id != current_user.id:
-            return {
-                "messages": [{
-                    "category": "warning",
-                    "text": "This ticket has already been assigned to another staff member.",
-                    "ttl": 3000,
-                }],
-                "redirect": "/",
-            }
-
         ticket.status = TicketStatus.assigned
         ticket.helper_id = current_user.id
         emit_event(ticket, TicketEventType.assign)
@@ -1413,8 +1423,8 @@ def update_ticket(data, ticket):
     if refused:
         return refused
     apply_ticket_update(data, ticket)
-    db.session.commit()
     emit_event(ticket, TicketEventType.update)
+    db.session.commit()
     return ticket_json(ticket)
 
 
@@ -1710,6 +1720,7 @@ def send_chat_message(data):
 
     if mode == "ticket":
         emit_event(message.ticket, TicketEventType.message_sent)
+        db.session.commit()
     elif mode == "group":
         emit_group_event(message.group, "message_sent")
 
@@ -1776,7 +1787,8 @@ def leave_current_groups():
 
         if not other_attendances:
             prev_attendance.group.group_status = GroupStatus.resolved
-            db.session.commit()
+        db.session.commit()
+        if not other_attendances:
             emit_group_event(prev_attendance.group, "group_closed")
         else:
             emit_group_event(prev_attendance.group, "group_left")
@@ -2188,6 +2200,7 @@ def update_group(data, group):
     emit_group_event(group, "update_group")
     if ticket:
         emit_event(ticket, TicketEventType.update)
+        db.session.commit()
     return group_json(group)
 
 
@@ -2232,6 +2245,7 @@ def create_group_ticket(data, group):
     db.session.commit()
 
     emit_event(ticket, TicketEventType.create)
+    db.session.commit()
     emit_group_event(group, "group_ticket_created")
 
 
