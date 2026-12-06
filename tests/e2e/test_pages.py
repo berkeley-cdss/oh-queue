@@ -88,6 +88,42 @@ def test_user_page(site, app):
     assert site.console_errors() == []
 
 
+def test_user_that_does_not_exist(site):
+    """Staff see that the user isn't found, rather than a blank page."""
+    site.log_in(STAFF)
+    site.visit(f"{COURSE}/user/99999")
+    site.wait(lambda: "Not found" in site.text())
+    assert site.console_errors() == []
+
+
+def test_student_opens_someone_elses_user_page(site, app):
+    site.log_in(STAFF)
+    site.visit(COURSE + "/")
+    with app.app_context():
+        staff_id = User.query.filter_by(email=STAFF.email).one().id
+    site.log_in(STUDENT)
+    site.visit(f"{COURSE}/user/{staff_id}")
+    site.wait(lambda: "Not found" in site.text())
+    # the server's reason shows on this page
+    assert "You don't have permission to do that" in site.text()
+    assert STAFF.email not in site.text()
+    assert site.console_errors() == []
+
+
+def test_user_page_asks_again_after_a_failed_request(site, app):
+    """The first request fails, as if the network were down, and the page asks again
+    once it's back online."""
+    site.log_in(STAFF)
+    site.visit(COURSE + "/")
+    with app.app_context():
+        staff_id = User.query.filter_by(email=STAFF.email).one().id
+    site.watch_requests(fail={"get_user": 1})
+    site.visit(f"{COURSE}/user/{staff_id}")
+    # the page polls every ten seconds, which brings it back online
+    site.wait(lambda: STAFF.email in site.text(), timeout=25)
+    assert site.requests("get_user") == 2
+
+
 def test_group_page(site, app):
     group_id = add_group(app)
     site.log_in(STAFF)
