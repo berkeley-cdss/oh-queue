@@ -80,6 +80,8 @@ def user_json(user):
 
 def message_json(message: ChatMessage):
     return {
+        # How the chat tells which messages it hasn't seen.
+        "id": message.id,
         "user": user_json(message.user),
         "body": message.body,
         "created": message.created.isoformat(),

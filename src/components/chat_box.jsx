@@ -6,9 +6,10 @@ import { notifyUser } from "../common";
 import { MAX_TEXT_LENGTH } from "../limits";
 import { CharacterCount } from "./character_count";
 
-export function ChatBox({ currentUser, id, mode, messages }) {
+// canChat: whether the person may see and send its messages: a group's chat is
+// only for its members and staff, and others are sent none of its messages.
+export function ChatBox({ canChat = true, currentUser, id, mode, messages }) {
   const [typed, setTyped] = React.useState("");
-  const [numMessages, setNumMessages] = React.useState(0);
   const historyRef = React.useRef();
 
   const handleChange = (e) => {
@@ -45,24 +46,55 @@ export function ChatBox({ currentUser, id, mode, messages }) {
     return `${message.user.name} | ${time}`;
   }
 
-  if (messages.length != numMessages) {
-    if (!document.hasFocus()) {
-      const message = messages[messages.length - 1];
+  // The messages each chat shown here had when last seen, by id, so that only
+  // messages that arrive while it's open notify: not those already there when
+  // it's first shown, as when the page opens. By id rather than by position:
+  // a message sent first can be saved last, and so arrive in the middle of the
+  // list. A ticket's page switches from its group's chat to the ticket's own
+  // (often empty) once the group is gone, and may switch back; each chat keeps
+  // its own, so messages sent to one while the other was shown still notify
+  // when it returns.
+  const chat = `${mode}-${id}`;
+  const seen = React.useRef(null);
+  if (seen.current === null) {
+    seen.current = new Map([[chat, new Set(messages.map((m) => m.id))]]);
+  }
+  const currentUserID = currentUser.id;
+  React.useEffect(() => {
+    const before = seen.current.get(chat);
+    seen.current.set(chat, new Set(messages.map((m) => m.id)));
+    if (before === undefined || document.hasFocus()) {
+      return;
+    }
+    // Others' new messages: one's own may have arrived with them.
+    const fromOthers = messages.filter(
+      (message) => !before.has(message.id) && message.user.id !== currentUserID,
+    );
+    if (fromOthers.length === 0) {
+      return;
+    }
+    const last = fromOthers[fromOthers.length - 1];
+    if (fromOthers.length === 1) {
       notifyUser(
-        "New Chat Message from " + message.user.shortName,
-        message.body,
+        "New Chat Message from " + last.user.shortName,
+        last.body,
+        null,
+      );
+    } else {
+      notifyUser(
+        `${fromOthers.length} New Chat Messages`,
+        `${last.user.shortName}: ${last.body}`,
         null,
       );
     }
-    setNumMessages(messages.length);
-  }
+  }, [chat, messages, currentUserID]);
 
   // Who sent each message and when: shown on hover, and read before it by screen readers.
-  const bubble = (message, index, { mine, showIcon }) => {
+  const bubble = (message, { mine, showIcon }) => {
     const { user, body } = message;
     const sender = mine ? "You" : user.name;
     return (
-      <div key={index} className={mine ? "my-chat-bubble" : "chat-bubble"}>
+      <div key={message.id} className={mine ? "my-chat-bubble" : "chat-bubble"}>
         {!mine && (
           <div
             className={showIcon ? "chat-icon" : "chat-icon none"}
@@ -84,7 +116,7 @@ export function ChatBox({ currentUser, id, mode, messages }) {
   };
 
   const body = messages.map((message, i) =>
-    bubble(message, i, {
+    bubble(message, {
       mine: message.user.id === currentUser.id,
       showIcon: !(
         messages[i + 1] && message.user.id === messages[i + 1].user.id
@@ -112,7 +144,10 @@ export function ChatBox({ currentUser, id, mode, messages }) {
             type="text"
             className="form-control"
             aria-label="Message"
-            placeholder="Type a message..."
+            placeholder={
+              canChat ? "Type a message..." : "Join the group to chat"
+            }
+            disabled={!canChat}
             maxLength={MAX_TEXT_LENGTH}
             aria-describedby={`chat-${mode}-${id}-count`}
             onChange={handleChange}
@@ -122,6 +157,7 @@ export function ChatBox({ currentUser, id, mode, messages }) {
             className="btn btn-outline-secondary"
             type="submit"
             aria-label="Send"
+            disabled={!canChat}
           >
             <SendFill aria-hidden="true" />
           </button>
