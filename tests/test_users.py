@@ -368,6 +368,36 @@ def test_abandoned_groups_are_locked_in_order_before_closing(app, monkeypatch):
     assert group_status(app, first) == group_status(app, second) == GroupStatus.resolved
 
 
+def test_an_abandoned_group_closed_while_waiting_for_its_lock_is_left_alone(app, monkeypatch):
+    """Its last member left and closed it while the cleanup waited: it isn't
+    closed a second time, and the cleanup goes on to the next group."""
+    student = app.test_client()
+    log_in(student, "student@example.edu", is_staff=False)
+    first = make_group(app, "cs61a", "student@example.edu")
+    second = make_group(app, "cs61a", "student@example.edu")
+    set_heartbeat(app, "student@example.edu", "cs61a", ABANDONED_GROUP_AGE * 2)
+    lock_rows, delete_group_worker = oh_queue_views.lock_rows, oh_queue_views.delete_group_worker
+    closed = []
+
+    def close_first_meanwhile(model, row_id):
+        if model is Group and row_id == first:
+            with db.engine.connect() as connection:
+                connection.execute(
+                    db.update(Group).where(Group.id == first).values(group_status=GroupStatus.resolved))
+                connection.commit()
+        lock_rows(model, row_id)
+
+    def logged_delete(group, *, emit):
+        closed.append(group.id)
+        delete_group_worker(group, emit=emit)
+
+    monkeypatch.setattr(oh_queue_views, "lock_rows", close_first_meanwhile)
+    monkeypatch.setattr(oh_queue_views, "delete_group_worker", logged_delete)
+    app.test_client().post(COURSE + "/api/connect", json={})
+    assert closed == [second]
+    assert group_status(app, first) == group_status(app, second) == GroupStatus.resolved
+
+
 def test_each_course_looks_for_abandoned_groups_every_few_minutes(app, monkeypatch):
     student = app.test_client()
     log_in(student, "student@example.edu", is_staff=False)
