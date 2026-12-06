@@ -523,12 +523,61 @@ def initialize_response_buffer():
     g.response_buffer = []
 
 
+class RequestData(dict):
+    """A request's JSON object. A field it lacks is a 400, for a malformed
+    request, not a KeyError's 500; .get still gives None."""
+
+    def __missing__(self, key):
+        abort(400, f"The request has no {key}.")
+
+
+def request_object(body):
+    if not isinstance(body, dict):
+        abort(400, "Send a JSON object.")
+    return RequestData(body)
+
+
+def request_ids(body):
+    """A list of row ids, read as as_id reads them."""
+    ids = [as_id(value) for value in body] if isinstance(body, list) else [None]
+    if None in ids:
+        abort(400, "Send a list of ids.")
+    return ids
+
+
+# How the api decorator reads an endpoint's argument, by the argument's name,
+# so a request of the wrong shape is refused with a 400 before the endpoint
+# reads it, instead of failing partway through with a 500.
+REQUEST_READERS = {
+    "data": request_object,
+    "form": request_object,
+    "ticket_ids": request_ids,
+    # One row's id, or None for anything that isn't one, which the endpoint
+    # answers as it does an id it doesn't know: the pages that send these
+    # take them from their own URL, which anyone can type.
+    "ticket_id": as_id,
+    "group_id": as_id,
+    "user_id": as_id,
+    # Anything: the endpoint checks it itself.
+    "body": lambda body: body,
+}
+
+
 def api(endpoint):
     def decorator(f):
+        # The first: requires_ticket_access and requires_group_access add a second.
+        parameter = next(iter(inspect.signature(f).parameters.values()), None)
+        read = REQUEST_READERS[parameter.name] if parameter else None
+        optional = parameter is not None and parameter.default is not inspect.Parameter.empty
+
         @functools.wraps(f)
         def handler():
-            args = request.json
-            resp = f() if args == {} else f(args)
+            body = request.json
+            if parameter is None or (body == {} and optional):
+                # The app sends {} for a request with nothing in it.
+                resp = f()
+            else:
+                resp = f(read(body))
             return jsonify({"action": resp, "updates": g.response_buffer})
 
         bp.add_url_rule(
@@ -627,6 +676,27 @@ def text_error(data, fields, **page):
     return None
 
 
+def flags_error(data, *fields):
+    """The warning for any of the fields that is in ``data`` but isn't true or
+    false, or None."""
+    for field in fields:
+        if field in data and not isinstance(data[field], bool):
+            return socket_error(f"{field} must be true or false.", category="warning")
+    return None
+
+
+def request_time(value):
+    """An ISO 8601 time sent in a request, as the database stores times (UTC,
+    without a time zone), or a 400 if it isn't one."""
+    try:
+        time_ = datetime.datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        abort(400, "Send times in ISO 8601, such as 2026-08-19T17:00:00Z.")
+    if time_.tzinfo is not None:
+        time_ = time_.astimezone(datetime.UTC).replace(tzinfo=None)
+    return time_
+
+
 def socket_redirect(**kwargs):
     return {"redirect": page_path(**kwargs)}
 
@@ -703,9 +773,9 @@ def requires_ticket_access(f):
     @functools.wraps(f)
     def wrapper(*args, **kwds):
         data = args[0]
-        ticket_id = data.get("id")
-        if not ticket_id:
-            return socket_error("Invalid ticket ID")
+        ticket_id = as_id(data.get("id"))
+        if ticket_id is None:
+            abort(400, "Send the ticket's id.")
         ticket = Ticket.query.filter_by(id=ticket_id, course=get_course()).one_or_none()
         if not has_ticket_access(ticket):
             return socket_unauthorized()
@@ -729,9 +799,9 @@ def requires_group_access(f):
     @functools.wraps(f)
     def wrapper(*args, **kwds):
         data = args[0]
-        group_id = data.get("id")
-        if not group_id:
-            return socket_error("Invalid group ID")
+        group_id = as_id(data.get("id"))
+        if group_id is None:
+            abort(400, "Send the group's id.")
         group = Group.query.filter_by(id=group_id, course=get_course()).one_or_none()
         if not has_group_access(group):
             return socket_unauthorized()
@@ -818,10 +888,12 @@ def connect(data=None):
     if data:
         # The page's URL, such as /offerings/<canvas course id>/tickets/<id>/.
         url = data["url"]
+        if not isinstance(url, str):
+            abort(400, "The url must be text.")
         path = urlparse(url).path
         path = path.strip("/")
         parts = path.split("/")
-        if len(parts) >= 2 and parts[-1].isdigit():
+        if len(parts) >= 2 and parts[-1].isascii() and parts[-1].isdigit():
             entity_type = parts[-2]
             entity_id = int(parts[-1])
 
@@ -1188,9 +1260,9 @@ def get_tickets(ticket_ids):
     hold or close one in between. In order of id, so two actions on the same
     tickets take them in the same order rather than each waiting on the other.
     Only the tickets: Postgres can't lock the chat messages that are
-    outer-joined onto them."""
+    outer-joined onto them. A request's ids that aren't a list of ids are a 400."""
     return (
-        Ticket.query.filter(Ticket.id.in_(ticket_ids), Ticket.course == get_course())
+        Ticket.query.filter(Ticket.id.in_(request_ids(ticket_ids)), Ticket.course == get_course())
         .order_by(Ticket.id)
         .with_for_update(of=Ticket)
         .populate_existing()
@@ -1365,17 +1437,17 @@ def juggle(data):
 
 @api("assign")
 @is_staff
-def assign(data):
+def assign(body):
     """Help tickets: a list of their ids, or {"ticket_ids": [...],
     "take_over_from": <helper id>} from the Reassign button, which asks first
     and so may take a ticket from the staff member helping it. Only from that
     one, and only while they're helping it: if it changed hands or went on
     hold after the page loaded, it's refused, so no one loses a ticket the
     confirm didn't name. Help and help all refuse any ticket someone else has."""
-    if isinstance(data, dict):
-        ticket_ids, take_over_from = data.get("ticket_ids"), as_id(data.get("take_over_from"))
+    if isinstance(body, dict):
+        ticket_ids, take_over_from = body.get("ticket_ids"), as_id(body.get("take_over_from"))
     else:
-        ticket_ids, take_over_from = data, None
+        ticket_ids, take_over_from = body, None
     tickets = get_tickets(ticket_ids)
     # All of them first, so a refusal leaves every ticket as it was.
     # A page that hasn't caught up yet may still list a ticket the student
@@ -1573,7 +1645,7 @@ def apply_ticket_update(data, ticket):
         ticket.question = data["question"]
     if current_user.is_staff:
         if "sort_key" in data:
-            ticket.sort_key = data["sort_key"]
+            ticket.sort_key = request_time(data["sort_key"])
 
 
 @api("update_ticket")
@@ -1623,7 +1695,12 @@ def update_assignment(data):
     too_long = text_error(data, NAME_TEXT)
     if too_long:
         return too_long
-    assignment = Assignment.query.filter_by(course=get_course(), id=data["id"]).one()
+    assignment = Assignment.query.filter_by(course=get_course(), id=as_id(data["id"])).one_or_none()
+    if assignment is None:
+        abort(404, "No such assignment.")
+    refused = flags_error(data, "visible")
+    if refused:
+        return refused
     if "name" in data:
         assignment.name = data["name"]
     if "visible" in data:
@@ -1668,7 +1745,14 @@ def add_location(data):
 @api("update_location")
 @is_staff
 def update_location(data):
-    location = Location.query.filter_by(id=data["id"], course=get_course()).one()
+    location = Location.query.filter_by(id=as_id(data["id"]), course=get_course()).one_or_none()
+    if location is None:
+        abort(404, "No such location.")
+    refused = flags_error(data, "visible", "online")
+    if "link" in data and not isinstance(data["link"], str):
+        refused = socket_error("The link must be text.", category="warning")
+    if refused:
+        return refused
     link = add_scheme(data["link"]) if "link" in data else location.link
     if link_too_long(link):
         return link_too_long_error()
@@ -1798,8 +1882,8 @@ def config_from_request(data):
 
 @api("update_config")
 @is_staff
-def update_config(data=EMPTY_BODY):
-    config, error = config_from_request(data)
+def update_config(body=EMPTY_BODY):
+    config, error = config_from_request(body)
     if error:
         return error
     # Lock the course's settings until this request commits, so that two staff
@@ -1866,7 +1950,7 @@ def send_chat_message(data):
     mode = data.get("mode")
     if mode not in ("ticket", "group"):
         return socket_error("Messages can only be sent on a ticket or group")
-    event_id = data.get("id")
+    event_id = as_id(data.get("id"))
     content = data.get("content")
     if not event_id or not content:
         return socket_error("Messages need a ticket or group and some text")
@@ -1909,6 +1993,8 @@ def list_users():
 @api("get_user")
 @logged_in
 def get_user(user_id):
+    if user_id is None:
+        return socket_error("No such user")
     if user_id != current_user.id and not current_user.is_staff:
         return socket_unauthorized()
     user = db.session.get(User, user_id)
@@ -2158,7 +2244,7 @@ def create_group(form):
     too_long = text_error(form, GROUP_TEXT)
     if too_long:
         return too_long
-    assignment_id = form.get("assignment_id")
+    assignment_id = as_id(form.get("assignment_id"))
     location_id = form.get("location_id")
     question = form.get("question")
 
@@ -2269,11 +2355,10 @@ def group_members_on_queue(group):
 
 @api("join_group")
 @logged_in
-def join_group(data):
+def join_group(body):
     # The group's id, with the magic word if the course has one: {"id": ..., "magic_word": ...}.
     # Pages opened before the magic word was needed send just the id.
-    if not isinstance(data, dict):
-        data = {"id": data}
+    data = body if isinstance(body, dict) else {"id": body}
     group_id = data.get("id")
     # Staff can still join to help groups left open when party mode was turned off.
     if not party_enabled() and not current_user.is_staff:
@@ -2505,7 +2590,9 @@ def create_group_ticket(data, group):
 @api("delete_group")
 @is_staff
 def delete_group(group_id):
-    group = Group.query.filter_by(id=group_id, course=get_course()).one()
+    group = Group.query.filter_by(id=group_id, course=get_course()).one_or_none()
+    if group is None:
+        abort(404, "No such group.")
     lock_group(group)
     delete_group_worker(group, emit=True)
     db.session.commit()
