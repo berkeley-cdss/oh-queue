@@ -505,6 +505,10 @@ def staff_short_name(app):
         return User.query.filter_by(email=STAFF.email).one().short_name
 
 
+def chat_input(site):
+    return site.driver.find_element(By.CSS_SELECTOR, ".chat-box input[aria-label=Message]")
+
+
 def add_messages(app, *messages, **chat):
     """Chat messages, as (email of who sent it, body), in one commit, to the chat
     named by chat: ticket_id= or group_id=."""
@@ -588,7 +592,7 @@ def test_chat_when_the_group_goes_away(site, app):
 
 def test_chat_once_the_group_can_be_seen(site, app):
     """A student on a group's page in the background, who can't see its chat, joins
-    it: the messages already there don't notify."""
+    it: the messages already there don't notify. Until then they can't send to it."""
     group_id = add_group(app)
     add_messages(app, ("grouped@example.edu", "Before you joined"), group_id=group_id)
     site.log_in(STUDENT)
@@ -597,6 +601,8 @@ def test_chat_once_the_group_can_be_seen(site, app):
     site.visit(f"{COURSE}/groups/{group_id}")
     site.wait(lambda: "Grouped Student" in site.text())
     assert "Before you joined" not in site.text()
+    assert not chat_input(site).is_enabled()
+    assert chat_input(site).get_attribute("placeholder") == "Join the group to chat"
     with app.app_context():
         student = User.query.filter_by(email=STUDENT.email).one()
         db.session.add(GroupAttendance(group_id=group_id, user_id=student.id, course="cs61a",
@@ -604,6 +610,7 @@ def test_chat_once_the_group_can_be_seen(site, app):
         db.session.commit()
     # the page polls every ten seconds
     site.wait(lambda: "Before you joined" in site.text(), timeout=25)
+    assert chat_input(site).is_enabled()
     assert notifications(site) == []
     assert site.console_errors() == []
 

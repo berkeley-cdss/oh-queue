@@ -75,6 +75,9 @@ export function TicketLayout({ loadTicket, state }) {
   let question = ticketQuestion(state, ticket);
 
   const group = getGroup(state, ticket.group_id);
+  // Whether the person may see and send the chat shown: the group's, if it has
+  // one, is only for its members and staff.
+  const canChat = !group || isStaff(state) || groupIsMine(state, group);
 
   return (
     <div>
@@ -167,7 +170,8 @@ export function TicketLayout({ loadTicket, state }) {
                   chat: a new chat box once they can, rather than one that
                   takes the messages already there for new ones. */}
               <ChatBox
-                key={`${id}-${!group || isStaff(state) || groupIsMine(state, group)}`}
+                key={`${id}-${canChat}`}
+                canChat={canChat}
                 currentUser={state.currentUser}
                 mode={group ? "group" : "ticket"}
                 messages={group ? group.messages : ticket.messages}

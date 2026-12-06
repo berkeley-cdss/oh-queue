@@ -290,6 +290,7 @@ export function PartyGroupLayout({ state, loadGroup }) {
                 messages already there for new ones. */}
             <ChatBox
               key={`${group.id}-${inGroup || staff}`}
+              canChat={inGroup || staff}
               currentUser={state.currentUser}
               id={group.id}
               messages={group.messages}

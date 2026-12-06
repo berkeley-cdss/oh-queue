@@ -6,7 +6,9 @@ import { notifyUser } from "../common";
 import { MAX_TEXT_LENGTH } from "../limits";
 import { CharacterCount } from "./character_count";
 
-export function ChatBox({ currentUser, id, mode, messages }) {
+// canChat: whether the person may see and send its messages: a group's chat is
+// only for its members and staff, and others are sent none of its messages.
+export function ChatBox({ canChat = true, currentUser, id, mode, messages }) {
   const [typed, setTyped] = React.useState("");
   const historyRef = React.useRef();
 
@@ -141,7 +143,10 @@ export function ChatBox({ currentUser, id, mode, messages }) {
             type="text"
             className="form-control"
             aria-label="Message"
-            placeholder="Type a message..."
+            placeholder={
+              canChat ? "Type a message..." : "Join the group to chat"
+            }
+            disabled={!canChat}
             maxLength={MAX_TEXT_LENGTH}
             aria-describedby={`chat-${mode}-${id}-count`}
             onChange={handleChange}
@@ -151,6 +156,7 @@ export function ChatBox({ currentUser, id, mode, messages }) {
             className="btn btn-outline-secondary"
             type="submit"
             aria-label="Send"
+            disabled={!canChat}
           >
             <SendFill aria-hidden="true" />
           </button>
