@@ -2,6 +2,7 @@ import { Link, useParams } from "react-router-dom";
 import moment from "moment";
 import React from "react";
 import { app } from "../app_instance";
+import { Messages } from "./messages";
 import { Navbar } from "./navbar";
 import { NotFound } from "./not_found";
 import { OfflineIndicator } from "./offline_indicator";
@@ -35,6 +36,9 @@ export function UserLayout({ state }) {
       <div>
         <Navbar state={state} mode="ticket_history" />
         <OfflineIndicator offline={state.offline && state.loaded} />
+        <div className="container mt-3">
+          <Messages messages={state.messages} />
+        </div>
       </div>
     );
   }
@@ -43,6 +47,11 @@ export function UserLayout({ state }) {
     return (
       <div>
         <Navbar state={state} mode="ticket_history" />
+        {/* The server's reason, such as an expired sign-in, here rather than
+            on whichever page is opened next. */}
+        <div className="container mt-3">
+          <Messages messages={state.messages} />
+        </div>
         <NotFound />
       </div>
     );
@@ -83,6 +92,7 @@ export function UserLayout({ state }) {
           </div>
         </div>
         <div className="container">
+          <Messages messages={state.messages} />
           <h3 className="h4">History</h3>
           <div>
             <div className="queue">

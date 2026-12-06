@@ -104,6 +104,8 @@ def test_student_opens_someone_elses_user_page(site, app):
     site.log_in(STUDENT)
     site.visit(f"{COURSE}/user/{staff_id}")
     site.wait(lambda: "Not found" in site.text())
+    # the server's reason shows here, not on the next page opened
+    assert "You don't have permission to do that" in site.text()
     assert STAFF.email not in site.text()
     assert site.console_errors() == []
 
