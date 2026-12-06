@@ -272,7 +272,6 @@ export function setTicket(state: State, ticket: Ticket): void {
   }
   /* New ticket notifications for staff */
   if (isStaff(state) && state.config.send_ticket_notifications) {
-    const oldTicket = getTicket(state, ticket.id);
     if (!oldTicket && ticket.status === "pending") {
       const assignment = ticketAssignment(state, ticket);
       const location = ticketLocation(state, ticket);
