@@ -934,3 +934,172 @@ def test_staff_with_a_ticket_dont_stop_a_group_asking_for_help(app, people):
 
     with app.app_context():
         assert db.session.get(Group, group_id).ticket is not None
+
+
+def group_of(app, email):
+    """The ids of the groups the student is in now."""
+    from oh_queue.models import GroupAttendance, GroupAttendanceStatus, User
+
+    with app.app_context():
+        user = User.query.filter_by(email=email).one()
+        return sorted(
+            attendance.group_id for attendance in GroupAttendance.query.filter_by(
+                user_id=user.id, group_attendance_status=GroupAttendanceStatus.present)
+        )
+
+
+def user_id(app, email):
+    return staff_id(app, email)
+
+
+def new_group(app, people, who):
+    api(people[who], "create_group", {**people["ids"], "question": who})
+    return group_of(app, f"{who}@example.edu")[0]
+
+
+@pytest.fixture()
+def locked_rows(monkeypatch):
+    """The rows each request locks, as (model, id), in order."""
+    from oh_queue import views
+
+    log = []
+    lock_rows = views.lock_rows
+
+    def logged_lock(model, row_id):
+        log.append((model.__name__, row_id))
+        lock_rows(model, row_id)
+
+    monkeypatch.setattr(views, "lock_rows", logged_lock)
+    return log
+
+
+def test_joining_a_group_locks_the_student_then_both_groups_in_order(app, people, locked_rows):
+    """So two tabs can't each put them in a group, and two students swapping
+    groups wait on each other rather than deadlock."""
+    first = new_group(app, people, "alice")
+    second = new_group(app, people, "bob")
+    bob = user_id(app, "bob@example.edu")
+    locked_rows.clear()
+
+    api(people["bob"], "join_group", first)
+
+    assert locked_rows == [("User", bob), ("Group", first), ("Group", second)]
+    assert group_of(app, "bob@example.edu") == [first]
+
+
+@pytest.mark.parametrize("action", ["create_group", "leave_group"])
+def test_making_or_leaving_a_group_locks_the_student_then_their_group(app, people, locked_rows, action):
+    group = new_group(app, people, "alice")
+    locked_rows.clear()
+
+    api(people["alice"], action, {**people["ids"], "question": "again"})
+
+    assert locked_rows == [("User", user_id(app, "alice@example.edu")), ("Group", group)]
+
+
+def test_leaving_for_another_group_doesnt_commit(app, people, monkeypatch):
+    """Committing on leaving would let the locks go before they're in the next one."""
+    from sqlalchemy import event
+
+    from oh_queue import views
+
+    first = new_group(app, people, "alice")
+    new_group(app, people, "bob")
+    commits = []
+    leave = views.leave_current_groups
+
+    def leave_watching_commits():
+        listener = lambda connection: commits.append(connection)  # noqa: E731
+        event.listen(db.engine, "commit", listener)
+        try:
+            leave()
+        finally:
+            event.remove(db.engine, "commit", listener)
+
+    monkeypatch.setattr(views, "leave_current_groups", leave_watching_commits)
+    api(people["bob"], "join_group", first)
+
+    assert commits == []
+    assert group_of(app, "bob@example.edu") == [first]
+
+
+@pytest.mark.parametrize("action", ["create_group", "join_group", "leave_group"])
+def test_a_student_left_in_two_groups_can_still_change_groups(app, people, action):
+    """As a race from before the locks could leave them. They leave both."""
+    from oh_queue.models import GroupAttendance, GroupStatus
+
+    first = new_group(app, people, "alice")
+    second = new_group(app, people, "bob")
+    other = new_group(app, people, "carol")
+    with app.app_context():
+        db.session.add(GroupAttendance(
+            group_id=second, user_id=user_id(app, "alice@example.edu"), course="cs61a"))
+        db.session.commit()
+
+    payload = {"id": other} if action == "join_group" else {**people["ids"], "question": "again"}
+    api(people["alice"], action, payload)
+
+    now = group_of(app, "alice@example.edu")
+    assert first not in now and second not in now and len(now) == (0 if action == "leave_group" else 1)
+    with app.app_context():
+        assert db.session.get(Group, first).group_status == GroupStatus.resolved
+        assert db.session.get(Group, second).group_status == GroupStatus.active
+
+
+def test_a_group_closed_while_joining_it_cant_be_joined(app, people, monkeypatch):
+    """Its last member left while this waited for the group's lock."""
+    from oh_queue import views
+    from oh_queue.models import GroupStatus
+
+    group = new_group(app, people, "alice")
+    lock_rows = views.lock_rows
+
+    def close_first(model, row_id):
+        if model is Group:
+            with db.engine.connect() as connection:
+                connection.execute(
+                    db.update(Group).where(Group.id == group).values(group_status=GroupStatus.resolved))
+                connection.commit()
+        lock_rows(model, row_id)
+
+    monkeypatch.setattr(views, "lock_rows", close_first)
+    response = api(people["bob"], "join_group", group)
+
+    assert response["messages"][0]["text"] == "That group has closed."
+    assert group_of(app, "bob@example.edu") == []
+
+
+@pytest.mark.parametrize("action, payload", [
+    ("delete_group", lambda group: group),
+    ("update_group", lambda group: {"id": group, "description": "new"}),
+])
+def test_staff_lock_the_group_before_changing_it_or_its_ticket(app, people, locked_rows, action, payload):
+    """Group first, then its ticket, as a member leaving it locks them: the
+    other way round, the two would wait on each other forever."""
+    ticket, _ = group_ticket(app, people)
+    with app.app_context():
+        group = Group.query.one().id
+    locked_rows.clear()
+
+    api(people["staff"], action, payload(group))
+
+    assert locked_rows == [("Group", group)]
+
+
+def test_rejoining_your_own_group_keeps_it_and_its_ticket(app, people):
+    """As from a second tab, by its only member, who asked for its ticket."""
+    from oh_queue.models import GroupStatus
+
+    group = new_group(app, people, "alice")
+    api(people["alice"], "create_group_ticket", {"id": group})
+    with app.app_context():
+        ticket = db.session.get(Group, group).ticket_id
+
+    response = api(people["alice"], "join_group", group)
+
+    assert response["redirect"] == f"/groups/{group}/"
+    assert group_of(app, "alice@example.edu") == [group]
+    assert members_of(app, group) == ["alice@example.edu"]
+    with app.app_context():
+        assert db.session.get(Group, group).group_status == GroupStatus.active
+        assert db.session.get(Ticket, ticket).status == TicketStatus.pending

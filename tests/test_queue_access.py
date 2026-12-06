@@ -252,6 +252,8 @@ def test_group_members_see_their_group_in_full(queue):
     group = state(queue["bob"])["groups"][0]
     assert group["call_url"].endswith("meet.google.com/bobgroup")
     assert group["messages"][0]["body"] == "group chat"
+    # the chat tells which messages it hasn't seen by their ids
+    assert isinstance(group["messages"][0]["id"], int)
     assert group["attendees"][0]["user"]["email"] == "bob@example.edu"
 
 

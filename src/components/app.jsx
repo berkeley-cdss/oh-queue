@@ -10,6 +10,7 @@ import { setApp } from "../app_instance";
 import { cancelNotification, isPartyRoot } from "../common";
 import { ActivityLogLayout } from "./activity_log_layout";
 import { AdminLayout } from "./admin_layout";
+import { PageErrorBoundary } from "./error_boundary";
 import { ErrorView } from "./error_view";
 import { Home } from "./home";
 import { Party } from "./party";
@@ -243,64 +244,72 @@ export class App extends React.Component {
     return (
       <BrowserRouter basename={window.basePath}>
         <RememberNavigate onNavigate={this.setNavigate} />
-        <div>
-          <Routes>
-            <Route path="/" element={<Root state={state} />} />
-            <Route path="/party" element={<Party state={state} />} />
-            <Route path="/queue" element={<Home state={state} />} />
-            <Route
-              path="/online_setup"
-              element={<StaffOnlineSetup state={state} />}
-            />
-            <Route path="/admin/*" element={<AdminLayout state={state} />} />
-            <Route
-              path="/activity_log/*"
-              element={<ActivityLogLayout state={state} />}
-            />
-            <Route path="/error/*" element={<ErrorView state={state} />} />
-            <Route
-              path="/presence/*"
-              element={
-                <main className="container mt-3">
-                  <h1 className="visually-hidden">{window.courseName} Queue</h1>
-                  <PresenceIndicator state={state} />
-                </main>
-              }
-            />
-            <Route
-              path="/tickets/:id/*"
-              element={
-                <ByID
-                  page={TicketLayout}
-                  state={state}
-                  loadTicket={this.loadTicket}
-                />
-              }
-            />
-            <Route
-              path="/groups/:id/*"
-              element={
-                <ByID
-                  page={PartyGroupLayout}
-                  state={state}
-                  loadGroup={this.loadGroup}
-                />
-              }
-            />
-            <Route path="/user/:id/*" element={<UserLayout state={state} />} />
-            <Route
-              path="*"
-              element={<ErrorView state={state} message="Page Not Found" />}
-            />
-          </Routes>
-        </div>
+        <PageErrorBoundary>
+          <div>
+            <Routes>
+              <Route path="/" element={<Root state={state} />} />
+              <Route path="/party" element={<Party state={state} />} />
+              <Route path="/queue" element={<Home state={state} />} />
+              <Route
+                path="/online_setup"
+                element={<StaffOnlineSetup state={state} />}
+              />
+              <Route path="/admin/*" element={<AdminLayout state={state} />} />
+              <Route
+                path="/activity_log/*"
+                element={<ActivityLogLayout state={state} />}
+              />
+              <Route path="/error/*" element={<ErrorView state={state} />} />
+              <Route
+                path="/presence/*"
+                element={
+                  <main className="container mt-3">
+                    <h1 className="visually-hidden">
+                      {window.courseName} Queue
+                    </h1>
+                    <PresenceIndicator state={state} />
+                  </main>
+                }
+              />
+              <Route
+                path="/tickets/:id/*"
+                element={
+                  <ByID
+                    page={TicketLayout}
+                    state={state}
+                    loadTicket={this.loadTicket}
+                  />
+                }
+              />
+              <Route
+                path="/groups/:id/*"
+                element={
+                  <ByID
+                    page={PartyGroupLayout}
+                    state={state}
+                    loadGroup={this.loadGroup}
+                  />
+                }
+              />
+              <Route
+                path="/user/:id/*"
+                element={<ByID page={UserLayout} state={state} />}
+              />
+              <Route
+                path="*"
+                element={<ErrorView state={state} message="Page Not Found" />}
+              />
+            </Routes>
+          </div>
+        </PageErrorBoundary>
       </BrowserRouter>
     );
   }
 }
 
-// A new page for each ticket or group, so nothing typed into or loaded for one
-// (a description, an assignment) carries over to the next, as after Next Ticket.
+// A new page for each ticket, group or user, so nothing typed into or loaded for
+// one (a description, an assignment, a user's history) carries over to the next,
+// as after Next Ticket.
 function ByID({ page: Page, ...props }) {
   const { id } = useParams();
   return <Page key={id} {...props} />;

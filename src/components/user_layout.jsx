@@ -2,44 +2,76 @@ import { Link, useParams } from "react-router-dom";
 import moment from "moment";
 import React from "react";
 import { app } from "../app_instance";
+import { Messages } from "./messages";
 import { Navbar } from "./navbar";
+import { NotFound } from "./not_found";
 import { OfflineIndicator } from "./offline_indicator";
 import { Pager } from "./pager";
 import { Pronouns } from "./pronouns";
 import { Row } from "./row";
-import { timeComparator } from "../state";
+import { ticketLocation, timeComparator } from "../state";
 
 export function UserLayout({ state }) {
   const userID = +useParams().id;
 
-  const [userData, setUserData] = React.useState({});
-  const [isLoading, setIsLoading] = React.useState(false);
+  // undefined until the server answers; null if the user doesn't exist or this
+  // person can't see them, which the server answers with an error.
+  const [userData, setUserData] = React.useState(undefined);
   const [page, setPage] = React.useState(0);
 
-  if (app && !isLoading && Object.keys(userData).length === 0) {
-    setIsLoading(true);
-    app.makeRequest("get_user", userID, false, (userData) => {
-      setUserData(userData);
-    });
+  // Asked for once, and again whenever the connection comes back, since a
+  // failed request leaves the page offline and calls no callback.
+  const online = !state.offline;
+  const answered = userData !== undefined;
+  React.useEffect(() => {
+    if (online && !answered) {
+      app.makeRequest("get_user", userID, (data) => {
+        setUserData(data && data.user && data.tickets ? data : null);
+      });
+    }
+  }, [userID, online, answered]);
+
+  if (userData === undefined) {
+    return (
+      <div>
+        <Navbar state={state} mode="ticket_history" />
+        <OfflineIndicator offline={state.offline && state.loaded} />
+        <div className="container mt-3">
+          <Messages messages={state.messages} />
+        </div>
+      </div>
+    );
   }
 
-  if (Object.keys(userData).length === 0) {
-    return null;
+  if (userData === null) {
+    return (
+      <div>
+        <Navbar state={state} mode="ticket_history" />
+        {/* The server's reason, such as an expired sign-in, so it shows on
+            this page too. It stays until dismissed, so pages opened after
+            this one show it as well. */}
+        <div className="container mt-3">
+          <Messages messages={state.messages} />
+        </div>
+        <NotFound />
+      </div>
+    );
   }
 
-  const ticketRows = userData.tickets.map((ticket) => [
-    moment.utc(ticket.created),
-    <Row
-      title={(ticket.user ? ticket.user.name : "Someone") + "'s Ticket"}
-      link={`/tickets/${ticket.id}`}
-      prop1={moment().to(moment.utc(ticket.created))}
-      prop2={state.locations[ticket.location_id].name}
-    />,
-  ]);
-
-  const rows = ticketRows
-    .sort((a, b) => -timeComparator(a[0], b[0]))
-    .map((x) => x[1]);
+  const rows = [...userData.tickets]
+    .sort(
+      (a, b) => -timeComparator(moment.utc(a.created), moment.utc(b.created)),
+    )
+    .map((ticket) => (
+      <Row
+        key={ticket.id}
+        title={(ticket.user ? ticket.user.name : "Someone") + "'s Ticket"}
+        link={`/tickets/${ticket.id}`}
+        prop1={moment().to(moment.utc(ticket.created))}
+        // The page's locations may not have arrived yet.
+        prop2={ticketLocation(state, ticket)?.name ?? ""}
+      />
+    ));
 
   return (
     <div>
@@ -61,6 +93,7 @@ export function UserLayout({ state }) {
           </div>
         </div>
         <div className="container">
+          <Messages messages={state.messages} />
           <h3 className="h4">History</h3>
           <div>
             <div className="queue">
