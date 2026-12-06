@@ -545,3 +545,87 @@ def test_banners_stay_on_their_page(site, app):
     site.wait(lambda: current_nav_link(site) == "Party")
     assert "Invalid magic_word" not in site.text()
     assert site.console_errors() == []
+
+
+def test_sign_in_expired_banner_goes_with_the_page_it_sends_people_to(site, app, monkeypatch):
+    """A group page sends someone whose sign-in expired to the home page, by itself:
+    the banner saying why goes with them."""
+    group_id = add_group(app)
+    site.log_in(STUDENT)
+    monkeypatch.setitem(app.config, "SIGN_IN_MAX_AGE", -1)
+    site.visit(f"{COURSE}/groups/{group_id}")
+    site.wait(lambda: site.driver.current_url.rstrip("/") == f"{site.base_url}{COURSE}")
+    # the home page as it's drawn for signed-out visitors
+    site.button("Login")
+    assert "Your sign-in expired" in site.text()
+    assert site.console_errors() == []
+
+
+def add_student_ticket(app):
+    """A waiting ticket of the seeded student's, and its id."""
+    with app.app_context():
+        student = student_in_cs61a(STUDENT.email, STUDENT.name)
+        ticket = Ticket(user=student, status=TicketStatus.pending, assignment_id=1, location_id=1,
+                        question="3", description="", course="cs61a")
+        db.session.add_all([student, ticket])
+        db.session.commit()
+        return ticket.id
+
+
+def save_too_long_description(site):
+    """Asks to save a description longer than the server takes, which it refuses
+    without leaving the page. The box stops typing at the limit, so this goes
+    around it."""
+    site.wait(lambda: site.driver.find_element(By.CSS_SELECTOR, "textarea.description-box"))
+    site.driver.execute_script("""
+        const box = document.querySelector("textarea.description-box");
+        box.removeAttribute("maxlength");
+        const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+        setValue.call(box, "x".repeat(5001));
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+    """)
+    site.button("Save Description").click()
+
+
+def test_banner_stays_on_a_page_linked_with_and_without_a_slash(site, app):
+    """/tickets/5 and /tickets/5/ are the same page, so going from one to the other
+    keeps its banners."""
+    ticket_id = add_student_ticket(app)
+    site.log_in(STUDENT)
+    site.visit(f"{COURSE}/tickets/{ticket_id}")
+    save_too_long_description(site)
+    site.wait(lambda: "That description is too long" in site.text())
+    # the navbar's link to the ticket ends in a slash
+    site.button("My Request").click()
+    site.wait(lambda: site.driver.current_url.endswith(f"/tickets/{ticket_id}/"))
+    # The page is the same either way, so there's no change to wait for.
+    time.sleep(1)
+    assert "That description is too long" in site.text()
+    assert site.console_errors() == []
+
+
+def test_answer_for_a_page_already_left_shows_nowhere(site, app):
+    """The refusal of a save that answers after someone has gone on to the queue isn't
+    shown there, nor on going back to the ticket."""
+    ticket_id = add_student_ticket(app)
+    site.log_in(STUDENT)
+    # Saves are answered two seconds late, and window.answered says when.
+    site.scripts.append(site.add_script("""(() => {
+        const fetch = window.fetch;
+        window.fetch = (url, ...rest) => String(url).endsWith("/api/update_ticket")
+          ? new Promise((resolve) => setTimeout(resolve, 2000))
+              .then(() => fetch(url, ...rest))
+              .then((response) => { window.answered = true; return response; })
+          : fetch(url, ...rest);
+    })();"""))
+    site.visit(f"{COURSE}/tickets/{ticket_id}")
+    save_too_long_description(site)
+    site.button("Queue").click()
+    site.wait(lambda: current_nav_link(site) == "Queue")
+    site.wait(lambda: site.driver.execute_script("return window.answered"))
+    time.sleep(0.5)
+    assert "That description is too long" not in site.text()
+    site.driver.back()
+    site.wait(lambda: site.driver.find_elements(By.CSS_SELECTOR, "textarea.description-box"))
+    assert "That description is too long" not in site.text()
+    assert site.console_errors() == []

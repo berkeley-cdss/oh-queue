@@ -5,6 +5,7 @@ import {
   Routes,
   useLocation,
   useNavigate,
+  useNavigationType,
   useParams,
 } from "react-router-dom";
 import { setApp } from "../app_instance";
@@ -28,6 +29,7 @@ import {
   isStaff,
   loadTicket,
   openPage,
+  pagePath,
   receiveGroup,
   receiveTicket,
   setGroup,
@@ -76,11 +78,12 @@ export class App extends React.Component {
     this.setNavigate = (navigate) => {
       this.navigate = navigate;
     };
-    // The open page's path, without the course's base path.
+    // The open page's path (see pagePath), without the course's base path.
     this.pathname = null;
-    this.setPathname = (pathname) => {
-      this.pathname = pathname;
-      if (openPage(this.state, pathname)) {
+    this.setPathname = (pathname, sentOn) => {
+      const previousPath = this.pathname;
+      this.pathname = pagePath(pathname);
+      if (openPage(this.state, pathname, previousPath, sentOn)) {
         this.refresh();
       }
     };
@@ -218,17 +221,22 @@ export class App extends React.Component {
       callback = follow_redirect;
       follow_redirect = false;
     }
+    // The page asking. Its answer's messages are for it, so someone who has
+    // gone on to another page by the time the answer comes doesn't see them,
+    // as they don't see the rest of a page they left.
+    const askingPath = this.pathname;
     let cb = (response) => {
       if (response == null) {
         if (callback) callback(response);
         return;
       }
-      let messages = response.messages || [];
       // Messages sent with a redirect are for the page it goes to.
-      const path =
-        follow_redirect && response.redirect
-          ? response.redirect
-          : this.pathname;
+      const redirected = follow_redirect && response.redirect;
+      let messages =
+        redirected || askingPath === this.pathname
+          ? response.messages || []
+          : [];
+      const path = redirected ? response.redirect : askingPath;
       for (var message of messages) {
         this.addMessage(message.text, message.category, message.ttl, path);
       }
@@ -325,13 +333,15 @@ function ByID({ page: Page, ...props }) {
   return <Page key={id} {...props} />;
 }
 
-// Tells App which page is open, before it's drawn, so that the banners of the
-// page before it are gone from it.
+// Tells App which page is open, and whether the page before it sent people on
+// to it by itself (with <Navigate replace>), so that App can drop the banners
+// of pages that were left.
 function ReportPathname({ onPathname }) {
   const { pathname } = useLocation();
+  const sentOn = useNavigationType() === "REPLACE";
   React.useLayoutEffect(() => {
-    onPathname(pathname);
-  }, [pathname, onPathname]);
+    onPathname(pathname, sentOn);
+  }, [pathname, sentOn, onPathname]);
   return null;
 }
 
