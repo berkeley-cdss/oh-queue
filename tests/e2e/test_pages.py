@@ -815,27 +815,23 @@ def test_banner_stays_on_a_page_linked_with_and_without_a_slash(site, app):
     assert site.console_errors() == []
 
 
-def test_answer_for_a_page_already_left_shows_nowhere(site, app):
-    """The refusal of a save that answers after someone has gone on to the queue isn't
-    shown there, nor on going back to the ticket."""
+def test_late_refusal_shows_on_the_page_open_when_it_comes(site, app):
+    """The refusal of a save that answers after someone has gone on to the queue
+    shows there, so they know it wasn't saved, and goes when they leave the queue."""
     ticket_id = add_student_ticket(app)
     site.log_in(STUDENT)
-    # Saves are answered two seconds late, and window.answered says when.
+    # Saves are answered two seconds late.
     site.scripts.append(site.add_script("""(() => {
         const fetch = window.fetch;
         window.fetch = (url, ...rest) => String(url).endsWith("/api/update_ticket")
-          ? new Promise((resolve) => setTimeout(resolve, 2000))
-              .then(() => fetch(url, ...rest))
-              .then((response) => { window.answered = true; return response; })
+          ? new Promise((resolve) => setTimeout(resolve, 2000)).then(() => fetch(url, ...rest))
           : fetch(url, ...rest);
     })();"""))
     site.visit(f"{COURSE}/tickets/{ticket_id}")
     save_too_long_description(site)
     site.button("Queue").click()
     site.wait(lambda: current_nav_link(site) == "Queue")
-    site.wait(lambda: site.driver.execute_script("return window.answered"))
-    time.sleep(0.5)
-    assert "That description is too long" not in site.text()
+    site.wait(lambda: "That description is too long" in site.text())
     site.driver.back()
     site.wait(lambda: site.driver.find_elements(By.CSS_SELECTOR, "textarea.description-box"))
     assert "That description is too long" not in site.text()

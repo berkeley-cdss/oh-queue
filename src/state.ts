@@ -409,9 +409,9 @@ export function pagePath(path: string): string {
   return path.length > 1 ? path.replace(/\/+$/, "") : path;
 }
 
-// Whether a message shows on the page at path. A message is for the page that
-// asked the server when it arrived or, if it came with a redirect, the page it
-// redirected to; one that arrived before any page opened is for the first.
+// Whether a message shows on the page at path. A message is for the page open
+// when it arrived or, if it came with a redirect, the page it redirected to;
+// one that arrived before any page opened is for the first.
 export function isForPage(message: Message, path: string): boolean {
   return message.path === null || message.path === pagePath(path);
 }

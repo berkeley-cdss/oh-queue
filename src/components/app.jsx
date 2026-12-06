@@ -221,22 +221,20 @@ export class App extends React.Component {
       callback = follow_redirect;
       follow_redirect = false;
     }
-    // The page asking. Its answer's messages are for it, so someone who has
-    // gone on to another page by the time the answer comes doesn't see them,
-    // as they don't see the rest of a page they left.
-    const askingPath = this.pathname;
     let cb = (response) => {
       if (response == null) {
         if (callback) callback(response);
         return;
       }
-      // Messages sent with a redirect are for the page it goes to.
-      const redirected = follow_redirect && response.redirect;
-      let messages =
-        redirected || askingPath === this.pathname
-          ? response.messages || []
-          : [];
-      const path = redirected ? response.redirect : askingPath;
+      let messages = response.messages || [];
+      // Messages sent with a redirect are for the page it goes to. Others are
+      // for the page open when they come, even if the request was sent from
+      // another, so that a refusal that comes late, as a save's after
+      // someone moved on, is still seen.
+      const path =
+        follow_redirect && response.redirect
+          ? response.redirect
+          : this.pathname;
       for (var message of messages) {
         this.addMessage(message.text, message.category, message.ttl, path);
       }
