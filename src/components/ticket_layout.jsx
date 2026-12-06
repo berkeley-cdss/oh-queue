@@ -94,7 +94,12 @@ export function TicketLayout({ loadTicket, state }) {
             <div className="col-12">
               <h2 className="ticket-view-name text-center">
                 {group ? (
-                  `${group.attendees[0].user.shortName}'s Group`
+                  // A group with no one in it, rather than a blank page.
+                  group.attendees[0] ? (
+                    `${group.attendees[0].user.shortName}'s Group`
+                  ) : (
+                    "Group"
+                  )
                 ) : ticket.status === "pending" && isStaff(state) ? (
                   "Help to View Name"
                 ) : (
