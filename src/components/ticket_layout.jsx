@@ -14,6 +14,8 @@ import { UpdateLocationBox } from "./update_location_box";
 import {
   getGroup,
   getTicket,
+  groupIsMine,
+  isActive,
   isLoading,
   isStaff,
   isTicketHelper,
@@ -74,6 +76,11 @@ export function TicketLayout({ loadTicket, state }) {
   let question = ticketQuestion(state, ticket);
 
   const group = getGroup(state, ticket.group_id);
+  // Whether the person may see and send the chat shown: the group's, if it has
+  // one, is only for its members and staff.
+  const canChat = !group || isStaff(state) || groupIsMine(state, group);
+  // A resolved or deleted ticket is kept as it was: the server refuses changes.
+  const editable = isActive(ticket) && !ticket.group_id;
 
   return (
     <div>
@@ -93,7 +100,12 @@ export function TicketLayout({ loadTicket, state }) {
             <div className="col-12">
               <h2 className="ticket-view-name text-center">
                 {group ? (
-                  `${group.attendees[0].user.shortName}'s Group`
+                  // A group with no one in it, rather than a blank page.
+                  group.attendees[0] ? (
+                    `${group.attendees[0].user.shortName}'s Group`
+                  ) : (
+                    "Group"
+                  )
                 ) : ticket.status === "pending" && isStaff(state) ? (
                   "Help to View Name"
                 ) : (
@@ -117,7 +129,7 @@ export function TicketLayout({ loadTicket, state }) {
             <div className="col-12 col-md-6 offset-md-3">
               <hr />
               <DescriptionBox
-                locked={!!ticket.group_id}
+                locked={!editable}
                 state={state}
                 ticket={ticket}
                 prompt="Please describe your issue below:"
@@ -133,7 +145,7 @@ export function TicketLayout({ loadTicket, state }) {
               />
             </div>
           </div>
-          {!ticket.group_id && (
+          {editable && (
             <div className="row">
               <div className="col-12 col-md-6 offset-md-3">
                 <hr />
@@ -145,7 +157,7 @@ export function TicketLayout({ loadTicket, state }) {
               </div>
             </div>
           )}
-          {!ticket.group_id && (
+          {editable && (
             <div className="row">
               <div className="col-12 col-md-6 offset-md-3">
                 <hr />
@@ -157,8 +169,12 @@ export function TicketLayout({ loadTicket, state }) {
           <div className="row">
             <div className="col-12 col-md-6 offset-md-3">
               <hr />
+              {/* A group's messages are left out for those who can't see its
+                  chat: a new chat box once they can, rather than one that
+                  takes the messages already there for new ones. */}
               <ChatBox
-                key={id}
+                key={`${id}-${canChat}`}
+                canChat={canChat}
                 currentUser={state.currentUser}
                 mode={group ? "group" : "ticket"}
                 messages={group ? group.messages : ticket.messages}

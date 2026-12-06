@@ -19,12 +19,16 @@ export function GroupCard({ group, state }) {
     "border-primary": inGroup,
   });
 
-  const ownerName = group.attendees[0].user.shortName;
+  // A group with no one in it shows as a student's, rather than blanking the
+  // page.
+  const ownerName = group.attendees[0]?.user.shortName ?? "A student";
 
   const joinText =
-    group.attendees.length === 1
-      ? `Join ${ownerName}!`
-      : `Join ${ownerName} and ${group.attendees.length - 1} others!`;
+    group.attendees.length === 0
+      ? "Join the group!"
+      : group.attendees.length === 1
+        ? `Join ${ownerName}!`
+        : `Join ${ownerName} and ${group.attendees.length - 1} others!`;
 
   const handleJoin = () => {
     const join = () => joinGroup(state, group.id);
