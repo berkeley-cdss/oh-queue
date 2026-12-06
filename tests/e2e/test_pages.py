@@ -233,12 +233,13 @@ def set_attendance(app, group_id, email, status):
 
 def fake_notifications(site):
     """From the next page opened: the page is in the background, and the
-    notifications it shows are recorded in window.notifications, with whether
-    each has been closed."""
+    notifications it shows are recorded in window.notifications, with their text
+    and whether each has been closed."""
     site.scripts.append(site.add_script("""(() => {
         window.notifications = [];
-        window.Notification = function (title) {
+        window.Notification = function (title, options) {
             this.title = title;
+            this.body = options && options.body;
             this.closed = false;
             window.notifications.push(this);
         };
@@ -257,6 +258,12 @@ def name_called(site):
     """Whether each "Your name is being called" notification is still open."""
     return site.driver.execute_script("""return window.notifications
         .filter((n) => n.title === "Your name is being called").map((n) => !n.closed)""")
+
+
+def name_called_by(site):
+    """The text of each "Your name is being called" notification."""
+    return site.driver.execute_script("""return window.notifications
+        .filter((n) => n.title === "Your name is being called").map((n) => n.body)""")
 
 
 def test_group_member_is_told_their_name_is_called(site, app):
@@ -305,6 +312,55 @@ def test_name_called_closes_after_leaving_the_group(site, app):
     set_ticket_status(app, ticket_id, TicketStatus.pending)
     # ...staff put the ticket back in the queue.
     site.wait(lambda: name_called(site) == [False], timeout=25)
+    assert site.console_errors() == []
+
+
+def test_group_member_is_told_when_the_ticket_is_taken_at_once(site, app):
+    """A group's ticket asked for and taken between two of a member's updates, so
+    their page never sees it waiting: they're still told."""
+    staff_and_student_signed_in(site)
+    fake_notifications(site)
+    site.visit(COURSE + "/party")
+    site.settle()
+    ticket_id, _ = group_with_a_ticket(app, STUDENT.email)
+    help_ticket(app, ticket_id)
+    # the page polls every ten seconds
+    site.wait(lambda: name_called(site) == [True], timeout=25)
+    assert site.console_errors() == []
+
+
+def test_name_called_when_staff_continue_a_ticket_on_hold(site, app):
+    staff_and_student_signed_in(site)
+    ticket_id = add_ticket(app, STUDENT.email)
+    help_ticket(app, ticket_id)
+    set_ticket_status(app, ticket_id, TicketStatus.juggled)
+    fake_notifications(site)
+    site.visit(COURSE + "/")
+    site.settle()
+    set_ticket_status(app, ticket_id, TicketStatus.assigned)
+    # the page polls every ten seconds
+    site.wait(lambda: name_called(site) == [True], timeout=25)
+    assert site.console_errors() == []
+
+
+def test_name_called_again_when_the_ticket_is_handed_on(site, app):
+    """A ticket already being helped when the page opens isn't announced; handed to
+    someone else, it is, naming them."""
+    site.log_in(ADMIN)
+    site.visit(COURSE + "/")
+    staff_and_student_signed_in(site)
+    ticket_id = add_ticket(app, STUDENT.email)
+    help_ticket(app, ticket_id)
+    fake_notifications(site)
+    site.visit(COURSE + "/")
+    site.settle()
+    assert name_called(site) == []
+    with app.app_context():
+        db.session.get(Ticket, ticket_id).helper = User.query.filter_by(email=ADMIN.email).one()
+        db.session.commit()
+    # the page polls every ten seconds
+    site.wait(lambda: name_called(site) == [True], timeout=25)
+    assert name_called_by(site) == [f"{ADMIN.name} is looking for you in Cory 247"]
     assert site.console_errors() == []
 
 

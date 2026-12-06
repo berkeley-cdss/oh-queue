@@ -252,16 +252,24 @@ export function setTicket(state: State, ticket: Ticket): void {
   // ticket the person made themselves, so a group's other members would never
   // be told, and which may be another of their tickets.
   const oldTicket = getTicket(state, ticket.id);
-  if (oldTicket?.status === "assigned" && ticket.status !== "assigned") {
+  const wasAssigned = oldTicket?.status === "assigned";
+  // Staff have come to find them: taken from the queue, or from hold or a
+  // re-request (Continue), or handed to another helper, who is now the one
+  // looking. Or taken before the page saw it pending, as a group's ticket can
+  // be between two of its other members' updates: but not one already being
+  // helped when the page opened.
+  const called =
+    ticket.status === "assigned" &&
+    (oldTicket
+      ? !wasAssigned || oldTicket.helper?.id !== ticket.helper?.id
+      : state.loaded);
+  if (wasAssigned && ticket.status !== "assigned") {
     // Whoever's ticket it is now: someone told their name was called may have
     // left the group since.
     cancelNotification(ticket.id + ".assign");
-  } else if (
-    oldTicket?.status === "pending" &&
-    ticket.status === "assigned" &&
-    ticketIsMine(state, ticket, true)
-  ) {
+  } else if (called && ticketIsMine(state, ticket, true)) {
     const location = ticketLocation(state, ticket);
+    // The same tag, so it replaces one about an earlier helper.
     notifyUser(
       "Your name is being called",
       (ticket.helper?.name ?? "Staff") +
