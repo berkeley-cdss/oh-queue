@@ -14,6 +14,7 @@ import { UpdateLocationBox } from "./update_location_box";
 import {
   getGroup,
   getTicket,
+  groupIsMine,
   isLoading,
   isStaff,
   isTicketHelper,
@@ -157,8 +158,11 @@ export function TicketLayout({ loadTicket, state }) {
           <div className="row">
             <div className="col-12 col-md-6 offset-md-3">
               <hr />
+              {/* A group's messages are left out for those who can't see its
+                  chat: a new chat box once they can, rather than one that
+                  takes the messages already there for new ones. */}
               <ChatBox
-                key={id}
+                key={`${id}-${!group || isStaff(state) || groupIsMine(state, group)}`}
                 currentUser={state.currentUser}
                 mode={group ? "group" : "ticket"}
                 messages={group ? group.messages : ticket.messages}

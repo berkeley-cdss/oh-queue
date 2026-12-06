@@ -606,3 +606,48 @@ def test_chat_once_the_group_can_be_seen(site, app):
     site.wait(lambda: "Before you joined" in site.text(), timeout=25)
     assert notifications(site) == []
     assert site.console_errors() == []
+
+
+def test_ticket_page_chat_once_the_group_can_be_seen_again(site, app):
+    """The ticket's maker, on its page in the background, is out of its group for a
+    while, so can't see the group's chat, then back: its old messages don't notify.
+    Another student stays in the group: a group its last member leaves is closed."""
+    site.log_in(STAFF)
+    site.visit(COURSE + "/")
+    site.log_in(STUDENT)
+    site.visit(COURSE + "/")
+    ticket_id = add_ticket(app, STUDENT.email)
+    with app.app_context():
+        ConfigEntry.query.filter_by(course="cs61a", key="party_enabled").one().value = "true"
+        student = User.query.filter_by(email=STUDENT.email).one()
+        group = Group(question="3", description="", assignment_id=1, location_id=1, course="cs61a",
+                      group_status=GroupStatus.active, ticket_id=ticket_id)
+        db.session.add(group)
+        db.session.flush()
+        attendance = GroupAttendance(group_id=group.id, user_id=student.id, course="cs61a",
+                                     group_attendance_status=GroupAttendanceStatus.present)
+        other = student_in_cs61a("other@example.edu", "Other Student")
+        db.session.add_all([attendance, other])
+        db.session.flush()
+        db.session.add(GroupAttendance(group_id=group.id, user_id=other.id, course="cs61a",
+                                       group_attendance_status=GroupAttendanceStatus.present))
+        db.session.commit()
+        group_id, attendance_id = group.id, attendance.id
+    add_messages(app, (STAFF.email, "Group message"), group_id=group_id)
+    fake_notifications(site)
+    site.visit(f"{COURSE}/tickets/{ticket_id}")
+    site.wait(lambda: "Group message" in site.text())
+
+    def set_attendance(status):
+        with app.app_context():
+            db.session.get(GroupAttendance, attendance_id).group_attendance_status = status
+            db.session.commit()
+
+    # the page polls every ten seconds
+    set_attendance(GroupAttendanceStatus.gone)
+    site.wait(lambda: "Group message" not in site.text()
+              and site.driver.find_elements(By.CSS_SELECTOR, ".chat-box input[aria-label=Message]"), timeout=25)
+    set_attendance(GroupAttendanceStatus.present)
+    site.wait(lambda: "Group message" in site.text(), timeout=25)
+    assert notifications(site) == []
+    assert site.console_errors() == []

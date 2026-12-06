@@ -504,6 +504,9 @@ class GroupAttendance(db.Model):
 
 
 class ChatMessage(db.Model):
+    # A ticket's or group's messages are in the order they were sent, which the
+    # database doesn't otherwise promise: the chat shows them in that order, and
+    # takes those after the ones it has seen for new ones.
     __tablename__ = "chat_message"
     id = db.Column(db.Integer, primary_key=True)
     created = db.Column(db.DateTime, default=db.func.now())
@@ -514,10 +517,10 @@ class ChatMessage(db.Model):
     user = db.relationship(User, foreign_keys=[user_id])
 
     ticket_id = db.Column(db.ForeignKey("ticket.id"), nullable=True, index=True)
-    ticket = db.relationship("Ticket", backref=db.backref("messages", lazy="joined"))
+    ticket = db.relationship("Ticket", backref=db.backref("messages", lazy="joined", order_by="ChatMessage.id"))
 
     group_id = db.Column(db.ForeignKey("group.id"), nullable=True, index=True)
-    group = db.relationship("Group", backref=db.backref("messages", lazy="joined"))
+    group = db.relationship("Group", backref=db.backref("messages", lazy="joined", order_by="ChatMessage.id"))
 
     course = db.Column(db.String(255), nullable=False, index=True)
 

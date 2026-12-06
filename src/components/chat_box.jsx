@@ -51,7 +51,10 @@ export function ChatBox({ currentUser, id, mode, messages }) {
   // may switch back; each chat keeps its own count, so messages sent to one
   // while the other was shown still notify when it returns.
   const chat = `${mode}-${id}`;
-  const seen = React.useRef(new Map([[chat, messages.length]]));
+  const seen = React.useRef(null);
+  if (seen.current === null) {
+    seen.current = new Map([[chat, messages.length]]);
+  }
   const currentUserID = currentUser?.id;
   React.useEffect(() => {
     const before = seen.current.get(chat);
