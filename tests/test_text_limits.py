@@ -3,8 +3,8 @@
 
 import pytest
 
-from oh_queue.models import Assignment, ChatMessage, ConfigEntry, Group, Location, Ticket, db
-from oh_queue.views import MAX_DESCRIPTION_LENGTH, MAX_TEXT_LENGTH
+from oh_queue.models import Assignment, ChatMessage, ConfigEntry, Group, Location, Ticket, User, db
+from oh_queue.views import MAX_CHAT_MESSAGES, MAX_DESCRIPTION_LENGTH, MAX_TEXT_LENGTH
 from tests.conftest import COURSE, log_in
 
 
@@ -99,6 +99,48 @@ def test_chat_refuses_long_message(app, people):
     assert "too long" in warning(api(people["alice"], "send_chat_message", message))
     with app.app_context():
         assert ChatMessage.query.count() == 0
+
+
+def fill_chat(app, mode, chat_id, count):
+    """Add ``count`` of Alice's messages to a ticket's or group's chat."""
+    with app.app_context():
+        alice = User.query.filter_by(email="alice@example.edu").one()
+        db.session.add_all(
+            ChatMessage(user=alice, course="cs61a", body="m", **{f"{mode}_id": chat_id}) for _ in range(count)
+        )
+        db.session.commit()
+
+
+def chat_count(app, mode, chat_id):
+    with app.app_context():
+        return ChatMessage.query.filter_by(**{f"{mode}_id": chat_id}).count()
+
+
+def new_chat(app, people, mode):
+    if mode == "ticket":
+        redirect = api(people["alice"], "create", {**people["ids"], "question": "1", "description": "bug"})["redirect"]
+        return int(redirect.strip("/").split("/")[-1])
+    api(people["alice"], "create_group", {**people["ids"], "question": "2"})
+    with app.app_context():
+        return Group.query.one().id
+
+
+@pytest.mark.parametrize("mode", ["ticket", "group"])
+def test_a_full_chat_refuses_students_but_not_staff(app, people, mode):
+    chat_id = new_chat(app, people, mode)
+    fill_chat(app, mode, chat_id, MAX_CHAT_MESSAGES - 1)
+    message = {"mode": mode, "id": chat_id, "content": "hi"}
+
+    # The last message that fits is accepted.
+    assert "full" not in warning(api(people["alice"], "send_chat_message", message))
+    assert chat_count(app, mode, chat_id) == MAX_CHAT_MESSAGES
+
+    assert "full" in warning(api(people["alice"], "send_chat_message", message))
+    assert chat_count(app, mode, chat_id) == MAX_CHAT_MESSAGES
+
+    # Staff can still reply to a full chat.
+    assert "full" not in warning(api(people["staff"], "send_chat_message", message))
+    assert chat_count(app, mode, chat_id) == MAX_CHAT_MESSAGES + 1
 
 
 def test_names_refuse_long_text(app, people):

@@ -576,6 +576,10 @@ GROUP_TEXT = {
 }
 NAME_TEXT = {"name": ("name", MAX_TEXT_LENGTH, False)}
 CHAT_TEXT = {"content": ("message", MAX_TEXT_LENGTH, False)}
+# The most messages a ticket's or group's chat holds before students can't add
+# more. Every message is loaded with its ticket or group on each poll, so an
+# unbounded chat would slow the queue for all staff. Staff can always reply.
+MAX_CHAT_MESSAGES = 200
 # The description template is filled in for students who leave their
 # description blank, so it has a ticket description's limit, and so do the
 # other long messages staff write for everyone to see.
@@ -1817,20 +1821,22 @@ def send_chat_message(data):
     if too_long:
         return too_long
 
-    message = ChatMessage(user=current_user, course=get_course(), body=content)
-
     if mode == "ticket":
-        ticket = Ticket.query.filter_by(course=get_course(), id=event_id).one_or_none()
-        if not has_ticket_access(ticket):
+        chat = Ticket.query.filter_by(course=get_course(), id=event_id).one_or_none()
+        if not has_ticket_access(chat):
             return socket_unauthorized()
-        message.ticket = ticket
-
-    elif mode == "group":
-        group = Group.query.filter_by(course=get_course(), id=event_id).one_or_none()
-        if not has_group_access(group):
+    else:
+        chat = Group.query.filter_by(course=get_course(), id=event_id).one_or_none()
+        if not has_group_access(chat):
             return socket_unauthorized()
-        message.group = group
+    if not current_user.is_staff and len(chat.messages) >= MAX_CHAT_MESSAGES:
+        return socket_error(f"This chat is full: it can hold {MAX_CHAT_MESSAGES} messages")
 
+    message = ChatMessage(user=current_user, course=get_course(), body=content)
+    if mode == "ticket":
+        message.ticket = chat
+    else:
+        message.group = chat
     db.session.add(message)
     db.session.commit()
 
