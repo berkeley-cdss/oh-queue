@@ -1579,6 +1579,13 @@ def apply_ticket_update(data, ticket):
 @api("update_ticket")
 @requires_ticket_access
 def update_ticket(data, ticket):
+    # Locked, so it can't be resolved or deleted between this check and the
+    # edit. A closed ticket is a record of the help given, as staff and the
+    # export see it: a page left open on it can't rewrite it.
+    ticket = get_tickets([ticket.id])[0]
+    if ticket.status not in active_statuses:
+        return socket_error("This ticket is closed, so it can't be changed.", category="warning",
+                            ticket_id=ticket.id)
     refused = (
         refused_location(data, ticket.location_id)
         or group_ticket_move_error(data, ticket)
