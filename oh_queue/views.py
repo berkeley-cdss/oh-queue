@@ -1034,6 +1034,31 @@ def lock_current_user():
     lock_rows(User, current_user.id)
 
 
+def lock_membership(*joining):
+    """Lock the current user, then the groups they're in and any they're
+    joining, for a change to which groups they're in. Without it, two tabs
+    creating or joining groups at once could each leave the old group and put
+    them in a new one, leaving them in two; and someone could join a group as
+    its last member left and closed it. The user first, then the groups in
+    order of id, as create_group_ticket does, so requests wait on each other
+    rather than deadlock. Their groups can't change once the user is locked:
+    only they join or leave for themselves."""
+    lock_current_user()
+    group_ids = {attendance.group_id for attendance in current_attendances()}
+    group_ids.update(group.id for group in joining)
+    for group_id in sorted(group_ids):
+        lock_rows(Group, group_id)
+
+
+def current_attendances():
+    # Only this course's: one person can be in a group in each of their courses.
+    return GroupAttendance.query.filter_by(
+        user_id=current_user.id,
+        course=get_course(),
+        group_attendance_status=GroupAttendanceStatus.present,
+    ).populate_existing().all()
+
+
 @api("create")
 @logged_in
 def create(form):
@@ -1884,21 +1909,24 @@ def get_user(user_id):
 
 
 def leave_current_groups():
-    # Only this course's: one person can be in a group in each of their courses.
-    prev_attendance = GroupAttendance.query.filter_by(
-        user_id=current_user.id,
-        course=get_course(),
-        group_attendance_status=GroupAttendanceStatus.present,
-    ).one_or_none()
-    if prev_attendance:
+    """Take the current user out of their group. The caller has locked them
+    and it (lock_membership), and commits: committing here would let the locks
+    go before they're in their next group. Every group they're in, should a
+    race from before the locks have left them in two."""
+    for prev_attendance in current_attendances():
         prev_attendance.group_attendance_status = GroupAttendanceStatus.gone
-        db.session.commit()
+        db.session.flush()
+        group = prev_attendance.group
+        # As the lock found it: a TA may have resolved its ticket meanwhile.
+        db.session.refresh(group)
         other_attendances = GroupAttendance.query.filter_by(
-            group=prev_attendance.group,
+            group=group,
             group_attendance_status=GroupAttendanceStatus.present,
         ).all()
 
-        ticket = prev_attendance.group.ticket
+        ticket = group.ticket
+        if ticket:
+            db.session.refresh(ticket)
         if ticket and ticket.status in active_statuses and (
             not other_attendances or ticket.user_id == current_user.id
         ):
@@ -1908,12 +1936,12 @@ def leave_current_groups():
             emit_event(ticket, TicketEventType.delete)
 
         if not other_attendances:
-            prev_attendance.group.group_status = GroupStatus.resolved
-        db.session.commit()
+            group.group_status = GroupStatus.resolved
+        db.session.flush()
         if not other_attendances:
-            emit_group_event(prev_attendance.group, "group_closed")
+            emit_group_event(group, "group_closed")
         else:
-            emit_group_event(prev_attendance.group, "group_left")
+            emit_group_event(group, "group_left")
 
 
 # The length of the link columns (call_url, doc_url and Location.link).
@@ -2143,6 +2171,7 @@ def create_group(form):
     if location.name == "Online" and not call_link:
         return socket_error("You must fill out all the fields", category="warning")
 
+    lock_membership()
     leave_current_groups()
 
     group = Group(
@@ -2228,6 +2257,12 @@ def join_group(data):
         ).one_or_none()
     if group is None:
         return socket_error("That group has closed.", category="warning")
+    # Then the group again, as the lock found it: its last member may have
+    # left and closed it while this waited.
+    lock_membership(group)
+    db.session.refresh(group)
+    if group.group_status != GroupStatus.active:
+        return socket_error("That group has closed.", category="warning")
     if not is_member_of(group):
         # Joining gives the links of the group's locations (own_location_ids).
         if not all(map(usable_location, group_location_ids(group))):
@@ -2270,7 +2305,9 @@ def join_group(data):
 @api("leave_group")
 @logged_in
 def leave_group(group_id):
+    lock_membership()
     leave_current_groups()
+    db.session.commit()
     return socket_redirect()
 
 
