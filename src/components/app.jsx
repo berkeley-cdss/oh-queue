@@ -7,7 +7,7 @@ import {
   useParams,
 } from "react-router-dom";
 import { setApp } from "../app_instance";
-import { isPartyRoot } from "../common";
+import { cancelNotification, isPartyRoot } from "../common";
 import { ActivityLogLayout } from "./activity_log_layout";
 import { AdminLayout } from "./admin_layout";
 import { ErrorView } from "./error_view";
@@ -97,6 +97,15 @@ export class App extends React.Component {
         this.state.locations[location.id] = location;
       }
     }
+    // Before the tickets: whether a ticket is the person's, and so whether
+    // they're told it's being helped, depends on who they are and which group
+    // they're in now, not as of the last update.
+    if (Object.hasOwn(data, "current_user")) {
+      this.state.currentUser = data.current_user;
+    }
+    if (Object.hasOwn(data, "groups")) {
+      this.state.groups = Array.from(data.groups).sort((a, b) => a.id - b.id);
+    }
     if (Array.isArray(data.tickets)) {
       this.state.ticketCounts = data.ticket_counts || null;
       const ticketIDs = new Set();
@@ -107,6 +116,9 @@ export class App extends React.Component {
       const oldTicketIDs = this.state.tickets.keys();
       for (const oldTicketID of oldTicketIDs) {
         if (!ticketIDs.has(oldTicketID)) {
+          // Resolved or deleted, so no longer sent: what it notified of is over.
+          cancelNotification(oldTicketID + ".assign");
+          cancelNotification(oldTicketID + ".create");
           this.state.tickets.delete(oldTicketID);
         }
       }
@@ -123,16 +135,10 @@ export class App extends React.Component {
         this.state.config[key] = JSON.parse(this.state.config[key]);
       }
     }
-    if (Object.hasOwn(data, "current_user")) {
-      this.state.currentUser = data.current_user;
-    }
     // Sent once, when the server signs someone out because their sign-in
     // expired (login.py); the navbar now offers Login.
     if (data.sign_in_expired) {
       addMessage(this.state, data.sign_in_expired, "warning");
-    }
-    if (Object.hasOwn(data, "groups")) {
-      this.state.groups = Array.from(data.groups).sort((a, b) => a.id - b.id);
     }
     if (Object.hasOwn(data, "presence")) {
       this.state.presence = data.presence;

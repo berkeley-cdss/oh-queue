@@ -123,17 +123,35 @@ def test_request_and_resolve_ticket(site, app):
     assert site.console_errors() == []
 
 
-def test_group_member_is_told_their_name_is_called(site, app):
-    """A group's member who didn't make the group's ticket is told, too, when staff
-    start helping it."""
-    site.log_in(STAFF)
-    site.visit(COURSE + "/")
-    site.log_in(STUDENT)
-    site.visit(COURSE + "/")
+def record_notifications(site):
+    """From the next page opened: the page is in the background, and the
+    notifications it shows are recorded in window.notifications, with whether
+    each has been closed."""
+    site.scripts.append(site.add_script("""(() => {
+        window.notifications = [];
+        window.Notification = function (title) {
+            this.title = title;
+            this.closed = false;
+            window.notifications.push(this);
+        };
+        window.Notification.prototype.close = function () { this.closed = true; };
+        window.Notification.permission = "granted";
+        document.hasFocus = () => false;
+    })();"""))
+
+
+def name_called(site):
+    """Whether each "Your name is being called" notification is still open."""
+    return site.driver.execute_script("""return window.notifications
+        .filter((n) => n.title === "Your name is being called").map((n) => !n.closed)""")
+
+
+def group_with_a_ticket(app, *members):
+    """An active group with a pending ticket another student made, and
+    these users, by email, in it too: the ticket's and the group's ids."""
     with app.app_context():
         ConfigEntry.query.filter_by(course="cs61a", key="party_enabled").one().value = "true"
         maker = student_in_cs61a("maker@example.edu", "Ticket Maker")
-        member = User.query.filter_by(email=STUDENT.email).one()
         ticket = Ticket(user=maker, status=TicketStatus.pending, question="3", description="",
                         assignment_id=1, location_id=1, course="cs61a")
         db.session.add_all([maker, ticket])
@@ -142,30 +160,91 @@ def test_group_member_is_told_their_name_is_called(site, app):
                       group_status=GroupStatus.active, ticket_id=ticket.id)
         db.session.add(group)
         db.session.flush()
+        users = [maker] + [User.query.filter_by(email=email).one() for email in members]
         db.session.add_all([
             GroupAttendance(group_id=group.id, user_id=user.id, course="cs61a",
                             group_attendance_status=GroupAttendanceStatus.present)
-            for user in (maker, member)
+            for user in users
         ])
         db.session.commit()
-        ticket_id = ticket.id
-    # The page is in the background, and records the notifications it shows.
-    site.scripts.append(site.add_script("""(() => {
-        window.notifications = [];
-        window.Notification = function (title) { window.notifications.push(title); };
-        window.Notification.permission = "granted";
-        document.hasFocus = () => false;
-    })();"""))
-    site.visit(COURSE + "/party")
-    site.settle()
+        return ticket.id, group.id
+
+
+def help_ticket(app, ticket_id):
+    """Staff take the ticket."""
     with app.app_context():
         ticket = db.session.get(Ticket, ticket_id)
         ticket.status = TicketStatus.assigned
         ticket.helper = User.query.filter_by(email=STAFF.email).one()
         db.session.commit()
+
+
+def staff_and_student_signed_in(site):
+    """Both have signed in once, so they're users; the student is signed in now."""
+    site.log_in(STAFF)
+    site.visit(COURSE + "/")
+    site.log_in(STUDENT)
+    site.visit(COURSE + "/")
+
+
+def test_group_member_is_told_their_name_is_called(site, app):
+    """A group's member who didn't make the group's ticket is told, too, when staff
+    start helping it, even having joined only since the page last heard."""
+    staff_and_student_signed_in(site)
+    ticket_id, group_id = group_with_a_ticket(app)
+    record_notifications(site)
+    site.visit(COURSE + "/party")
+    site.settle()
+    with app.app_context():
+        student = User.query.filter_by(email=STUDENT.email).one()
+        db.session.add(GroupAttendance(group_id=group_id, user_id=student.id, course="cs61a",
+                                       group_attendance_status=GroupAttendanceStatus.present))
+        db.session.commit()
+    help_ticket(app, ticket_id)
     # the page polls every ten seconds
-    site.wait(lambda: site.driver.execute_script("return window.notifications").count(
-        "Your name is being called") == 1, timeout=25)
+    site.wait(lambda: name_called(site) == [True], timeout=25)
+    assert site.console_errors() == []
+
+
+def test_name_called_closes_once_the_ticket_is_resolved(site, app):
+    staff_and_student_signed_in(site)
+    ticket_id, _ = group_with_a_ticket(app, STUDENT.email)
+    record_notifications(site)
+    site.visit(COURSE + "/party")
+    site.settle()
+    help_ticket(app, ticket_id)
+    # the page polls every ten seconds
+    site.wait(lambda: name_called(site) == [True], timeout=25)
+    with app.app_context():
+        db.session.get(Ticket, ticket_id).status = TicketStatus.resolved
+        db.session.commit()
+    site.wait(lambda: name_called(site) == [False], timeout=25)
+    assert site.console_errors() == []
+
+
+def test_name_called_closes_after_leaving_the_group(site, app):
+    """Someone told their name was called who has left the group since: it closes
+    once staff stop helping the ticket."""
+    staff_and_student_signed_in(site)
+    ticket_id, group_id = group_with_a_ticket(app, STUDENT.email)
+    record_notifications(site)
+    site.visit(f"{COURSE}/groups/{group_id}")
+    site.wait(lambda: "Leave Group" in site.text())
+    help_ticket(app, ticket_id)
+    # the page polls every ten seconds
+    site.wait(lambda: name_called(site) == [True], timeout=25)
+    with app.app_context():
+        student = User.query.filter_by(email=STUDENT.email).one()
+        GroupAttendance.query.filter_by(group_id=group_id, user_id=student.id).one() \
+            .group_attendance_status = GroupAttendanceStatus.gone
+        db.session.commit()
+    # Once the page has heard they left (it no longer offers to leave)...
+    site.wait(lambda: "Leave Group" not in site.text(), timeout=25)
+    with app.app_context():
+        db.session.get(Ticket, ticket_id).status = TicketStatus.pending
+        db.session.commit()
+    # ...staff put the ticket back in the queue.
+    site.wait(lambda: name_called(site) == [False], timeout=25)
     assert site.console_errors() == []
 
 

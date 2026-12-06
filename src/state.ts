@@ -248,28 +248,27 @@ export function getTicket(state: State, id: number): Ticket | undefined {
 }
 
 export function setTicket(state: State, ticket: Ticket): void {
-  if (ticketIsMine(state, ticket, true)) {
-    // This ticket as the page last had it: not getMyTicket, which is only a
-    // ticket the person made themselves, so a group's other members would
-    // never be told, and which may be another of their tickets.
-    const oldTicket = getTicket(state, ticket.id);
-    if (oldTicket) {
-      if (oldTicket.status === "pending" && ticket.status === "assigned") {
-        const location = ticketLocation(state, ticket);
-        notifyUser(
-          "Your name is being called",
-          (ticket.helper?.name ?? "Staff") +
-            " is looking for you in " +
-            location.name,
-          ticket.id + ".assign",
-        );
-      } else if (
-        oldTicket.status === "assigned" &&
-        ticket.status !== "assigned"
-      ) {
-        cancelNotification(ticket.id + ".assign");
-      }
-    }
+  // This ticket as the page last had it: not getMyTicket, which is only a
+  // ticket the person made themselves, so a group's other members would never
+  // be told, and which may be another of their tickets.
+  const oldTicket = getTicket(state, ticket.id);
+  if (oldTicket?.status === "assigned" && ticket.status !== "assigned") {
+    // Whoever's ticket it is now: someone told their name was called may have
+    // left the group since.
+    cancelNotification(ticket.id + ".assign");
+  } else if (
+    oldTicket?.status === "pending" &&
+    ticket.status === "assigned" &&
+    ticketIsMine(state, ticket, true)
+  ) {
+    const location = ticketLocation(state, ticket);
+    notifyUser(
+      "Your name is being called",
+      (ticket.helper?.name ?? "Staff") +
+        " is looking for you in " +
+        location.name,
+      ticket.id + ".assign",
+    );
   }
   /* New ticket notifications for staff */
   if (isStaff(state) && state.config.send_ticket_notifications) {
