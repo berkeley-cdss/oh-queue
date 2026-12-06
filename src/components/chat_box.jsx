@@ -44,32 +44,43 @@ export function ChatBox({ currentUser, id, mode, messages }) {
     return `${message.user.name} | ${time}`;
   }
 
-  // The chat and how many messages it had when last seen, so that only messages
-  // that arrive while it's open notify: not those already there when it opens,
-  // nor another chat's when it switches, as a ticket's page does from its
-  // group's chat to the ticket's own (often empty) once the group is gone.
+  // How many messages each chat shown here had when last seen, so that only
+  // messages that arrive while it's open notify: not those already there when
+  // it's first shown, as when the page opens. A ticket's page switches from its
+  // group's chat to the ticket's own (often empty) once the group is gone, and
+  // may switch back; each chat keeps its own count, so messages sent to one
+  // while the other was shown still notify when it returns.
   const chat = `${mode}-${id}`;
-  const seen = React.useRef({ chat, count: messages.length });
+  const seen = React.useRef(new Map([[chat, messages.length]]));
   const currentUserID = currentUser?.id;
   React.useEffect(() => {
-    const before = seen.current;
-    seen.current = { chat, count: messages.length };
-    if (
-      chat !== before.chat ||
-      messages.length <= before.count ||
-      document.hasFocus()
-    ) {
+    const before = seen.current.get(chat);
+    seen.current.set(chat, messages.length);
+    if (before === undefined || document.hasFocus()) {
       return;
     }
-    const message = messages[messages.length - 1];
-    if (message.user.id === currentUserID) {
+    // Others' new messages: one's own may have arrived after them in the
+    // same update.
+    const fromOthers = messages
+      .slice(before)
+      .filter((message) => message.user.id !== currentUserID);
+    if (fromOthers.length === 0) {
       return;
     }
-    notifyUser(
-      "New Chat Message from " + message.user.shortName,
-      message.body,
-      null,
-    );
+    const last = fromOthers[fromOthers.length - 1];
+    if (fromOthers.length === 1) {
+      notifyUser(
+        "New Chat Message from " + last.user.shortName,
+        last.body,
+        null,
+      );
+    } else {
+      notifyUser(
+        `${fromOthers.length} New Chat Messages`,
+        `${last.user.shortName}: ${last.body}`,
+        null,
+      );
+    }
   }, [chat, messages, currentUserID]);
 
   // Who sent each message and when: shown on hover, and read before it by screen readers.

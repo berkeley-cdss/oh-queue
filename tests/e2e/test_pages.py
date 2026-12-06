@@ -505,35 +505,56 @@ def staff_short_name(app):
         return User.query.filter_by(email=STAFF.email).one().short_name
 
 
+def add_messages(app, *messages, **chat):
+    """Chat messages, as (email of who sent it, body), in one commit, to the chat
+    named by chat: ticket_id= or group_id=."""
+    with app.app_context():
+        for email, body in messages:
+            user = User.query.filter_by(email=email).one()
+            db.session.add(ChatMessage(body=body, user=user, course="cs61a", **chat))
+        db.session.commit()
+
+
 def test_chat_notifies_only_of_new_messages(site, app):
     """A ticket page opened in the background doesn't notify of the messages
-    already there, only of one that arrives later."""
+    already there, or of one's own, only of others' that arrive later."""
     site.log_in(STAFF)
     site.visit(COURSE + "/")
     site.log_in(STUDENT)
     site.visit(COURSE + "/")
     ticket_id = add_ticket(app, STUDENT.email)
-    with app.app_context():
-        staff = User.query.filter_by(email=STAFF.email).one()
-        db.session.add(ChatMessage(body="Old message", user=staff, ticket_id=ticket_id, course="cs61a"))
-        db.session.commit()
+    add_messages(app, (STAFF.email, "Old message"), ticket_id=ticket_id)
     fake_notifications(site)
     site.visit(f"{COURSE}/tickets/{ticket_id}")
     site.wait(lambda: "Old message" in site.text())
     assert notifications(site) == []
-    with app.app_context():
-        staff = User.query.filter_by(email=STAFF.email).one()
-        db.session.add(ChatMessage(body="New message", user=staff, ticket_id=ticket_id, course="cs61a"))
-        db.session.commit()
+    from_staff = "New Chat Message from " + staff_short_name(app)
+
     # the page polls every ten seconds
+    add_messages(app, (STAFF.email, "New message"), ticket_id=ticket_id)
     site.wait(lambda: "New message" in site.text(), timeout=25)
-    assert notifications(site) == ["New Chat Message from " + staff_short_name(app)]
+    assert notifications(site) == [from_staff]
+
+    # Staff's reply, then the student's own message, arrive in one update.
+    add_messages(app, (STAFF.email, "Reply"), (STUDENT.email, "Mine"), ticket_id=ticket_id)
+    site.wait(lambda: "Mine" in site.text(), timeout=25)
+    assert notifications(site) == [from_staff, from_staff]
+
+    add_messages(app, (STUDENT.email, "Only mine"), ticket_id=ticket_id)
+    site.wait(lambda: "Only mine" in site.text(), timeout=25)
+    assert notifications(site) == [from_staff, from_staff]
+
+    add_messages(app, (STAFF.email, "First"), (STAFF.email, "Second"), ticket_id=ticket_id)
+    site.wait(lambda: "Second" in site.text(), timeout=25)
+    assert notifications(site) == [from_staff, from_staff, "2 New Chat Messages"]
     assert site.console_errors() == []
 
 
 def test_chat_when_the_group_goes_away(site, app):
     """Once a ticket's group is gone, its page shows the ticket's own chat, which is
-    empty, in the background, rather than going blank."""
+    empty, in the background, rather than going blank, and its new messages notify."""
+    site.log_in(STAFF)
+    site.visit(COURSE + "/")
     site.log_in(STUDENT)
     site.visit(COURSE + "/")
     ticket_id = add_ticket(app, STUDENT.email)
@@ -544,13 +565,11 @@ def test_chat_when_the_group_goes_away(site, app):
                       group_status=GroupStatus.active, ticket_id=ticket_id)
         db.session.add(group)
         db.session.flush()
-        db.session.add_all([
-            GroupAttendance(group_id=group.id, user_id=student.id, course="cs61a",
-                            group_attendance_status=GroupAttendanceStatus.present),
-            ChatMessage(body="Group message", user=student, group_id=group.id, course="cs61a"),
-        ])
+        db.session.add(GroupAttendance(group_id=group.id, user_id=student.id, course="cs61a",
+                                       group_attendance_status=GroupAttendanceStatus.present))
         db.session.commit()
         group_id = group.id
+    add_messages(app, (STAFF.email, "Group message"), group_id=group_id)
     fake_notifications(site)
     site.visit(f"{COURSE}/tickets/{ticket_id}")
     site.wait(lambda: "Group message" in site.text())
@@ -559,6 +578,31 @@ def test_chat_when_the_group_goes_away(site, app):
         db.session.commit()
     # the page polls every ten seconds
     site.wait(lambda: "Group message" not in site.text(), timeout=25)
-    assert "Chat" in site.text()
+    assert site.driver.find_elements(By.CSS_SELECTOR, ".chat-box input[aria-label=Message]")
+    assert notifications(site) == []
+    add_messages(app, (STAFF.email, "Ticket message"), ticket_id=ticket_id)
+    site.wait(lambda: "Ticket message" in site.text(), timeout=25)
+    assert notifications(site) == ["New Chat Message from " + staff_short_name(app)]
+    assert site.console_errors() == []
+
+
+def test_chat_once_the_group_can_be_seen(site, app):
+    """A student on a group's page in the background, who can't see its chat, joins
+    it: the messages already there don't notify."""
+    group_id = add_group(app)
+    add_messages(app, ("grouped@example.edu", "Before you joined"), group_id=group_id)
+    site.log_in(STUDENT)
+    site.visit(COURSE + "/")
+    fake_notifications(site)
+    site.visit(f"{COURSE}/groups/{group_id}")
+    site.wait(lambda: "Grouped Student" in site.text())
+    assert "Before you joined" not in site.text()
+    with app.app_context():
+        student = User.query.filter_by(email=STUDENT.email).one()
+        db.session.add(GroupAttendance(group_id=group_id, user_id=student.id, course="cs61a",
+                                       group_attendance_status=GroupAttendanceStatus.present))
+        db.session.commit()
+    # the page polls every ten seconds
+    site.wait(lambda: "Before you joined" in site.text(), timeout=25)
     assert notifications(site) == []
     assert site.console_errors() == []

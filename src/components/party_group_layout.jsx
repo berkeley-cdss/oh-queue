@@ -285,8 +285,11 @@ export function PartyGroupLayout({ state, loadGroup }) {
                 </div>
               ))}
             </div>
+            {/* Its messages are left out for those who can't see the chat:
+                a new chat box once they can, rather than one that takes the
+                messages already there for new ones. */}
             <ChatBox
-              key={group.id}
+              key={`${group.id}-${inGroup || staff}`}
               currentUser={state.currentUser}
               id={group.id}
               messages={group.messages}
