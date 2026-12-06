@@ -15,6 +15,7 @@ import {
   getGroup,
   getTicket,
   groupIsMine,
+  isActive,
   isLoading,
   isStaff,
   isTicketHelper,
@@ -78,6 +79,8 @@ export function TicketLayout({ loadTicket, state }) {
   // Whether the person may see and send the chat shown: the group's, if it has
   // one, is only for its members and staff.
   const canChat = !group || isStaff(state) || groupIsMine(state, group);
+  // A resolved or deleted ticket is kept as it was: the server refuses changes.
+  const editable = isActive(ticket) && !ticket.group_id;
 
   return (
     <div>
@@ -126,7 +129,7 @@ export function TicketLayout({ loadTicket, state }) {
             <div className="col-12 col-md-6 offset-md-3">
               <hr />
               <DescriptionBox
-                locked={!!ticket.group_id}
+                locked={!editable}
                 state={state}
                 ticket={ticket}
                 prompt="Please describe your issue below:"
@@ -142,7 +145,7 @@ export function TicketLayout({ loadTicket, state }) {
               />
             </div>
           </div>
-          {!ticket.group_id && (
+          {editable && (
             <div className="row">
               <div className="col-12 col-md-6 offset-md-3">
                 <hr />
@@ -154,7 +157,7 @@ export function TicketLayout({ loadTicket, state }) {
               </div>
             </div>
           )}
-          {!ticket.group_id && (
+          {editable && (
             <div className="row">
               <div className="col-12 col-md-6 offset-md-3">
                 <hr />

@@ -326,6 +326,30 @@ def test_students_keep_seeing_their_group_ticket_after_leaving(queue):
     assert "permission" in response["messages"][0]["text"]
 
 
+@pytest.mark.parametrize("close", ["resolve", "delete"])
+@pytest.mark.parametrize("who", ["alice", "staff"])
+def test_closed_tickets_cant_be_edited(app, queue, close, who):
+    if close == "resolve":
+        api(queue["staff"], "resolve", {"ticket_ids": [queue["alice_ticket"]]})
+    else:
+        api(queue["alice"], "delete", [queue["alice_ticket"]])
+    with app.app_context():
+        assignment = Assignment(name="Cats", visible=True, course="cs61a")
+        location = Location(name="Soda", visible=True, online=False, link="", course="cs61a")
+        db.session.add_all([assignment, location])
+        db.session.commit()
+        before = db.session.get(Ticket, queue["alice_ticket"])
+        before = (before.description, before.question, before.assignment_id, before.location_id)
+        changes = {"description": "rewritten", "question": "9",
+                   "assignment_id": assignment.id, "location_id": location.id}
+    for field, value in changes.items():
+        response = api(queue[who], "update_ticket", {"id": queue["alice_ticket"], field: value})
+        assert response["messages"][0]["text"] == "This ticket is closed, so it can't be changed."
+    with app.app_context():
+        after = db.session.get(Ticket, queue["alice_ticket"])
+        assert (after.description, after.question, after.assignment_id, after.location_id) == before
+
+
 def test_a_missing_ticket_is_refused_not_an_error(queue):
     response = api(queue["alice"], "update_ticket", {"id": 999, "description": "x"})
     assert "permission" in response["messages"][0]["text"]
