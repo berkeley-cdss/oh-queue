@@ -347,6 +347,27 @@ def test_abandoned_groups_tickets_are_deleted_unless_resolved(app, status, after
         assert db.session.get(Ticket, ticket_id).status == after
 
 
+def test_abandoned_groups_are_locked_in_order_before_closing(app, monkeypatch):
+    """Each group before its ticket, as a member leaving locks them, and in
+    order of id, as lock_membership does, so neither waits on the other forever."""
+    student = app.test_client()
+    log_in(student, "student@example.edu", is_staff=False)
+    first = make_group(app, "cs61a", "student@example.edu")
+    second = make_group(app, "cs61a", "student@example.edu")
+    set_heartbeat(app, "student@example.edu", "cs61a", ABANDONED_GROUP_AGE * 2)
+    locked = []
+    lock_rows = oh_queue_views.lock_rows
+
+    def logged_lock(model, row_id):
+        locked.append((model.__name__, row_id))
+        lock_rows(model, row_id)
+
+    monkeypatch.setattr(oh_queue_views, "lock_rows", logged_lock)
+    app.test_client().post(COURSE + "/api/connect", json={})
+    assert locked == [("Group", first), ("Group", second)]
+    assert group_status(app, first) == group_status(app, second) == GroupStatus.resolved
+
+
 def test_each_course_looks_for_abandoned_groups_every_few_minutes(app, monkeypatch):
     student = app.test_client()
     log_in(student, "student@example.edu", is_staff=False)

@@ -1067,3 +1067,39 @@ def test_a_group_closed_while_joining_it_cant_be_joined(app, people, monkeypatch
 
     assert response["messages"][0]["text"] == "That group has closed."
     assert group_of(app, "bob@example.edu") == []
+
+
+@pytest.mark.parametrize("action, payload", [
+    ("delete_group", lambda group: group),
+    ("update_group", lambda group: {"id": group, "description": "new"}),
+])
+def test_staff_lock_the_group_before_changing_it_or_its_ticket(app, people, locked_rows, action, payload):
+    """Group first, then its ticket, as a member leaving it locks them: the
+    other way round, the two would wait on each other forever."""
+    ticket, _ = group_ticket(app, people)
+    with app.app_context():
+        group = Group.query.one().id
+    locked_rows.clear()
+
+    api(people["staff"], action, payload(group))
+
+    assert locked_rows == [("Group", group)]
+
+
+def test_rejoining_your_own_group_keeps_it_and_its_ticket(app, people):
+    """As from a second tab, by its only member, who asked for its ticket."""
+    from oh_queue.models import GroupStatus
+
+    group = new_group(app, people, "alice")
+    api(people["alice"], "create_group_ticket", {"id": group})
+    with app.app_context():
+        ticket = db.session.get(Group, group).ticket_id
+
+    response = api(people["alice"], "join_group", group)
+
+    assert response["redirect"] == f"/groups/{group}/"
+    assert group_of(app, "alice@example.edu") == [group]
+    assert members_of(app, group) == ["alice@example.edu"]
+    with app.app_context():
+        assert db.session.get(Group, group).group_status == GroupStatus.active
+        assert db.session.get(Ticket, ticket).status == TicketStatus.pending

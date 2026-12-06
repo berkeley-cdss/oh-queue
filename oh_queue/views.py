@@ -785,9 +785,14 @@ def _close_abandoned_groups(course):
     cutoff = utcnow() - ABANDONED_GROUP_AGE
     recent = {user.id for user in Heartbeat.recent(course, cutoff)}
     # A group with no creation time (copied from the old sites) counts as old.
+    # In order of id, as lock_membership locks them.
     groups = Group.query.filter(Group.course == course, Group.group_status == GroupStatus.active,
-                                or_(Group.created.is_(None), Group.created < cutoff))
+                                or_(Group.created.is_(None), Group.created < cutoff)).order_by(Group.id).all()
     for group in groups:
+        lock_group(group)
+        # A member may have left and closed it while this waited.
+        if group.group_status != GroupStatus.active:
+            continue
         if not any(attendance.group_attendance_status == GroupAttendanceStatus.present
                    and attendance.user_id in recent for attendance in group.attendees):
             # Not emitted: everyone's next check-in gets the groups as they are.
@@ -1041,13 +1046,27 @@ def lock_membership(*joining):
     them in a new one, leaving them in two; and someone could join a group as
     its last member left and closed it. The user first, then the groups in
     order of id, as create_group_ticket does, so requests wait on each other
-    rather than deadlock. Their groups can't change once the user is locked:
-    only they join or leave for themselves."""
+    rather than deadlock. Locking the user keeps them from joining another
+    group meanwhile, as only they add themselves to one; staff can still close
+    one of their groups, so leave_current_groups looks again once it holds the
+    groups' locks."""
     lock_current_user()
     group_ids = {attendance.group_id for attendance in current_attendances()}
     group_ids.update(group.id for group in joining)
     for group_id in sorted(group_ids):
         lock_rows(Group, group_id)
+
+
+def lock_group(group):
+    """Lock a group before changing it or its ticket, and load it again as the
+    lock found it. A change to both writes the ticket first, so without the
+    group's lock it could take the ticket while a member leaving
+    (leave_current_groups) holds the group and waits on the ticket: a
+    deadlock. Group first, then its ticket, as everyone does."""
+    lock_rows(Group, group.id)
+    db.session.refresh(group)
+    if group.ticket:
+        db.session.refresh(group.ticket)
 
 
 def current_attendances():
@@ -2263,27 +2282,30 @@ def join_group(data):
     db.session.refresh(group)
     if group.group_status != GroupStatus.active:
         return socket_error("That group has closed.", category="warning")
-    if not is_member_of(group):
-        # Joining gives the links of the group's locations (own_location_ids).
-        if not all(map(usable_location, group_location_ids(group))):
-            return socket_error("That group's location is closed, so it can't be joined.", category="warning")
-        # Every member shares the group's ticket: Ticket.for_user counts it as
-        # theirs, so create refuses them another. A student who already has one
-        # of their own would be on the queue twice. create_group_ticket refuses
-        # the same for the members already in. Before the magic word, so this
-        # isn't counted as a wrong one.
-        own_ticket = None if current_user.is_staff else ticket_outside_groups(current_user)
-        if own_ticket and group.ticket and group.ticket.status in active_statuses:
-            return socket_error(
-                "You're already on the queue. Resolve or delete your ticket before joining a "
-                "group that's asked for help.",
-                category="warning",
-                ticket_id=own_ticket.id,
-            )
-        # Staff join groups to help, as they take tickets, without one.
-        refused = None if current_user.is_staff else magic_word_error(data.get("magic_word"))
-        if refused:
-            return refused
+    if is_member_of(group):
+        # Already in it, as from a second tab: leaving first would close the
+        # group if they're its only member, and delete a ticket they made.
+        return socket_redirect(group_id=group.id)
+    # Joining gives the links of the group's locations (own_location_ids).
+    if not all(map(usable_location, group_location_ids(group))):
+        return socket_error("That group's location is closed, so it can't be joined.", category="warning")
+    # Every member shares the group's ticket: Ticket.for_user counts it as
+    # theirs, so create refuses them another. A student who already has one
+    # of their own would be on the queue twice. create_group_ticket refuses
+    # the same for the members already in. Before the magic word, so this
+    # isn't counted as a wrong one.
+    own_ticket = None if current_user.is_staff else ticket_outside_groups(current_user)
+    if own_ticket and group.ticket and group.ticket.status in active_statuses:
+        return socket_error(
+            "You're already on the queue. Resolve or delete your ticket before joining a "
+            "group that's asked for help.",
+            category="warning",
+            ticket_id=own_ticket.id,
+        )
+    # Staff join groups to help, as they take tickets, without one.
+    refused = None if current_user.is_staff else magic_word_error(data.get("magic_word"))
+    if refused:
+        return refused
     leave_current_groups()
     attendance = GroupAttendance(
         group=group,
@@ -2385,6 +2407,7 @@ def assignment_error(data, **page):
 @api("update_group")
 @requires_group_access
 def update_group(data, group):
+    lock_group(group)
     refused = (
         group_move_error(data, group)
         or assignment_error(data, group_id=group.id)
@@ -2474,6 +2497,7 @@ def create_group_ticket(data, group):
 @is_staff
 def delete_group(group_id):
     group = Group.query.filter_by(id=group_id, course=get_course()).one()
+    lock_group(group)
     delete_group_worker(group, emit=True)
     db.session.commit()
 
