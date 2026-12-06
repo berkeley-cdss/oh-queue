@@ -504,8 +504,9 @@ class GroupAttendance(db.Model):
 
 
 class ChatMessage(db.Model):
-    # A ticket's or group's messages are in the order they were sent, which the
-    # database doesn't otherwise promise, so the chat shows them in that order.
+    # A ticket's or group's messages are in id order, roughly the order they were
+    # saved, which the database doesn't otherwise promise. It isn't quite the
+    # order they were sent: one sent first can be saved after a later one.
     __tablename__ = "chat_message"
     id = db.Column(db.Integer, primary_key=True)
     created = db.Column(db.DateTime, default=db.func.now())

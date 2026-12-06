@@ -59,7 +59,7 @@ export function ChatBox({ canChat = true, currentUser, id, mode, messages }) {
   if (seen.current === null) {
     seen.current = new Map([[chat, new Set(messages.map((m) => m.id))]]);
   }
-  const currentUserID = currentUser?.id;
+  const currentUserID = currentUser.id;
   React.useEffect(() => {
     const before = seen.current.get(chat);
     seen.current.set(chat, new Set(messages.map((m) => m.id)));
