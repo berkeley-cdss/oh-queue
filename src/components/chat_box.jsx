@@ -46,29 +46,30 @@ export function ChatBox({ canChat = true, currentUser, id, mode, messages }) {
     return `${message.user.name} | ${time}`;
   }
 
-  // How many messages each chat shown here had when last seen, so that only
+  // The messages each chat shown here had when last seen, by id, so that only
   // messages that arrive while it's open notify: not those already there when
-  // it's first shown, as when the page opens. A ticket's page switches from its
-  // group's chat to the ticket's own (often empty) once the group is gone, and
-  // may switch back; each chat keeps its own count, so messages sent to one
-  // while the other was shown still notify when it returns.
+  // it's first shown, as when the page opens. By id rather than by position:
+  // a message sent first can be saved last, and so arrive in the middle of the
+  // list. A ticket's page switches from its group's chat to the ticket's own
+  // (often empty) once the group is gone, and may switch back; each chat keeps
+  // its own, so messages sent to one while the other was shown still notify
+  // when it returns.
   const chat = `${mode}-${id}`;
   const seen = React.useRef(null);
   if (seen.current === null) {
-    seen.current = new Map([[chat, messages.length]]);
+    seen.current = new Map([[chat, new Set(messages.map((m) => m.id))]]);
   }
   const currentUserID = currentUser?.id;
   React.useEffect(() => {
     const before = seen.current.get(chat);
-    seen.current.set(chat, messages.length);
+    seen.current.set(chat, new Set(messages.map((m) => m.id)));
     if (before === undefined || document.hasFocus()) {
       return;
     }
-    // Others' new messages: one's own may have arrived after them in the
-    // same update.
-    const fromOthers = messages
-      .slice(before)
-      .filter((message) => message.user.id !== currentUserID);
+    // Others' new messages: one's own may have arrived with them.
+    const fromOthers = messages.filter(
+      (message) => !before.has(message.id) && message.user.id !== currentUserID,
+    );
     if (fromOthers.length === 0) {
       return;
     }
@@ -89,11 +90,11 @@ export function ChatBox({ canChat = true, currentUser, id, mode, messages }) {
   }, [chat, messages, currentUserID]);
 
   // Who sent each message and when: shown on hover, and read before it by screen readers.
-  const bubble = (message, index, { mine, showIcon }) => {
+  const bubble = (message, { mine, showIcon }) => {
     const { user, body } = message;
     const sender = mine ? "You" : user.name;
     return (
-      <div key={index} className={mine ? "my-chat-bubble" : "chat-bubble"}>
+      <div key={message.id} className={mine ? "my-chat-bubble" : "chat-bubble"}>
         {!mine && (
           <div
             className={showIcon ? "chat-icon" : "chat-icon none"}
@@ -115,7 +116,7 @@ export function ChatBox({ canChat = true, currentUser, id, mode, messages }) {
   };
 
   const body = messages.map((message, i) =>
-    bubble(message, i, {
+    bubble(message, {
       mine: message.user.id === currentUser.id,
       showIcon: !(
         messages[i + 1] && message.user.id === messages[i + 1].user.id

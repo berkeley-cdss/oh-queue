@@ -554,6 +554,31 @@ def test_chat_notifies_only_of_new_messages(site, app):
     assert site.console_errors() == []
 
 
+def test_chat_notifies_of_a_message_saved_after_a_later_one(site, app):
+    """A message sent first but saved last arrives before one the page has seen, in
+    the middle of the chat rather than at its end: it still notifies."""
+    site.log_in(STAFF)
+    site.visit(COURSE + "/")
+    site.log_in(STUDENT)
+    site.visit(COURSE + "/")
+    ticket_id = add_ticket(app, STUDENT.email)
+    fake_notifications(site)
+    site.visit(f"{COURSE}/tickets/{ticket_id}")
+    with app.app_context():
+        student = User.query.filter_by(email=STUDENT.email).one()
+        db.session.add(ChatMessage(id=100, body="Mine", user=student, ticket_id=ticket_id, course="cs61a"))
+        db.session.commit()
+    # the page polls every ten seconds
+    site.wait(lambda: "Mine" in site.text(), timeout=25)
+    with app.app_context():
+        staff = User.query.filter_by(email=STAFF.email).one()
+        db.session.add(ChatMessage(id=50, body="Sent first", user=staff, ticket_id=ticket_id, course="cs61a"))
+        db.session.commit()
+    site.wait(lambda: "Sent first" in site.text(), timeout=25)
+    assert notifications(site) == ["New Chat Message from " + staff_short_name(app)]
+    assert site.console_errors() == []
+
+
 def test_chat_when_the_group_goes_away(site, app):
     """Once a ticket's group is gone, its page shows the ticket's own chat, which is
     empty, in the background, rather than going blank, and its new messages notify."""
