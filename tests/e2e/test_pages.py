@@ -508,3 +508,40 @@ def test_joining_a_group_asks_for_the_magic_word(site, app):
         student = User.query.filter_by(email=STUDENT.email).one()
         assert GroupAttendance.query.filter_by(group_id=group_id, user_id=student.id).one()
     assert site.console_errors() == []
+
+
+def current_nav_link(site):
+    """The text of the navbar's link to the page that's open, if it has one."""
+    links = site.driver.find_elements(By.CSS_SELECTOR, "nav a[aria-current=page]")
+    return links[0].text if links else None
+
+
+def test_banners_stay_on_their_page(site, app):
+    """A banner sent with a redirect shows on the page it goes to, and goes away when
+    another page opens, including on going back."""
+    group_id = add_group(app)
+    site.log_in(STUDENT)
+    # Opening the course makes its settings.
+    site.visit(COURSE + "/")
+    with app.app_context():
+        for key, value in (("party_enabled", "true"), ("queue_magic_word_mode", "text"),
+                           ("queue_magic_word_data", "oski")):
+            ConfigEntry.query.filter_by(course="cs61a", key=key).one().value = value
+        db.session.commit()
+    site.visit(f"{COURSE}/groups/{group_id}")
+    site.button("Join Group").click()
+    field = site.wait(lambda: site.driver.find_element(By.CSS_SELECTOR, ".swal2-input"))
+    field.send_keys("wrong")
+    site.button("Join").click()
+    # The refusal goes to the party page, the course's first page with party mode on.
+    # The address changes before the page is drawn, so wait for the navbar's link to
+    # the page to be the current one, which is drawn with it.
+    site.wait(lambda: current_nav_link(site) == "Party")
+    assert "Invalid magic_word" in site.text()
+    site.button("Queue").click()
+    site.wait(lambda: current_nav_link(site) == "Queue")
+    assert "Invalid magic_word" not in site.text()
+    site.driver.back()
+    site.wait(lambda: current_nav_link(site) == "Party")
+    assert "Invalid magic_word" not in site.text()
+    assert site.console_errors() == []

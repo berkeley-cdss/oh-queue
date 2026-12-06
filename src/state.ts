@@ -66,6 +66,9 @@ export type Message = {
   category: string; // e.g. "danger", "warning"
   text: string;
   visible: boolean;
+  // The path of the page it's for, or null if it arrived before any page
+  // opened (see openPage).
+  path: string | null;
 };
 
 export type Group = {
@@ -386,6 +389,7 @@ export function addMessage(
   state: State,
   text: string,
   category: string,
+  path: string | null,
 ): number {
   const id = state.nextMessageID;
   state.messages.push({
@@ -393,9 +397,27 @@ export function addMessage(
     text,
     category,
     visible: true,
+    path,
   });
   state.nextMessageID += 1;
   return id;
+}
+
+// Hides the messages for other pages, as the page at path opens, so a page's
+// messages don't follow someone to the next page they open. A message is for
+// the page open when it arrived or, if it came with a redirect, the page it
+// redirected to. Returns whether any message was hidden.
+export function openPage(state: State, path: string): boolean {
+  let hid = false;
+  for (const message of state.messages) {
+    if (message.path === null) {
+      message.path = path;
+    } else if (message.path !== path && message.visible) {
+      message.visible = false;
+      hid = true;
+    }
+  }
+  return hid;
 }
 
 export function clearMessage(state: State, id: number): void {
