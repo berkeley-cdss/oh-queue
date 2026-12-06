@@ -254,20 +254,24 @@ export function setTicket(state: State, ticket: Ticket): void {
   const oldTicket = getTicket(state, ticket.id);
   const wasAssigned = oldTicket?.status === "assigned";
   // Staff have come to find them: taken from the queue, or from hold or a
-  // re-request (Continue), or handed to another helper, who is now the one
-  // looking. Or taken before the page saw it pending, as a group's ticket can
-  // be between two of its other members' updates: but not one already being
-  // helped when the page opened.
+  // re-request (Continue), or handed to another helper, or moved to another
+  // room, so that whom and where to look are as they are now. Or taken before
+  // the page saw it pending, as a group's ticket can be between two of its
+  // other members' updates: but not one already being helped when the page
+  // opened.
   const called =
     ticket.status === "assigned" &&
     (oldTicket
-      ? !wasAssigned || oldTicket.helper?.id !== ticket.helper?.id
+      ? !wasAssigned ||
+        oldTicket.helper?.id !== ticket.helper?.id ||
+        oldTicket.location_id !== ticket.location_id
       : state.loaded);
-  if (wasAssigned && ticket.status !== "assigned") {
+  const mine = ticketIsMine(state, ticket, true);
+  if ((wasAssigned && ticket.status !== "assigned") || (called && !mine)) {
     // Whoever's ticket it is now: someone told their name was called may have
-    // left the group since.
+    // left the group since, and what they were told is over or out of date.
     cancelNotification(ticket.id + ".assign");
-  } else if (called && ticketIsMine(state, ticket, true)) {
+  } else if (called) {
     const location = ticketLocation(state, ticket);
     // The same tag, so it replaces one about an earlier helper.
     notifyUser(

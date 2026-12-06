@@ -10,7 +10,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support.select import Select
 
 from oh_queue.models import (Assignment, ChatMessage, ConfigEntry, Group, GroupAttendance, GroupAttendanceStatus,
-                             GroupStatus, Ticket, TicketStatus, User, db)
+                             GroupStatus, Location, Ticket, TicketStatus, User, db)
 from tests.browser import ADMIN, COURSE, STAFF, STUDENT
 
 
@@ -361,6 +361,50 @@ def test_name_called_again_when_the_ticket_is_handed_on(site, app):
     # the page polls every ten seconds
     site.wait(lambda: name_called(site) == [True], timeout=25)
     assert name_called_by(site) == [f"{ADMIN.name} is looking for you in Cory 247"]
+    assert site.console_errors() == []
+
+
+def test_name_called_again_when_the_ticket_moves_room(site, app):
+    staff_and_student_signed_in(site)
+    with app.app_context():
+        db.session.add(Location(name="Soda 271", course="cs61a", visible=True, online=False, link=""))
+        db.session.commit()
+        soda_id = Location.query.filter_by(name="Soda 271").one().id
+    ticket_id = add_ticket(app, STUDENT.email)
+    help_ticket(app, ticket_id)
+    fake_notifications(site)
+    site.visit(COURSE + "/")
+    site.settle()
+    with app.app_context():
+        db.session.get(Ticket, ticket_id).location_id = soda_id
+        db.session.commit()
+    # the page polls every ten seconds
+    site.wait(lambda: name_called(site) == [True], timeout=25)
+    assert name_called_by(site) == [f"{STAFF.name} is looking for you in Soda 271"]
+    assert site.console_errors() == []
+
+
+def test_name_called_closes_when_handed_on_after_leaving_the_group(site, app):
+    """Someone told their name was called who has left the group since isn't told
+    of the new helper, and what they were told closes."""
+    site.log_in(ADMIN)
+    site.visit(COURSE + "/")
+    staff_and_student_signed_in(site)
+    ticket_id, group_id = group_with_a_ticket(app, STUDENT.email)
+    fake_notifications(site)
+    site.visit(f"{COURSE}/groups/{group_id}")
+    site.wait(lambda: "Leave Group" in site.text())
+    help_ticket(app, ticket_id)
+    # the page polls every ten seconds
+    site.wait(lambda: name_called(site) == [True], timeout=25)
+    set_attendance(app, group_id, STUDENT.email, GroupAttendanceStatus.gone)
+    # Once the page has heard they left (it no longer offers to leave)...
+    site.wait(lambda: "Leave Group" not in site.text(), timeout=25)
+    with app.app_context():
+        db.session.get(Ticket, ticket_id).helper = User.query.filter_by(email=ADMIN.email).one()
+        db.session.commit()
+    # ...staff hand the ticket on.
+    site.wait(lambda: name_called(site) == [False], timeout=25)
     assert site.console_errors() == []
 
 
