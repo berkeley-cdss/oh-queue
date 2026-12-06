@@ -47,8 +47,9 @@ export function UserLayout({ state }) {
     return (
       <div>
         <Navbar state={state} mode="ticket_history" />
-        {/* The server's reason, such as an expired sign-in, here rather than
-            on whichever page is opened next. */}
+        {/* The server's reason, such as an expired sign-in, so it shows on
+            this page too. It stays until dismissed, so pages opened after
+            this one show it as well. */}
         <div className="container mt-3">
           <Messages messages={state.messages} />
         </div>
