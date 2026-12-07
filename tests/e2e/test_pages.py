@@ -557,6 +557,28 @@ def test_failed_setting_save_can_be_tried_again(site):
     site.wait(lambda: save.is_enabled() and "is-loading" not in save.get_attribute("class"))
 
 
+def test_a_request_the_server_cant_read_shows_its_message(site):
+    """A 400 is shown as a warning, as the request's answer, not as the page
+    going offline."""
+    # Saving a setting asks to change a location instead, with no id.
+    site.scripts.append(site.add_script("""(() => {
+        const fetch = window.fetch;
+        window.fetch = (url, options) => {
+          if (String(url).endsWith("/api/update_config")) {
+            url = String(url).replace("update_config", "update_location");
+            options = {...options, body: "{}"};
+          }
+          return fetch(url, options);
+        };
+    })();"""))
+    site.log_in(STAFF)
+    site.visit(COURSE + "/admin")
+    site.driver.find_element(By.CSS_SELECTOR, "input[role=switch]").click()
+    site.wait(lambda: "The request has no id." in site.text())
+    # The page didn't take the answer for a lost connection.
+    assert "Connection lost" not in site.text()
+
+
 def test_next_ticket_shows_the_next_tickets_assignment(site, app):
     """Not the previous ticket's, left over from its page."""
     with app.app_context():
