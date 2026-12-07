@@ -220,19 +220,26 @@ def can_see_location_links():
     return lambda location: location.visible or location.id in own
 
 
+# The biggest id a column can hold (a bigint), and as many digits as that has.
+MAX_ID = 2**63 - 1
+MAX_ID_DIGITS = len(str(MAX_ID))
+
+
 def as_id(value):
     """A row id sent in a request, as a number: 5 from 5, 5.0, "5", "05" or
     " 5 ", and None from anything else (null, "abc", 5.5, true), so lookups
     and comparisons read ids the same way, and none reaches the database as
-    text it can't compare with an id column."""
+    text it can't compare with an id column. Ids too big for the database,
+    or for int() to read, are None too."""
     if isinstance(value, bool):
         return None
     if isinstance(value, float):
-        return int(value) if value.is_integer() else None
-    if isinstance(value, int):
+        value = int(value) if value.is_integer() else None
+    elif isinstance(value, str) and value.strip().isascii() and value.strip().isdigit() \
+            and len(value.strip()) <= MAX_ID_DIGITS:
+        value = int(value.strip())
+    if isinstance(value, int) and 0 <= value <= MAX_ID:
         return value
-    if isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
-        return int(value.strip())
     return None
 
 
@@ -893,9 +900,9 @@ def connect(data=None):
         path = urlparse(url).path
         path = path.strip("/")
         parts = path.split("/")
-        if len(parts) >= 2 and parts[-1].isascii() and parts[-1].isdigit():
+        if len(parts) >= 2 and as_id(parts[-1]) is not None:
             entity_type = parts[-2]
-            entity_id = int(parts[-1])
+            entity_id = as_id(parts[-1])
 
     if entity_type == "tickets":
         entity = Ticket.query.filter_by(course=get_course(), id=entity_id).one_or_none()
@@ -2359,12 +2366,12 @@ def join_group(body):
     # The group's id, with the magic word if the course has one: {"id": ..., "magic_word": ...}.
     # Pages opened before the magic word was needed send just the id.
     data = body if isinstance(body, dict) else {"id": body}
-    group_id = data.get("id")
+    group_id = as_id(data.get("id"))
     # Staff can still join to help groups left open when party mode was turned off.
     if not party_enabled() and not current_user.is_staff:
         return socket_error("Party mode is not enabled.", category="warning")
     group = None
-    if isinstance(group_id, int) and not isinstance(group_id, bool):
+    if group_id is not None:
         group = Group.query.filter_by(
             id=group_id, course=get_course(), group_status=GroupStatus.active
         ).one_or_none()
@@ -2657,8 +2664,8 @@ def list_api_keys():
 
 @api("create_api_key")
 @is_admin
-def create_api_key(data=None):
-    name = data.get("name") if isinstance(data, dict) else None
+def create_api_key(body=None):
+    name = body.get("name") if isinstance(body, dict) else None
     name = name.strip() if isinstance(name, str) else ""
     if not name:
         return api_key_error("Give the key a name, e.g. what it's for.")
@@ -2671,9 +2678,9 @@ def create_api_key(data=None):
 
 @api("revoke_api_key")
 @is_admin
-def revoke_api_key(data=None):
+def revoke_api_key(body=None):
     # Any admin may revoke any key in the course, e.g. a departed TA's.
-    api_key = find_api_key(data)
+    api_key = find_api_key(body)
     if api_key is None:
         return api_key_error("That API key doesn't exist or was already revoked.")
     api_key.revoked_at = int(time.time())
@@ -2685,9 +2692,9 @@ def revoke_api_key(data=None):
 
 @api("rotate_api_key")
 @is_admin
-def rotate_api_key(data=None):
+def rotate_api_key(body=None):
     """Replace one of your keys with a new one with the same name."""
-    old = find_api_key(data)
+    old = find_api_key(body)
     if old is None:
         return api_key_error("That API key doesn't exist or was already revoked.")
     if old.owner_id != current_user.id:

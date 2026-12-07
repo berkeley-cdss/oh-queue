@@ -183,3 +183,37 @@ def test_a_sort_key_must_be_a_time(app, people):
     assert response.status_code == 200
     with app.app_context():
         assert Ticket.query.one().sort_key.isoformat() == "2026-08-19T17:00:00"
+
+
+@pytest.mark.parametrize("name, payload", [
+    ("delete_group", "1" * 5000),
+    ("delete_group", 2**70),
+    ("load_ticket", "9" * 30),
+    ("connect", {"url": "http://localhost/tickets/" + "1" * 5000}),
+    ("delete", ["1" * 5000]),
+])
+def test_ids_too_big_for_a_column_are_refused(app, people, name, payload):
+    app.config["PROPAGATE_EXCEPTIONS"] = False
+    try:
+        assert post(people["staff"], name, payload).status_code < 500
+    finally:
+        app.config["PROPAGATE_EXCEPTIONS"] = None
+
+
+def test_a_group_can_be_joined_by_an_id_sent_as_text(app, people):
+    post(people["alice"], "create_group", {**people["ids"], "question": "1", "description": "d"})
+    with app.app_context():
+        group_id = Group.query.one().id
+    response = post(people["staff"], "join_group", {"id": str(group_id)})
+    assert response.get_json()["action"]["redirect"] == f"/groups/{group_id}/"
+
+
+@pytest.mark.parametrize("name, message", [
+    ("create_api_key", "Give the key a name, e.g. what it's for."),
+    ("revoke_api_key", "That API key doesn't exist or was already revoked."),
+    ("rotate_api_key", "That API key doesn't exist or was already revoked."),
+])
+def test_api_key_requests_that_arent_objects_get_the_keys_warning(people, name, message):
+    response = post(people["staff"], name, [1])
+    assert response.status_code == 200
+    assert message in warning(response)
