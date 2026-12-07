@@ -10,8 +10,18 @@ db = SQLAlchemy()
 
 
 def utcnow():
-    """The current time in UTC, without a time zone, as the database stores it."""
+    """The current time in UTC, without a time zone, as the database stores it.
+
+    Every timestamp is made with this, never the database's now(), whose time
+    depends on the database's time zone. So times saved by the database and times
+    the app compares them with are always on the same clock.
+    """
     return datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+
+
+def _same_as_created(context):
+    """A new ticket's sort key: the same time it was created."""
+    return context.get_current_parameters()["created"]
 
 
 class EnumType(db.TypeDecorator):
@@ -318,7 +328,7 @@ class Assignment(db.Model):
 
     __tablename__ = "assignment"
     id = db.Column(db.Integer, primary_key=True)
-    created = db.Column(db.DateTime, default=db.func.now())
+    created = db.Column(db.DateTime, default=utcnow)
     name = db.Column(db.String(255), nullable=False)
     visible = db.Column(db.Boolean, default=False)
 
@@ -330,7 +340,7 @@ class Location(db.Model):
 
     __tablename__ = "location"
     id = db.Column(db.Integer, primary_key=True)
-    created = db.Column(db.DateTime, default=db.func.now())
+    created = db.Column(db.DateTime, default=utcnow)
     name = db.Column(db.String(255), nullable=False)
     online = db.Column(db.Boolean, nullable=False)
     link = db.Column(db.String(255), nullable=False)
@@ -358,11 +368,11 @@ class Ticket(db.Model):
 
     __tablename__ = "ticket"
     id = db.Column(db.Integer, primary_key=True)
-    created = db.Column(db.DateTime, default=db.func.now(), index=True)
-    updated = db.Column(db.DateTime, onupdate=db.func.now())
+    created = db.Column(db.DateTime, default=utcnow, index=True)
+    updated = db.Column(db.DateTime, onupdate=utcnow)
     status = db.Column(EnumType(TicketStatus), nullable=False, index=True)
 
-    sort_key = db.Column(db.DateTime, default=db.func.now(), index=True)
+    sort_key = db.Column(db.DateTime, default=_same_as_created, index=True)
 
     group = db.relationship("Group", back_populates="ticket", uselist=False)
 
@@ -433,7 +443,7 @@ class TicketEvent(db.Model):
 
     __tablename__ = "ticket_event"
     id = db.Column(db.Integer, primary_key=True)
-    time = db.Column(db.DateTime, default=db.func.now())
+    time = db.Column(db.DateTime, default=utcnow)
     event_type = db.Column(EnumType(TicketEventType), nullable=False)
     ticket_id = db.Column(db.ForeignKey("ticket.id"), nullable=False)
     user_id = db.Column(db.ForeignKey("users.id"), nullable=False)
@@ -450,9 +460,7 @@ GroupStatus = enum.Enum("GroupStatus", "active resolved")
 class Group(db.Model):
     __tablename__ = "group"
     id = db.Column(db.Integer, primary_key=True)
-    # Made here with utcnow, not by the database, so it's on the same clock as
-    # the heartbeats it's compared with (views.close_abandoned_groups) whatever
-    # the database's time zone.
+    # Compared with heartbeats in views.close_abandoned_groups.
     created = db.Column(db.DateTime, default=utcnow, index=True)
 
     question = db.Column(db.String(255), nullable=False)
@@ -509,7 +517,7 @@ class ChatMessage(db.Model):
     # order they were sent: one sent first can be saved after a later one.
     __tablename__ = "chat_message"
     id = db.Column(db.Integer, primary_key=True)
-    created = db.Column(db.DateTime, default=db.func.now())
+    created = db.Column(db.DateTime, default=utcnow)
 
     body = db.Column(db.String(255), nullable=False, default="")
 
