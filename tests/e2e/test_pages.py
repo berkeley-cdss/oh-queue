@@ -10,7 +10,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support.select import Select
 
 from oh_queue.models import (Assignment, ChatMessage, ConfigEntry, Group, GroupAttendance, GroupAttendanceStatus,
-                             GroupStatus, Ticket, TicketStatus, User, db)
+                             GroupStatus, Location, Ticket, TicketStatus, User, db)
 from tests.browser import ADMIN, COURSE, STAFF, STUDENT
 
 
@@ -156,6 +156,255 @@ def test_request_and_resolve_ticket(site, app):
               or site.driver.current_url.rstrip("/").endswith(COURSE))
     with app.app_context():
         assert Ticket.query.one().status.name == "resolved"
+    assert site.console_errors() == []
+
+
+def staff_and_student_signed_in(site):
+    """Both have signed in once, so they're users; the student is signed in now."""
+    site.log_in(STAFF)
+    site.visit(COURSE + "/")
+    site.log_in(STUDENT)
+    site.visit(COURSE + "/")
+
+
+def add_ticket(app, email, **kwargs):
+    """A pending ticket of the user with this email, and its id."""
+    with app.app_context():
+        user = User.query.filter_by(email=email).one()
+        ticket = Ticket(user=user, status=TicketStatus.pending, question="3", description="",
+                        assignment_id=1, location_id=1, course="cs61a", **kwargs)
+        db.session.add(ticket)
+        db.session.commit()
+        return ticket.id
+
+
+def set_ticket_status(app, ticket_id, status):
+    with app.app_context():
+        db.session.get(Ticket, ticket_id).status = status
+        db.session.commit()
+
+
+def help_ticket(app, ticket_id):
+    """Staff take the ticket."""
+    with app.app_context():
+        ticket = db.session.get(Ticket, ticket_id)
+        ticket.status = TicketStatus.assigned
+        ticket.helper = User.query.filter_by(email=STAFF.email).one()
+        db.session.commit()
+
+
+def add_group_for_ticket(app, ticket_id, *members):
+    """An active group asking for help with the ticket, in party mode, with these
+    users, by email, in it: its id."""
+    with app.app_context():
+        ConfigEntry.query.filter_by(course="cs61a", key="party_enabled").one().value = "true"
+        group = Group(question="3", description="", assignment_id=1, location_id=1, course="cs61a",
+                      group_status=GroupStatus.active, ticket_id=ticket_id)
+        db.session.add(group)
+        db.session.commit()
+        group_id = group.id
+    for email in members:
+        set_attendance(app, group_id, email, GroupAttendanceStatus.present)
+    return group_id
+
+
+def group_with_a_ticket(app, *members):
+    """An active group with a pending ticket another student made, and these users,
+    by email, in it too: the ticket's and the group's ids."""
+    with app.app_context():
+        db.session.add(student_in_cs61a("maker@example.edu", "Ticket Maker"))
+        db.session.commit()
+    ticket_id = add_ticket(app, "maker@example.edu")
+    return ticket_id, add_group_for_ticket(app, ticket_id, "maker@example.edu", *members)
+
+
+def set_attendance(app, group_id, email, status):
+    """Whether the user with this email is in the group, present, or has left it, gone."""
+    with app.app_context():
+        user = User.query.filter_by(email=email).one()
+        attendance = GroupAttendance.query.filter_by(group_id=group_id, user_id=user.id).one_or_none()
+        if attendance is None:
+            db.session.add(GroupAttendance(group_id=group_id, user_id=user.id, course="cs61a",
+                                           group_attendance_status=status))
+        else:
+            attendance.group_attendance_status = status
+        db.session.commit()
+
+
+def fake_notifications(site):
+    """From the next page opened: the page is in the background, and the
+    notifications it shows are recorded in window.notifications, with their text
+    and whether each has been closed."""
+    site.scripts.append(site.add_script("""(() => {
+        window.notifications = [];
+        window.Notification = function (title, options) {
+            this.title = title;
+            this.body = options && options.body;
+            this.closed = false;
+            window.notifications.push(this);
+        };
+        window.Notification.prototype.close = function () { this.closed = true; };
+        window.Notification.permission = "granted";
+        document.hasFocus = () => false;
+    })();"""))
+
+
+def notifications(site):
+    """The titles of the notifications the page has shown."""
+    return site.driver.execute_script("return window.notifications.map((n) => n.title)")
+
+
+def name_called(site):
+    """Whether each "Your name is being called" notification is still open."""
+    return site.driver.execute_script("""return window.notifications
+        .filter((n) => n.title === "Your name is being called").map((n) => !n.closed)""")
+
+
+def name_called_by(site):
+    """The text of each "Your name is being called" notification."""
+    return site.driver.execute_script("""return window.notifications
+        .filter((n) => n.title === "Your name is being called").map((n) => n.body)""")
+
+
+def test_group_member_is_told_their_name_is_called(site, app):
+    """A group's member who didn't make the group's ticket is told, too, when staff
+    start helping it, even having joined only since the page last heard."""
+    staff_and_student_signed_in(site)
+    ticket_id, group_id = group_with_a_ticket(app)
+    fake_notifications(site)
+    site.visit(COURSE + "/party")
+    site.settle()
+    set_attendance(app, group_id, STUDENT.email, GroupAttendanceStatus.present)
+    help_ticket(app, ticket_id)
+    # the page polls every ten seconds
+    site.wait(lambda: name_called(site) == [True], timeout=25)
+    assert site.console_errors() == []
+
+
+def test_name_called_closes_once_the_ticket_is_resolved(site, app):
+    staff_and_student_signed_in(site)
+    ticket_id, _ = group_with_a_ticket(app, STUDENT.email)
+    fake_notifications(site)
+    site.visit(COURSE + "/party")
+    site.settle()
+    help_ticket(app, ticket_id)
+    # the page polls every ten seconds
+    site.wait(lambda: name_called(site) == [True], timeout=25)
+    set_ticket_status(app, ticket_id, TicketStatus.resolved)
+    site.wait(lambda: name_called(site) == [False], timeout=25)
+    assert site.console_errors() == []
+
+
+def test_name_called_closes_after_leaving_the_group(site, app):
+    """Someone told their name was called who has left the group since: it closes
+    once staff stop helping the ticket."""
+    staff_and_student_signed_in(site)
+    ticket_id, group_id = group_with_a_ticket(app, STUDENT.email)
+    fake_notifications(site)
+    site.visit(f"{COURSE}/groups/{group_id}")
+    site.wait(lambda: "Leave Group" in site.text())
+    help_ticket(app, ticket_id)
+    # the page polls every ten seconds
+    site.wait(lambda: name_called(site) == [True], timeout=25)
+    set_attendance(app, group_id, STUDENT.email, GroupAttendanceStatus.gone)
+    # Once the page has heard they left (it no longer offers to leave)...
+    site.wait(lambda: "Leave Group" not in site.text(), timeout=25)
+    set_ticket_status(app, ticket_id, TicketStatus.pending)
+    # ...staff put the ticket back in the queue.
+    site.wait(lambda: name_called(site) == [False], timeout=25)
+    assert site.console_errors() == []
+
+
+def test_group_member_is_told_when_the_ticket_is_taken_at_once(site, app):
+    """A group's ticket asked for and taken between two of a member's updates, so
+    their page never sees it waiting: they're still told."""
+    staff_and_student_signed_in(site)
+    fake_notifications(site)
+    site.visit(COURSE + "/party")
+    site.settle()
+    ticket_id, _ = group_with_a_ticket(app, STUDENT.email)
+    help_ticket(app, ticket_id)
+    # the page polls every ten seconds
+    site.wait(lambda: name_called(site) == [True], timeout=25)
+    assert site.console_errors() == []
+
+
+def test_name_called_when_staff_continue_a_ticket_on_hold(site, app):
+    staff_and_student_signed_in(site)
+    ticket_id = add_ticket(app, STUDENT.email)
+    help_ticket(app, ticket_id)
+    set_ticket_status(app, ticket_id, TicketStatus.juggled)
+    fake_notifications(site)
+    site.visit(COURSE + "/")
+    site.settle()
+    set_ticket_status(app, ticket_id, TicketStatus.assigned)
+    # the page polls every ten seconds
+    site.wait(lambda: name_called(site) == [True], timeout=25)
+    assert site.console_errors() == []
+
+
+def test_name_called_again_when_the_ticket_is_handed_on(site, app):
+    """A ticket already being helped when the page opens isn't announced; handed to
+    someone else, it is, naming them."""
+    site.log_in(ADMIN)
+    site.visit(COURSE + "/")
+    staff_and_student_signed_in(site)
+    ticket_id = add_ticket(app, STUDENT.email)
+    help_ticket(app, ticket_id)
+    fake_notifications(site)
+    site.visit(COURSE + "/")
+    site.settle()
+    assert name_called(site) == []
+    with app.app_context():
+        db.session.get(Ticket, ticket_id).helper = User.query.filter_by(email=ADMIN.email).one()
+        db.session.commit()
+    # the page polls every ten seconds
+    site.wait(lambda: name_called(site) == [True], timeout=25)
+    assert name_called_by(site) == [f"{ADMIN.name} is looking for you in Cory 247"]
+    assert site.console_errors() == []
+
+
+def test_name_called_again_when_the_ticket_moves_room(site, app):
+    staff_and_student_signed_in(site)
+    with app.app_context():
+        db.session.add(Location(name="Soda 271", course="cs61a", visible=True, online=False, link=""))
+        db.session.commit()
+        soda_id = Location.query.filter_by(name="Soda 271").one().id
+    ticket_id = add_ticket(app, STUDENT.email)
+    help_ticket(app, ticket_id)
+    fake_notifications(site)
+    site.visit(COURSE + "/")
+    site.settle()
+    with app.app_context():
+        db.session.get(Ticket, ticket_id).location_id = soda_id
+        db.session.commit()
+    # the page polls every ten seconds
+    site.wait(lambda: name_called(site) == [True], timeout=25)
+    assert name_called_by(site) == [f"{STAFF.name} is looking for you in Soda 271"]
+    assert site.console_errors() == []
+
+
+def test_name_called_closes_when_handed_on_after_leaving_the_group(site, app):
+    """Someone told their name was called who has left the group since isn't told
+    of the new helper, and what they were told closes."""
+    site.log_in(ADMIN)
+    site.visit(COURSE + "/")
+    staff_and_student_signed_in(site)
+    ticket_id, group_id = group_with_a_ticket(app, STUDENT.email)
+    fake_notifications(site)
+    site.visit(f"{COURSE}/groups/{group_id}")
+    site.wait(lambda: "Leave Group" in site.text())
+    help_ticket(app, ticket_id)
+    # the page polls every ten seconds
+    site.wait(lambda: name_called(site) == [True], timeout=25)
+    set_attendance(app, group_id, STUDENT.email, GroupAttendanceStatus.gone)
+    # Once the page has heard they left (it no longer offers to leave)...
+    site.wait(lambda: "Leave Group" not in site.text(), timeout=25)
+    with app.app_context():
+        db.session.get(Ticket, ticket_id).helper = User.query.filter_by(email=ADMIN.email).one()
+        db.session.commit()
+    # ...staff hand the ticket on.
+    site.wait(lambda: name_called(site) == [False], timeout=25)
     assert site.console_errors() == []
 
 
@@ -510,32 +759,6 @@ def test_joining_a_group_asks_for_the_magic_word(site, app):
     assert site.console_errors() == []
 
 
-def fake_notifications(site):
-    """From the next page opened: the page is in the background, and the
-    notifications it shows are recorded, by title, in window.notifications."""
-    site.scripts.append(site.add_script("""(() => {
-        window.notifications = [];
-        window.Notification = function (title) { window.notifications.push(title); };
-        window.Notification.permission = "granted";
-        document.hasFocus = () => false;
-    })();"""))
-
-
-def notifications(site):
-    return site.driver.execute_script("return window.notifications")
-
-
-def add_ticket(app, email, **kwargs):
-    """A pending ticket of the user with this email, and its id."""
-    with app.app_context():
-        user = User.query.filter_by(email=email).one()
-        ticket = Ticket(user=user, status=TicketStatus.pending, question="3", description="",
-                        assignment_id=1, location_id=1, course="cs61a", **kwargs)
-        db.session.add(ticket)
-        db.session.commit()
-        return ticket.id
-
-
 def staff_short_name(app):
     with app.app_context():
         return User.query.filter_by(email=STAFF.email).one().short_name
@@ -558,10 +781,7 @@ def add_messages(app, *messages, **chat):
 def test_chat_notifies_only_of_new_messages(site, app):
     """A ticket page opened in the background doesn't notify of the messages
     already there, or of one's own, only of others' that arrive later."""
-    site.log_in(STAFF)
-    site.visit(COURSE + "/")
-    site.log_in(STUDENT)
-    site.visit(COURSE + "/")
+    staff_and_student_signed_in(site)
     ticket_id = add_ticket(app, STUDENT.email)
     add_messages(app, (STAFF.email, "Old message"), ticket_id=ticket_id)
     fake_notifications(site)
@@ -593,10 +813,7 @@ def test_chat_notifies_only_of_new_messages(site, app):
 def test_chat_notifies_of_a_message_saved_after_a_later_one(site, app):
     """A message sent first but saved last arrives before one the page has seen, in
     the middle of the chat rather than at its end: it still notifies."""
-    site.log_in(STAFF)
-    site.visit(COURSE + "/")
-    site.log_in(STUDENT)
-    site.visit(COURSE + "/")
+    staff_and_student_signed_in(site)
     ticket_id = add_ticket(app, STUDENT.email)
     fake_notifications(site)
     site.visit(f"{COURSE}/tickets/{ticket_id}")
@@ -618,22 +835,9 @@ def test_chat_notifies_of_a_message_saved_after_a_later_one(site, app):
 def test_chat_when_the_group_goes_away(site, app):
     """Once a ticket's group is gone, its page shows the ticket's own chat, which is
     empty, in the background, rather than going blank, and its new messages notify."""
-    site.log_in(STAFF)
-    site.visit(COURSE + "/")
-    site.log_in(STUDENT)
-    site.visit(COURSE + "/")
+    staff_and_student_signed_in(site)
     ticket_id = add_ticket(app, STUDENT.email)
-    with app.app_context():
-        ConfigEntry.query.filter_by(course="cs61a", key="party_enabled").one().value = "true"
-        student = User.query.filter_by(email=STUDENT.email).one()
-        group = Group(question="3", description="", assignment_id=1, location_id=1, course="cs61a",
-                      group_status=GroupStatus.active, ticket_id=ticket_id)
-        db.session.add(group)
-        db.session.flush()
-        db.session.add(GroupAttendance(group_id=group.id, user_id=student.id, course="cs61a",
-                                       group_attendance_status=GroupAttendanceStatus.present))
-        db.session.commit()
-        group_id = group.id
+    group_id = add_group_for_ticket(app, ticket_id, STUDENT.email)
     add_messages(app, (STAFF.email, "Group message"), group_id=group_id)
     fake_notifications(site)
     site.visit(f"{COURSE}/tickets/{ticket_id}")
@@ -643,7 +847,7 @@ def test_chat_when_the_group_goes_away(site, app):
         db.session.commit()
     # the page polls every ten seconds
     site.wait(lambda: "Group message" not in site.text(), timeout=25)
-    assert site.driver.find_elements(By.CSS_SELECTOR, ".chat-box input[aria-label=Message]")
+    assert chat_input(site).is_enabled()
     assert notifications(site) == []
     add_messages(app, (STAFF.email, "Ticket message"), ticket_id=ticket_id)
     site.wait(lambda: "Ticket message" in site.text(), timeout=25)
@@ -664,11 +868,7 @@ def test_chat_once_the_group_can_be_seen(site, app):
     assert "Before you joined" not in site.text()
     assert not chat_input(site).is_enabled()
     assert chat_input(site).get_attribute("placeholder") == "Join the group to chat"
-    with app.app_context():
-        student = User.query.filter_by(email=STUDENT.email).one()
-        db.session.add(GroupAttendance(group_id=group_id, user_id=student.id, course="cs61a",
-                                       group_attendance_status=GroupAttendanceStatus.present))
-        db.session.commit()
+    set_attendance(app, group_id, STUDENT.email, GroupAttendanceStatus.present)
     # the page polls every ten seconds
     site.wait(lambda: "Before you joined" in site.text(), timeout=25)
     assert chat_input(site).is_enabled()
@@ -680,42 +880,21 @@ def test_ticket_page_chat_once_the_group_can_be_seen_again(site, app):
     """The ticket's maker, on its page in the background, is out of its group for a
     while, so can't see the group's chat, then back: its old messages don't notify.
     Another student stays in the group: a group its last member leaves is closed."""
-    site.log_in(STAFF)
-    site.visit(COURSE + "/")
-    site.log_in(STUDENT)
-    site.visit(COURSE + "/")
+    staff_and_student_signed_in(site)
     ticket_id = add_ticket(app, STUDENT.email)
     with app.app_context():
-        ConfigEntry.query.filter_by(course="cs61a", key="party_enabled").one().value = "true"
-        student = User.query.filter_by(email=STUDENT.email).one()
-        group = Group(question="3", description="", assignment_id=1, location_id=1, course="cs61a",
-                      group_status=GroupStatus.active, ticket_id=ticket_id)
-        db.session.add(group)
-        db.session.flush()
-        attendance = GroupAttendance(group_id=group.id, user_id=student.id, course="cs61a",
-                                     group_attendance_status=GroupAttendanceStatus.present)
-        other = student_in_cs61a("other@example.edu", "Other Student")
-        db.session.add_all([attendance, other])
-        db.session.flush()
-        db.session.add(GroupAttendance(group_id=group.id, user_id=other.id, course="cs61a",
-                                       group_attendance_status=GroupAttendanceStatus.present))
+        db.session.add(student_in_cs61a("other@example.edu", "Other Student"))
         db.session.commit()
-        group_id, attendance_id = group.id, attendance.id
+    group_id = add_group_for_ticket(app, ticket_id, STUDENT.email, "other@example.edu")
     add_messages(app, (STAFF.email, "Group message"), group_id=group_id)
     fake_notifications(site)
     site.visit(f"{COURSE}/tickets/{ticket_id}")
     site.wait(lambda: "Group message" in site.text())
-
-    def set_attendance(status):
-        with app.app_context():
-            db.session.get(GroupAttendance, attendance_id).group_attendance_status = status
-            db.session.commit()
-
     # the page polls every ten seconds
-    set_attendance(GroupAttendanceStatus.gone)
+    set_attendance(app, group_id, STUDENT.email, GroupAttendanceStatus.gone)
     site.wait(lambda: "Group message" not in site.text()
               and site.driver.find_elements(By.CSS_SELECTOR, ".chat-box input[aria-label=Message]"), timeout=25)
-    set_attendance(GroupAttendanceStatus.present)
+    set_attendance(app, group_id, STUDENT.email, GroupAttendanceStatus.present)
     site.wait(lambda: "Group message" in site.text(), timeout=25)
     assert notifications(site) == []
     assert site.console_errors() == []

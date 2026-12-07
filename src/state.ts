@@ -251,29 +251,42 @@ export function getTicket(state: State, id: number): Ticket | undefined {
 }
 
 export function setTicket(state: State, ticket: Ticket): void {
-  if (ticketIsMine(state, ticket, true)) {
-    const oldTicket = getMyTicket(state);
-    if (oldTicket) {
-      if (oldTicket.status === "pending" && ticket.status === "assigned") {
-        const location = ticketLocation(state, ticket);
-        notifyUser(
-          "Your name is being called",
-          (ticket.helper?.name ?? "Staff") +
-            " is looking for you in " +
-            location.name,
-          ticket.id + ".assign",
-        );
-      } else if (
-        oldTicket.status === "assigned" &&
-        ticket.status !== "assigned"
-      ) {
-        cancelNotification(ticket.id + ".assign");
-      }
-    }
+  // This ticket as the page last had it: not getMyTicket, which is only a
+  // ticket the person made themselves, so a group's other members would never
+  // be told, and which may be another of their tickets.
+  const oldTicket = getTicket(state, ticket.id);
+  const wasAssigned = oldTicket?.status === "assigned";
+  // Staff have come to find them: taken from the queue, or from hold or a
+  // re-request (Continue), or handed to another helper, or moved to another
+  // room, so that whom and where to look are as they are now. Or taken before
+  // the page saw it pending, as a group's ticket can be between two of its
+  // other members' updates: but not one already being helped when the page
+  // opened.
+  const called =
+    ticket.status === "assigned" &&
+    (oldTicket
+      ? !wasAssigned ||
+        oldTicket.helper?.id !== ticket.helper?.id ||
+        oldTicket.location_id !== ticket.location_id
+      : state.loaded);
+  const mine = ticketIsMine(state, ticket, true);
+  if ((wasAssigned && ticket.status !== "assigned") || (called && !mine)) {
+    // Whoever's ticket it is now: someone told their name was called may have
+    // left the group since, and what they were told is over or out of date.
+    cancelNotification(ticket.id + ".assign");
+  } else if (called) {
+    const location = ticketLocation(state, ticket);
+    // The same tag, so it replaces one about an earlier helper.
+    notifyUser(
+      "Your name is being called",
+      (ticket.helper?.name ?? "Staff") +
+        " is looking for you in " +
+        location.name,
+      ticket.id + ".assign",
+    );
   }
   /* New ticket notifications for staff */
   if (isStaff(state) && state.config.send_ticket_notifications) {
-    const oldTicket = getTicket(state, ticket.id);
     if (!oldTicket && ticket.status === "pending") {
       const assignment = ticketAssignment(state, ticket);
       const location = ticketLocation(state, ticket);
