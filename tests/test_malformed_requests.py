@@ -179,10 +179,28 @@ def test_a_sort_key_must_be_a_time(app, people):
     post(people["alice"], "create", {**people["ids"], "question": "1", "description": "bug"})
     response = post(people["staff"], "update_ticket", {"id": ticket_id(app), "sort_key": "soon"})
     assert response.status_code == 400
-    response = post(people["staff"], "update_ticket", {"id": ticket_id(app), "sort_key": "2026-08-19T17:00:00Z"})
+
+
+@pytest.mark.parametrize("sort_key", [
+    "2026-08-19T17:00:00Z", "2026-08-19T10:00:00-07:00",
+    # Without a time zone, in UTC, as the database stores it.
+    "2026-08-19T17:00:00",
+])
+def test_a_sort_key_is_stored_in_utc(app, people, sort_key):
+    post(people["alice"], "create", {**people["ids"], "question": "1", "description": "bug"})
+    response = post(people["staff"], "update_ticket", {"id": ticket_id(app), "sort_key": sort_key})
     assert response.status_code == 200
     with app.app_context():
         assert Ticket.query.one().sort_key.isoformat() == "2026-08-19T17:00:00"
+
+
+def test_staff_rename_and_hide_an_assignment(app, people):
+    assignment_id = people["ids"]["assignment_id"]
+    response = post(people["staff"], "update_assignment", {"id": str(assignment_id), "name": "Cats", "visible": False})
+    assert response.get_json()["action"] == {"id": assignment_id, "name": "Cats", "visible": False}
+    with app.app_context():
+        assignment = db.session.get(Assignment, assignment_id)
+        assert (assignment.name, assignment.visible) == ("Cats", False)
 
 
 @pytest.mark.parametrize("name, payload", [
