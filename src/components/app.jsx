@@ -3,7 +3,9 @@ import {
   BrowserRouter,
   Route,
   Routes,
+  useLocation,
   useNavigate,
+  useNavigationType,
   useParams,
 } from "react-router-dom";
 import { setApp } from "../app_instance";
@@ -26,6 +28,8 @@ import {
   initialState,
   isStaff,
   loadTicket,
+  openPage,
+  pagePath,
   receiveGroup,
   receiveTicket,
   setGroup,
@@ -73,6 +77,15 @@ export class App extends React.Component {
     this.loadGroup = this.loadGroup.bind(this);
     this.setNavigate = (navigate) => {
       this.navigate = navigate;
+    };
+    // The open page's path (see pagePath), without the course's base path.
+    this.pathname = null;
+    this.setPathname = (pathname, sentOn) => {
+      const previousPath = this.pathname;
+      this.pathname = pagePath(pathname);
+      if (openPage(this.state, pathname, previousPath, sentOn)) {
+        this.refresh();
+      }
     };
   }
 
@@ -130,7 +143,7 @@ export class App extends React.Component {
     // Sent once, when the server signs someone out because their sign-in
     // expired (login.py); the navbar now offers Login.
     if (data.sign_in_expired) {
-      addMessage(this.state, data.sign_in_expired, "warning");
+      addMessage(this.state, data.sign_in_expired, "warning", this.pathname);
     }
     if (Object.hasOwn(data, "groups")) {
       this.state.groups = Array.from(data.groups).sort((a, b) => a.id - b.id);
@@ -186,8 +199,8 @@ export class App extends React.Component {
     this.refresh();
   }
 
-  addMessage(message, category, ttl) {
-    const id = addMessage(this.state, message, category);
+  addMessage(message, category, ttl, path = this.pathname) {
+    const id = addMessage(this.state, message, category, path);
     this.refresh();
     if (ttl) {
       setTimeout(() => this.clearMessage(id), ttl);
@@ -214,8 +227,16 @@ export class App extends React.Component {
         return;
       }
       let messages = response.messages || [];
+      // Messages sent with a redirect are for the page it goes to. Others are
+      // for the page open when they come, even if the request was sent from
+      // another, so that a refusal that comes late, as a save's after
+      // someone moved on, is still seen.
+      const path =
+        follow_redirect && response.redirect
+          ? response.redirect
+          : this.pathname;
       for (var message of messages) {
-        this.addMessage(message.text, message.category, message.ttl);
+        this.addMessage(message.text, message.category, message.ttl, path);
       }
       if (follow_redirect && response.redirect) {
         this.navigate(response.redirect);
@@ -237,6 +258,7 @@ export class App extends React.Component {
 
     return (
       <BrowserRouter basename={window.basePath}>
+        <ReportPathname onPathname={this.setPathname} />
         <RememberNavigate onNavigate={this.setNavigate} />
         <PageErrorBoundary>
           <div>
@@ -307,6 +329,18 @@ export class App extends React.Component {
 function ByID({ page: Page, ...props }) {
   const { id } = useParams();
   return <Page key={id} {...props} />;
+}
+
+// Tells App which page is open, and whether the page before it sent people on
+// to it by itself (with <Navigate replace>), so that App can drop the banners
+// of pages that were left.
+function ReportPathname({ onPathname }) {
+  const { pathname } = useLocation();
+  const sentOn = useNavigationType() === "REPLACE";
+  React.useLayoutEffect(() => {
+    onPathname(pathname, sentOn);
+  }, [pathname, sentOn, onPathname]);
+  return null;
 }
 
 // Gives App the router's navigate function, for following the server's redirects.

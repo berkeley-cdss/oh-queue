@@ -66,6 +66,9 @@ export type Message = {
   category: string; // e.g. "danger", "warning"
   text: string;
   visible: boolean;
+  // The path of the page it's for (see pagePath), or null if it arrived
+  // before any page opened (see openPage).
+  path: string | null;
 };
 
 export type Group = {
@@ -386,6 +389,7 @@ export function addMessage(
   state: State,
   text: string,
   category: string,
+  path: string | null,
 ): number {
   const id = state.nextMessageID;
   state.messages.push({
@@ -393,9 +397,53 @@ export function addMessage(
     text,
     category,
     visible: true,
+    path: path === null ? null : pagePath(path),
   });
   state.nextMessageID += 1;
   return id;
+}
+
+// A page's path, the same whether or not it ends in a slash, since links to
+// a page differ: /tickets/5 from the queue, /tickets/5/ from the navbar.
+export function pagePath(path: string): string {
+  return path.length > 1 ? path.replace(/\/+$/, "") : path;
+}
+
+// Whether a message shows on the page at path. A message is for the page open
+// when it arrived or, if it came with a redirect, the page it redirected to;
+// one that arrived before any page opened is for the first.
+export function isForPage(message: Message, path: string): boolean {
+  return message.path === null || message.path === pagePath(path);
+}
+
+// Hides the messages for other pages, as the page at path opens, so a page's
+// messages don't follow someone to the next page they open, or come back when
+// they return to it. A page that sends people on by itself, such as a group
+// page to a signed-out visitor, isn't one they left: its messages, such as
+// why they were signed out, go with them to the next page. Returns whether
+// any message changed.
+export function openPage(
+  state: State,
+  path: string,
+  previousPath: string | null,
+  sentOn: boolean,
+): boolean {
+  path = pagePath(path);
+  let changed = false;
+  for (const message of state.messages) {
+    if (message.path === null) {
+      message.path = path;
+    } else if (message.path === path) {
+      continue;
+    } else if (sentOn && message.path === previousPath) {
+      message.path = path;
+      changed = true;
+    } else if (message.visible) {
+      message.visible = false;
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 export function clearMessage(state: State, id: number): void {
