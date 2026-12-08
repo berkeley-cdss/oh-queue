@@ -67,7 +67,9 @@ async function post(endpoint, data) {
         throw new Error(`${endpoint} answered ${resp.status}`);
       });
     }
-    return resp.json();
+    // The body too: a server that sends the headers and then stalls would
+    // otherwise leave the request, and so the page's polling, waiting forever.
+    return timeoutPromise(10000, resp.json());
   });
 }
 

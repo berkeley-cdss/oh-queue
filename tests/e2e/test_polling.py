@@ -18,10 +18,15 @@ FAKE_HIDDEN_TAB = """(() => {
         document.dispatchEvent(new Event("visibilitychange"));
     };
     window.slowPolls = 0;
+    window.pollsSet = 0;
     const setTimeout = window.setTimeout;
     window.setTimeout = (callback, delay, ...rest) => {
-        if (delay === 60000) {
-            window.slowPolls++;
+        // The socket's next poll, not another timer with the same delay.
+        if (String(callback).includes(".poll()")) {
+            window.pollsSet++;
+            if (delay === 60000) {
+                window.slowPolls++;
+            }
         }
         return setTimeout(callback, delay, ...rest);
     };
@@ -37,11 +42,17 @@ def open_hidden(site, path=COURSE + "/"):
     site.driver.execute_script("window.setHidden(true)")
     polls = site.requests("connect")
     site.wait(lambda: site.requests("connect") > polls, timeout=15)
-    site.settle()
+    next_poll_set(site)
 
 
 def slow_polls(site):
     return site.driver.execute_script("return window.slowPolls")
+
+
+def next_poll_set(site):
+    """Wait until the last poll's answer has been read and the next poll set:
+    the fetch settles once the headers come, before that."""
+    site.wait(lambda: site.driver.execute_script("return window.pollsSet") >= site.requests("connect"))
 
 
 def test_a_hidden_tab_with_nothing_to_notify_polls_every_minute(site, app):

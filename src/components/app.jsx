@@ -63,6 +63,9 @@ export class App extends React.Component {
     this.socket = new Socket({
       // Staff are told of new tickets, and students of their name being
       // called or a message in their chat, even with the queue's tab hidden.
+      // Only once the tab knows of their ticket or group: one made elsewhere
+      // (another tab or device) reaches a hidden tab at its next slow poll, so
+      // its first notification can be up to HIDDEN_POLL_MS late.
       needsPromptUpdates: () =>
         !this.state.loaded ||
         isStaff(this.state) ||
