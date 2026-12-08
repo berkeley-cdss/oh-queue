@@ -67,15 +67,49 @@ async function post(endpoint, data) {
   });
 }
 
+// How often the page asks for the queue's state.
+export const POLL_MS = 10000;
+// How often a hidden page asks, when nothing would notify its person
+// (needsPromptUpdates): each poll has the server rebuild the whole queue, and
+// tabs are often left open in the background all day.
+export const HIDDEN_POLL_MS = 60000;
+
 export class Socket {
-  constructor() {
-    setInterval(
-      () => this.emit("connect", { url: window.location.href }),
-      10000,
-    );
+  // needsPromptUpdates: whether the page must keep polling every POLL_MS
+  // while hidden, because an update could notify its person.
+  constructor({ needsPromptUpdates = () => true } = {}) {
     this.handlers = new Map();
     this.jobs = [];
-    this.emit("connect", { url: window.location.href });
+    this.needsPromptUpdates = needsPromptUpdates;
+    this.polling = false;
+    this.pollTimer = null;
+    this.lastPollAt = 0;
+    // A page shown again after polling slowly catches up at once.
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && Date.now() - this.lastPollAt >= POLL_MS) {
+        this.poll();
+      }
+    });
+    this.poll();
+  }
+
+  // Asks for the queue's state now, then again a while after the answer
+  // comes, so a slow answer never has the next poll waiting behind it.
+  poll() {
+    if (this.polling) {
+      return;
+    }
+    clearTimeout(this.pollTimer);
+    this.polling = true;
+    this.lastPollAt = Date.now();
+    this.emit("connect", { url: window.location.href }).finally(() => {
+      this.polling = false;
+      const delay =
+        document.hidden && !this.needsPromptUpdates()
+          ? HIDDEN_POLL_MS
+          : POLL_MS;
+      this.pollTimer = setTimeout(() => this.poll(), delay);
+    });
   }
 
   on(event, handler) {

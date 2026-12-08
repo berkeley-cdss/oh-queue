@@ -25,6 +25,8 @@ import { Socket } from "../socket";
 import {
   addMessage,
   clearMessage,
+  getMyGroup,
+  getMyTicket,
   initialState,
   isStaff,
   loadTicket,
@@ -58,7 +60,15 @@ export class App extends React.Component {
     super(props);
     setApp(this);
     this.state = initialState;
-    this.socket = new Socket();
+    this.socket = new Socket({
+      // Staff are told of new tickets, and students of their name being
+      // called or a message in their chat, even with the queue's tab hidden.
+      needsPromptUpdates: () =>
+        !this.state.loaded ||
+        isStaff(this.state) ||
+        getMyTicket(this.state) !== undefined ||
+        getMyGroup(this.state) !== undefined,
+    });
 
     this.socket.on("connect", () => {
       this.setOffline(false);
