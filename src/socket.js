@@ -71,26 +71,75 @@ async function post(endpoint, data) {
       resp.status === 404 ||
       (resp.status === 503 && isJson)
     ) {
-      return fetch(window.location.href, { cache: "no-cache" }).then((page) => {
+      // With a timeout too, so a hung check can't stop the page's polling.
+      return timeoutPromise(
+        10000,
+        fetch(window.location.href, { cache: "no-cache" }),
+      ).then((page) => {
         if (!page.ok) {
           window.location.reload();
         }
         throw new Error(`${endpoint} answered ${resp.status}`);
       });
     }
-    return resp.json();
+    // The body too: a server that sends the headers and then stalls would
+    // otherwise leave the request, and so the page's polling, waiting forever.
+    return timeoutPromise(10000, resp.json());
   });
 }
 
+// How often the page asks for the queue's state.
+export const POLL_MS = 10000;
+// How often a hidden page asks, when nothing would notify its person
+// (needsPromptUpdates): each poll has the server rebuild the whole queue, and
+// tabs are often left open in the background all day.
+export const HIDDEN_POLL_MS = 60000;
+
 export class Socket {
-  constructor() {
-    setInterval(
-      () => this.emit("connect", { url: window.location.href }),
-      10000,
-    );
+  // needsPromptUpdates: whether the page must keep polling every POLL_MS
+  // while hidden, because an update could notify its person.
+  constructor({ needsPromptUpdates = () => true } = {}) {
     this.handlers = new Map();
     this.jobs = [];
-    this.emit("connect", { url: window.location.href });
+    this.needsPromptUpdates = needsPromptUpdates;
+    this.polling = false;
+    this.pollTimer = null;
+    this.lastPollAt = 0;
+    // A page shown again goes back to polling every POLL_MS: at once if
+    // that long has passed since the last poll, otherwise when it has, rather
+    // than when the minute set while it was hidden is up.
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden || this.polling) {
+        return;
+      }
+      const wait = POLL_MS - (Date.now() - this.lastPollAt);
+      if (wait <= 0) {
+        this.poll();
+      } else {
+        clearTimeout(this.pollTimer);
+        this.pollTimer = setTimeout(() => this.poll(), wait);
+      }
+    });
+    this.poll();
+  }
+
+  // Asks for the queue's state now, then again a while after the answer
+  // comes, so a slow answer never has the next poll waiting behind it.
+  poll() {
+    if (this.polling) {
+      return;
+    }
+    clearTimeout(this.pollTimer);
+    this.polling = true;
+    this.lastPollAt = Date.now();
+    this.emit("connect", { url: window.location.href }).finally(() => {
+      this.polling = false;
+      const delay =
+        document.hidden && !this.needsPromptUpdates()
+          ? HIDDEN_POLL_MS
+          : POLL_MS;
+      this.pollTimer = setTimeout(() => this.poll(), delay);
+    });
   }
 
   on(event, handler) {
