@@ -91,12 +91,15 @@ HASHED_STATIC_MAX_AGE = 365 * 24 * 60 * 60
 # Caching
 @app.after_request
 def after_request(response):
-    if request.endpoint == "static" and response.status_code in (200, 304):
+    if request.endpoint == "static" and response.status_code < 400:
         filename = (request.view_args or {}).get("filename", "")
-        if filename.startswith(HASHED_STATIC_PREFIX):
-            # Kept until it's gone: the bundle isn't downloaded again on each page.
+        # Not a path that leaves the folder with "..": it could name a file without a hash.
+        if filename.startswith(HASHED_STATIC_PREFIX) and ".." not in filename.split("/"):
+            # Kept until it's gone: the bundle isn't downloaded again on each
+            # page. Private, as the response can carry a signed-in person's
+            # session cookie, which a shared cache mustn't keep and hand out.
             response.cache_control.no_cache = None
-            response.cache_control.public = True
+            response.cache_control.private = True
             response.cache_control.max_age = HASHED_STATIC_MAX_AGE
             response.cache_control.immutable = True
         # Other static files keep Flask's no-cache, so browsers check for a

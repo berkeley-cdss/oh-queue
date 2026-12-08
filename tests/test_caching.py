@@ -23,10 +23,29 @@ def test_the_builds_hashed_files_are_cached_for_good(client, static_files):
     response = client.get("/static/dist/assets/main-abc123.js")
     assert response.status_code == 200
     cache = response.cache_control
-    assert cache.public and cache.immutable
+    assert cache.private and cache.immutable and not cache.public
     assert cache.max_age == 365 * 24 * 60 * 60
     assert not cache.no_store and not cache.no_cache
     assert response.headers.getlist("Cache-Control") == [response.headers["Cache-Control"]]
+
+
+def test_a_signed_in_persons_session_cookie_isnt_cached_for_others(client, static_files):
+    log_in(client)
+    response = client.get("/static/dist/assets/main-abc123.js")
+    # The session cookie may come with it, so no shared cache may keep it.
+    assert response.cache_control.private and not response.cache_control.public
+
+
+def test_part_of_a_hashed_file_is_cached_for_good_too(client, static_files):
+    response = client.get("/static/dist/assets/main-abc123.js", headers={"Range": "bytes=0-3"})
+    assert response.status_code == 206
+    assert response.cache_control.immutable and not response.cache_control.no_store
+
+
+def test_a_path_out_of_the_hashed_files_isnt_cached_for_good(client, static_files):
+    response = client.get("/static/dist/assets/../.vite/manifest.json")
+    assert response.status_code == 200
+    assert response.cache_control.no_cache and not response.cache_control.max_age
 
 
 def test_a_hashed_file_checked_again_is_still_cached_for_good(client, static_files):
