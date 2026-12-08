@@ -7,7 +7,7 @@ from sqlalchemy import event
 
 from oh_queue.models import Group, db
 from tests.conftest import COURSE
-from tests.test_ticket_permissions import api, people, solo_ticket  # noqa: F401 (a fixture)
+from tests.test_ticket_permissions import api, people  # noqa: F401 (a fixture)
 
 
 def connect(client):
@@ -38,7 +38,7 @@ def chat_queries(run):
     return [s for s in run if s.lstrip().upper().startswith("SELECT") and "chat_message" in s]
 
 
-def ticket_with_chat(app, people, student, *texts):  # noqa: F811
+def ticket_with_chat(people, student, *texts):  # noqa: F811
     redirect = api(people[student], "create", {**people["ids"], "question": "1", "description": "bug"})["redirect"]
     ticket = int(redirect.strip("/").split("/")[-1])
     for text in texts:
@@ -51,8 +51,8 @@ def bodies(item):
 
 
 def test_a_students_poll_reads_no_one_elses_chat(app, people):  # noqa: F811
-    alice = ticket_with_chat(app, people, "alice", "help", "still stuck")
-    ticket_with_chat(app, people, "bob", "hi")
+    alice = ticket_with_chat(people, "alice", "help", "still stuck")
+    ticket_with_chat(people, "bob", "hi")
     with statements(app) as run:
         state = connect(people["dave"])
     assert chat_queries(run) == []
@@ -63,8 +63,8 @@ def test_a_students_poll_reads_no_one_elses_chat(app, people):  # noqa: F811
 
 
 def test_a_student_still_gets_their_own_chat(app, people):  # noqa: F811
-    alice = ticket_with_chat(app, people, "alice", "help", "still stuck")
-    ticket_with_chat(app, people, "bob", "hi")
+    alice = ticket_with_chat(people, "alice", "help", "still stuck")
+    ticket_with_chat(people, "bob", "hi")
     state = connect(people["alice"])
     tickets = {ticket["id"]: ticket for ticket in state["tickets"]}
     assert bodies(tickets[alice]) == ["help", "still stuck"]
@@ -74,7 +74,7 @@ def test_a_student_still_gets_their_own_chat(app, people):  # noqa: F811
 
 def test_staff_get_every_chat_in_one_query(app, people):  # noqa: F811
     texts = {student: [f"{student} 1", f"{student} 2"] for student in ("alice", "bob", "carol", "dave")}
-    ids = {student: ticket_with_chat(app, people, student, *texts[student]) for student in texts}
+    ids = {student: ticket_with_chat(people, student, *texts[student]) for student in texts}
     with statements(app) as run:
         state = connect(people["staff"])
     # One for the messages, with their senders: not one per ticket or message.
@@ -106,7 +106,7 @@ def test_group_chats_go_to_members_and_staff_only(app, people):  # noqa: F811
 
 
 def test_a_users_page_sends_their_tickets_chats(app, people):  # noqa: F811
-    alice = ticket_with_chat(app, people, "alice", "help")
+    alice = ticket_with_chat(people, "alice", "help")
     api(people["staff"], "send_chat_message", {"mode": "ticket", "id": alice, "content": "on my way"})
     with app.app_context():
         from oh_queue.models import Ticket
