@@ -363,7 +363,7 @@ def test_staff_join_groups_without_the_magic_word(app, party):
     assert "ta@example.edu" in members(app, party["group"])
 
 
-@pytest.mark.parametrize("group_id", [[1], {"x": 1}, "1", True, None])
+@pytest.mark.parametrize("group_id", [[1], {"x": 1}, "abc", 1.5, True, None])
 def test_joining_a_group_by_something_other_than_its_id_is_refused(app, party, group_id):
     response = api(party["bob"], "join_group", {"id": group_id, "magic_word": "oski"})
     assert warning(response) == "That group has closed."

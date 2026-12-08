@@ -51,6 +51,21 @@ async function post(endpoint, data) {
         updates: [],
       };
     }
+    // A request the server can't read (a malformed one, which the page
+    // shouldn't send): its message, as a warning, rather than seeming offline.
+    if (resp.status === 400 && isJson) {
+      return resp.json().then(({ message }) => ({
+        action: {
+          messages: [
+            {
+              category: "warning",
+              text: message || "That request couldn't be read.",
+            },
+          ],
+        },
+        updates: [],
+      }));
+    }
     if (
       resp.status === 403 ||
       resp.status === 404 ||
