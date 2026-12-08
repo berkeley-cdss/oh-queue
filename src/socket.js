@@ -82,11 +82,16 @@ async function post(endpoint, data) {
   });
 }
 
+// How often the page asks for the queue's state. The end to end tests set
+// window.ohQueuePollMs before the page loads (tests/e2e/conftest.py), so
+// they wait a second for each poll rather than ten.
+export const POLL_MS = window.ohQueuePollMs || 10000;
+
 export class Socket {
   constructor() {
     setInterval(
       () => this.emit("connect", { url: window.location.href }),
-      10000,
+      POLL_MS,
     );
     this.handlers = new Map();
     this.jobs = [];

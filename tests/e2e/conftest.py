@@ -10,11 +10,15 @@ from oh_queue.models import Assignment, Location, Offering, db
 from tests.browser import CANVAS_COURSE_ID, live_site, slugify
 
 SCREENSHOTS = Path("e2e-screenshots")
+# How often pages poll the server in these tests (src/socket.js): every second,
+# not every ten, so a test waiting for the next poll waits a second.
+POLL_MS = 1000
 
 
 @pytest.fixture(scope="session")
 def live():
     with live_site() as site:
+        site.add_script(f"window.ohQueuePollMs = {POLL_MS};")
         yield site
 
 
