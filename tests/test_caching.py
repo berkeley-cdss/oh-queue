@@ -36,6 +36,14 @@ def test_a_signed_in_persons_session_cookie_isnt_cached_for_others(client, stati
     assert response.cache_control.private and not response.cache_control.public
 
 
+def test_a_file_cache_age_doesnt_make_hashed_files_public(app, client, static_files, monkeypatch):
+    monkeypatch.setitem(app.config, "SEND_FILE_MAX_AGE_DEFAULT", 3600)
+    response = client.get("/static/dist/assets/main-abc123.js")
+    assert response.cache_control.private and not response.cache_control.public
+    assert response.cache_control.max_age == 365 * 24 * 60 * 60
+    assert "Expires" not in response.headers
+
+
 def test_part_of_a_hashed_file_is_cached_for_good_too(client, static_files):
     response = client.get("/static/dist/assets/main-abc123.js", headers={"Range": "bytes=0-3"})
     assert response.status_code == 206

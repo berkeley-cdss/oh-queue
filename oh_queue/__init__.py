@@ -98,7 +98,11 @@ def after_request(response):
             # Kept until it's gone: the bundle isn't downloaded again on each
             # page. Private, as the response can carry a signed-in person's
             # session cookie, which a shared cache mustn't keep and hand out.
+            # Public and Expires come from send_file if a file-cache age is set.
             response.cache_control.no_cache = None
+            response.cache_control.public = None
+            # Not response.expires = None: Werkzeug writes the current time.
+            response.headers.pop("Expires", None)
             response.cache_control.private = True
             response.cache_control.max_age = HASHED_STATIC_MAX_AGE
             response.cache_control.immutable = True
