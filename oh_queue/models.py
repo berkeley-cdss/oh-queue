@@ -525,10 +525,13 @@ class ChatMessage(db.Model):
     user = db.relationship(User, foreign_keys=[user_id])
 
     ticket_id = db.Column(db.ForeignKey("ticket.id"), nullable=True, index=True)
-    ticket = db.relationship("Ticket", backref=db.backref("messages", lazy="joined", order_by="ChatMessage.id"))
+    # Not loaded with their ticket or group: most tickets each poll sends are
+    # other people's, sent without their chat. The queries that send chats in
+    # full load them (views.with_chats).
+    ticket = db.relationship("Ticket", backref=db.backref("messages", order_by="ChatMessage.id"))
 
     group_id = db.Column(db.ForeignKey("group.id"), nullable=True, index=True)
-    group = db.relationship("Group", backref=db.backref("messages", lazy="joined", order_by="ChatMessage.id"))
+    group = db.relationship("Group", backref=db.backref("messages", order_by="ChatMessage.id"))
 
     course = db.Column(db.String(255), nullable=False, index=True)
 
