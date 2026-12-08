@@ -370,18 +370,43 @@ def add_response(event, payload):
 
 
 def emit_event(ticket, event_type):
-    ticket_event = TicketEvent(
-        event_type=event_type, ticket=ticket, user=current_user, course=get_course()
+    emit_events([ticket], event_type)
+
+
+def emit_events(tickets, event_type):
+    """Record the event on each ticket and send them, in order. A bulk action
+    passes all its tickets at once: the tickets stay locked until it commits,
+    so it flushes once and reloads them in one pass, not once per ticket."""
+    if not tickets:
+        return
+    db.session.add_all(
+        TicketEvent(event_type=event_type, ticket=ticket, user=current_user, course=get_course())
+        for ticket in tickets
     )
-    db.session.add(ticket_event)
     # The caller commits once it has changed everything: a commit here would
     # release the locks get_tickets took, and a refusal partway through a bulk
-    # action would leave the earlier tickets changed. Flushing and expiring the
-    # ticket instead sends it as the database now has it, with its helper and
-    # history loaded again, as the commit used to.
+    # action would leave the earlier tickets changed. Flushing and loading the
+    # tickets again instead sends them as the database now has them, with
+    # their helpers and history, as the commit used to. The same objects, so
+    # the caller's own references see it too. No FOR UPDATE: get_tickets
+    # already holds the locks.
     db.session.flush()
-    db.session.expire(ticket)
-    add_response("event", {"type": event_type.name, "ticket": ticket_json(ticket)})
+    (
+        Ticket.query.filter(Ticket.id.in_([ticket.id for ticket in tickets]))
+        .options(joinedload(Ticket.user, innerjoin=True))
+        .options(joinedload(Ticket.helper))
+        # members too, for checking who can see each group ticket
+        .options(joinedload(Ticket.group).selectinload(Group.attendees))
+        .options(with_chats(Ticket))
+        .populate_existing()
+        .all()
+    )
+    resolvers = ticket_resolvers(tickets)
+    for ticket in tickets:
+        add_response(
+            "event",
+            {"type": event_type.name, "ticket": ticket_json(ticket, resolvers.get(ticket.id))},
+        )
 
 
 def emit_group_event(group, event_type):
@@ -1390,9 +1415,10 @@ def delete(ticket_ids):
     tickets = get_tickets(ticket_ids)
     if not all(has_ticket_access(ticket) for ticket in tickets):
         return socket_unauthorized()
-    for ticket in open_to_students(tickets):
+    tickets = open_to_students(tickets)
+    for ticket in tickets:
         ticket.status = TicketStatus.deleted
-        emit_event(ticket, TicketEventType.delete)
+    emit_events(tickets, TicketEventType.delete)
     db.session.commit()
 
 
@@ -1410,11 +1436,12 @@ def resolve(data):
     tickets = get_tickets(ticket_ids)
     if not all(has_ticket_access(ticket) for ticket in tickets):
         return socket_unauthorized()
-    for ticket in open_to_students(tickets):
+    tickets = open_to_students(tickets)
+    for ticket in tickets:
         ticket.status = TicketStatus.resolved
         if local:
             location = ticket.location
-        emit_event(ticket, TicketEventType.resolve)
+    emit_events(tickets, TicketEventType.resolve)
     db.session.commit()
     if not current_user.is_staff:
         # The next ticket is staff's to take, and is likely someone else's.
@@ -1451,18 +1478,19 @@ def juggle(data):
             "has it, or the student asked for help again. None of them were changed.",
         )
     location = None
+    delay = datetime.timedelta(
+        minutes=int(
+            ConfigEntry.query.filter_by(course=get_course(), key="juggling_delay")
+            .one()
+            .value
+        )
+    )
     for ticket in tickets:
         ticket.status = TicketStatus.juggled
         ticket.hold_time = utcnow()
-        ticket.rerequest_threshold = ticket.hold_time + datetime.timedelta(
-            minutes=int(
-                ConfigEntry.query.filter_by(course=get_course(), key="juggling_delay")
-                .one()
-                .value
-            )
-        )
+        ticket.rerequest_threshold = ticket.hold_time + delay
         location = ticket.location
-        emit_event(ticket, TicketEventType.juggle)
+    emit_events(tickets, TicketEventType.juggle)
     db.session.commit()
     return get_next_ticket(location)
 
@@ -1515,13 +1543,16 @@ def assign(body):
             "One of these tickets has already been assigned to another staff member, "
             "so none of them were assigned.",
         )
+    # One already theirs, as after a double click: no second assign in its history.
+    tickets = [
+        ticket
+        for ticket in tickets
+        if not (ticket.status == TicketStatus.assigned and ticket.helper_id == current_user.id)
+    ]
     for ticket in tickets:
-        # Already theirs, as after a double click: no second assign in its history.
-        if ticket.status == TicketStatus.assigned and ticket.helper_id == current_user.id:
-            continue
         ticket.status = TicketStatus.assigned
         ticket.helper_id = current_user.id
-        emit_event(ticket, TicketEventType.assign)
+    emit_events(tickets, TicketEventType.assign)
     db.session.commit()
 
 
@@ -1551,8 +1582,7 @@ def return_to(ticket_ids):
         )
     for ticket in tickets:
         ticket.status = TicketStatus.assigned
-        emit_event(ticket, TicketEventType.return_to)
-
+    emit_events(tickets, TicketEventType.return_to)
     db.session.commit()
 
 
@@ -1574,9 +1604,7 @@ def rerequest(data):
     for ticket in tickets:
         ticket.status = TicketStatus.rerequested
         ticket.rerequest_time = utcnow()
-
-        emit_event(ticket, TicketEventType.rerequest)
-
+    emit_events(tickets, TicketEventType.rerequest)
     db.session.commit()
 
 
@@ -1592,8 +1620,7 @@ def cancel_rerequest(data):
         return socket_unauthorized()
     for ticket in tickets:
         ticket.status = TicketStatus.juggled
-        emit_event(ticket, TicketEventType.juggle)
-
+    emit_events(tickets, TicketEventType.juggle)
     db.session.commit()
 
 
@@ -1602,11 +1629,14 @@ def cancel_rerequest(data):
 def release_holds(data):
     ticket_ids = data.get("ticket_ids")
     to_me = data.get("to_me")
-    tickets = get_tickets(ticket_ids)
+    tickets = [
+        ticket
+        for ticket in get_tickets(ticket_ids)
+        if ticket.status in [TicketStatus.juggled, TicketStatus.rerequested]
+    ]
     for ticket in tickets:
-        if ticket.status in [TicketStatus.juggled, TicketStatus.rerequested]:
-            ticket.helper_id = current_user.id if to_me else None
-            emit_event(ticket, TicketEventType.hold_released)
+        ticket.helper_id = current_user.id if to_me else None
+    emit_events(tickets, TicketEventType.hold_released)
     db.session.commit()
 
     return socket_redirect()
@@ -1619,7 +1649,7 @@ def unassign(ticket_ids):
     for ticket in tickets:
         ticket.status = TicketStatus.pending
         ticket.helper_id = None
-        emit_event(ticket, TicketEventType.unassign)
+    emit_events(tickets, TicketEventType.unassign)
     db.session.commit()
 
 
@@ -1631,7 +1661,7 @@ def shuffle_tickets(ticket_ids):
     random.shuffle(ticket_sort_keys)
     for ticket, sort_key in zip(tickets, ticket_sort_keys):
         ticket.sort_key = sort_key
-        emit_event(ticket, TicketEventType.shuffled)
+    emit_events(tickets, TicketEventType.shuffled)
     db.session.commit()
 
 
@@ -1641,7 +1671,7 @@ def unshuffle_tickets(ticket_ids):
     tickets = get_tickets(ticket_ids)
     for ticket in tickets:
         ticket.sort_key = ticket.created
-        emit_event(ticket, TicketEventType.unshuffled)
+    emit_events(tickets, TicketEventType.unshuffled)
     db.session.commit()
 
 
