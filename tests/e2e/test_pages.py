@@ -12,6 +12,7 @@ from selenium.webdriver.support.select import Select
 from oh_queue.models import (Assignment, ChatMessage, ConfigEntry, Group, GroupAttendance, GroupAttendanceStatus,
                              GroupStatus, Location, Ticket, TicketStatus, User, db)
 from tests.browser import ADMIN, COURSE, STAFF, STUDENT
+from tests.e2e.conftest import POLL_WAIT
 
 
 def student_in_cs61a(email, name):
@@ -120,7 +121,7 @@ def test_user_page_asks_again_after_a_failed_request(site, app):
     site.watch_requests(fail={"get_user": 1})
     site.visit(f"{COURSE}/user/{staff_id}")
     # the page's next poll (every second here) brings it back online
-    site.wait(lambda: STAFF.email in site.text())
+    site.wait(lambda: STAFF.email in site.text(), timeout=POLL_WAIT)
     assert site.requests("get_user") == 2
 
 
@@ -277,7 +278,7 @@ def test_group_member_is_told_their_name_is_called(site, app):
     set_attendance(app, group_id, STUDENT.email, GroupAttendanceStatus.present)
     help_ticket(app, ticket_id)
     # the page's next poll (every second here) brings the change
-    site.wait(lambda: name_called(site) == [True])
+    site.wait(lambda: name_called(site) == [True], timeout=POLL_WAIT)
     assert site.console_errors() == []
 
 
@@ -289,9 +290,9 @@ def test_name_called_closes_once_the_ticket_is_resolved(site, app):
     site.settle()
     help_ticket(app, ticket_id)
     # the page's next poll (every second here) brings the change
-    site.wait(lambda: name_called(site) == [True])
+    site.wait(lambda: name_called(site) == [True], timeout=POLL_WAIT)
     set_ticket_status(app, ticket_id, TicketStatus.resolved)
-    site.wait(lambda: name_called(site) == [False])
+    site.wait(lambda: name_called(site) == [False], timeout=POLL_WAIT)
     assert site.console_errors() == []
 
 
@@ -305,13 +306,13 @@ def test_name_called_closes_after_leaving_the_group(site, app):
     site.wait(lambda: "Leave Group" in site.text())
     help_ticket(app, ticket_id)
     # the page's next poll (every second here) brings the change
-    site.wait(lambda: name_called(site) == [True])
+    site.wait(lambda: name_called(site) == [True], timeout=POLL_WAIT)
     set_attendance(app, group_id, STUDENT.email, GroupAttendanceStatus.gone)
     # Once the page has heard they left (it no longer offers to leave)...
-    site.wait(lambda: "Leave Group" not in site.text())
+    site.wait(lambda: "Leave Group" not in site.text(), timeout=POLL_WAIT)
     set_ticket_status(app, ticket_id, TicketStatus.pending)
     # ...staff put the ticket back in the queue.
-    site.wait(lambda: name_called(site) == [False])
+    site.wait(lambda: name_called(site) == [False], timeout=POLL_WAIT)
     assert site.console_errors() == []
 
 
@@ -325,7 +326,7 @@ def test_group_member_is_told_when_the_ticket_is_taken_at_once(site, app):
     ticket_id, _ = group_with_a_ticket(app, STUDENT.email)
     help_ticket(app, ticket_id)
     # the page's next poll (every second here) brings the change
-    site.wait(lambda: name_called(site) == [True])
+    site.wait(lambda: name_called(site) == [True], timeout=POLL_WAIT)
     assert site.console_errors() == []
 
 
@@ -339,7 +340,7 @@ def test_name_called_when_staff_continue_a_ticket_on_hold(site, app):
     site.settle()
     set_ticket_status(app, ticket_id, TicketStatus.assigned)
     # the page's next poll (every second here) brings the change
-    site.wait(lambda: name_called(site) == [True])
+    site.wait(lambda: name_called(site) == [True], timeout=POLL_WAIT)
     assert site.console_errors() == []
 
 
@@ -359,7 +360,7 @@ def test_name_called_again_when_the_ticket_is_handed_on(site, app):
         db.session.get(Ticket, ticket_id).helper = User.query.filter_by(email=ADMIN.email).one()
         db.session.commit()
     # the page's next poll (every second here) brings the change
-    site.wait(lambda: name_called(site) == [True])
+    site.wait(lambda: name_called(site) == [True], timeout=POLL_WAIT)
     assert name_called_by(site) == [f"{ADMIN.name} is looking for you in Cory 247"]
     assert site.console_errors() == []
 
@@ -379,7 +380,7 @@ def test_name_called_again_when_the_ticket_moves_room(site, app):
         db.session.get(Ticket, ticket_id).location_id = soda_id
         db.session.commit()
     # the page's next poll (every second here) brings the change
-    site.wait(lambda: name_called(site) == [True])
+    site.wait(lambda: name_called(site) == [True], timeout=POLL_WAIT)
     assert name_called_by(site) == [f"{STAFF.name} is looking for you in Soda 271"]
     assert site.console_errors() == []
 
@@ -396,15 +397,15 @@ def test_name_called_closes_when_handed_on_after_leaving_the_group(site, app):
     site.wait(lambda: "Leave Group" in site.text())
     help_ticket(app, ticket_id)
     # the page's next poll (every second here) brings the change
-    site.wait(lambda: name_called(site) == [True])
+    site.wait(lambda: name_called(site) == [True], timeout=POLL_WAIT)
     set_attendance(app, group_id, STUDENT.email, GroupAttendanceStatus.gone)
     # Once the page has heard they left (it no longer offers to leave)...
-    site.wait(lambda: "Leave Group" not in site.text())
+    site.wait(lambda: "Leave Group" not in site.text(), timeout=POLL_WAIT)
     with app.app_context():
         db.session.get(Ticket, ticket_id).helper = User.query.filter_by(email=ADMIN.email).one()
         db.session.commit()
     # ...staff hand the ticket on.
-    site.wait(lambda: name_called(site) == [False])
+    site.wait(lambda: name_called(site) == [False], timeout=POLL_WAIT)
     assert site.console_errors() == []
 
 
@@ -511,7 +512,7 @@ def test_group_that_does_not_exist(site):
     site.watch_requests()
     site.log_in(STAFF)
     site.visit(f"{COURSE}/groups/12345")
-    site.wait(lambda: "Not found" in site.text())
+    site.wait(lambda: "Not found" in site.text(), timeout=POLL_WAIT)
     time.sleep(2)
     assert site.requests("load_group") == 1
     assert site.console_errors() == []
@@ -814,20 +815,20 @@ def test_chat_notifies_only_of_new_messages(site, app):
 
     # the page's next poll (every second here) brings the change
     add_messages(app, (STAFF.email, "New message"), ticket_id=ticket_id)
-    site.wait(lambda: "New message" in site.text())
+    site.wait(lambda: "New message" in site.text(), timeout=POLL_WAIT)
     assert notifications(site) == [from_staff]
 
     # Staff's reply, then the student's own message, arrive in one update.
     add_messages(app, (STAFF.email, "Reply"), (STUDENT.email, "Mine"), ticket_id=ticket_id)
-    site.wait(lambda: "Mine" in site.text())
+    site.wait(lambda: "Mine" in site.text(), timeout=POLL_WAIT)
     assert notifications(site) == [from_staff, from_staff]
 
     add_messages(app, (STUDENT.email, "Only mine"), ticket_id=ticket_id)
-    site.wait(lambda: "Only mine" in site.text())
+    site.wait(lambda: "Only mine" in site.text(), timeout=POLL_WAIT)
     assert notifications(site) == [from_staff, from_staff]
 
     add_messages(app, (STAFF.email, "First"), (STAFF.email, "Second"), ticket_id=ticket_id)
-    site.wait(lambda: "Second" in site.text())
+    site.wait(lambda: "Second" in site.text(), timeout=POLL_WAIT)
     assert notifications(site) == [from_staff, from_staff, "2 New Chat Messages"]
     assert site.console_errors() == []
 
@@ -844,12 +845,12 @@ def test_chat_notifies_of_a_message_saved_after_a_later_one(site, app):
         db.session.add(ChatMessage(id=100, body="Mine", user=student, ticket_id=ticket_id, course="cs61a"))
         db.session.commit()
     # the page's next poll (every second here) brings the change
-    site.wait(lambda: "Mine" in site.text())
+    site.wait(lambda: "Mine" in site.text(), timeout=POLL_WAIT)
     with app.app_context():
         staff = User.query.filter_by(email=STAFF.email).one()
         db.session.add(ChatMessage(id=50, body="Sent first", user=staff, ticket_id=ticket_id, course="cs61a"))
         db.session.commit()
-    site.wait(lambda: "Sent first" in site.text())
+    site.wait(lambda: "Sent first" in site.text(), timeout=POLL_WAIT)
     assert notifications(site) == ["New Chat Message from " + staff_short_name(app)]
     assert site.console_errors() == []
 
@@ -868,11 +869,11 @@ def test_chat_when_the_group_goes_away(site, app):
         db.session.get(Group, group_id).group_status = GroupStatus.resolved
         db.session.commit()
     # the page's next poll (every second here) brings the change
-    site.wait(lambda: "Group message" not in site.text())
+    site.wait(lambda: "Group message" not in site.text(), timeout=POLL_WAIT)
     assert chat_input(site).is_enabled()
     assert notifications(site) == []
     add_messages(app, (STAFF.email, "Ticket message"), ticket_id=ticket_id)
-    site.wait(lambda: "Ticket message" in site.text())
+    site.wait(lambda: "Ticket message" in site.text(), timeout=POLL_WAIT)
     assert notifications(site) == ["New Chat Message from " + staff_short_name(app)]
     assert site.console_errors() == []
 
@@ -892,7 +893,7 @@ def test_chat_once_the_group_can_be_seen(site, app):
     assert chat_input(site).get_attribute("placeholder") == "Join the group to chat"
     set_attendance(app, group_id, STUDENT.email, GroupAttendanceStatus.present)
     # the page's next poll (every second here) brings the change
-    site.wait(lambda: "Before you joined" in site.text())
+    site.wait(lambda: "Before you joined" in site.text(), timeout=POLL_WAIT)
     assert chat_input(site).is_enabled()
     assert notifications(site) == []
     assert site.console_errors() == []
@@ -915,9 +916,9 @@ def test_ticket_page_chat_once_the_group_can_be_seen_again(site, app):
     # the page's next poll (every second here) brings the change
     set_attendance(app, group_id, STUDENT.email, GroupAttendanceStatus.gone)
     site.wait(lambda: "Group message" not in site.text()
-              and site.driver.find_elements(By.CSS_SELECTOR, ".chat-box input[aria-label=Message]"))
+              and site.driver.find_elements(By.CSS_SELECTOR, ".chat-box input[aria-label=Message]"), timeout=POLL_WAIT)
     set_attendance(app, group_id, STUDENT.email, GroupAttendanceStatus.present)
-    site.wait(lambda: "Group message" in site.text())
+    site.wait(lambda: "Group message" in site.text(), timeout=POLL_WAIT)
     assert notifications(site) == []
     assert site.console_errors() == []
 

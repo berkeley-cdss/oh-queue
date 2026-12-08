@@ -88,6 +88,15 @@ def message_json(message: ChatMessage):
     }
 
 
+def with_chats(model):
+    """The loader option that loads tickets' or groups' chats in one query
+    for all of them, for queries whose results go out in full. Each message's
+    sender comes with it (ChatMessage.user). Elsewhere a chat is loaded when
+    it's sent (ticket_json, group_json): most tickets go out without one
+    (public_ticket_json)."""
+    return selectinload(model.messages)
+
+
 def ticket_resolvers(tickets):
     """Who resolved each resolved ticket, by ticket ID, in one query: the
     helper isn't always who closed it (a student can resolve their own
@@ -393,9 +402,10 @@ def current_user_state():
     return state
 
 
-def emit_state(attrs, entity=None):
-    state = {}
-    if "tickets" in attrs and not current_user.is_authenticated:
+def tickets_state(entity=None):
+    """The queue's tickets, for emit_state, with the ticket open on the page
+    (``entity``) if it's no longer on the queue but the user may see it."""
+    if not current_user.is_authenticated:
         # Signed-out visitors see how long the queue is, not what's on it.
         counts = dict(
             db.session.query(Ticket.status, db.func.count(Ticket.id))
@@ -403,23 +413,34 @@ def emit_state(attrs, entity=None):
             .group_by(Ticket.status)
             .all()
         )
-        state["tickets"] = []
-        state["ticket_counts"] = {status.name: counts.get(status, 0) for status in active_statuses}
-    elif "tickets" in attrs:
-        tickets = (
-            Ticket.query.filter(
-                Ticket.status.in_(active_statuses), Ticket.course == get_course()
-            )
-            .options(joinedload(Ticket.user, innerjoin=True))
-            .options(joinedload(Ticket.helper))
-            # members too, for checking who can see each group ticket
-            .options(joinedload(Ticket.group).selectinload(Group.attendees))
-            .all()
+        return {
+            "tickets": [],
+            "ticket_counts": {status.name: counts.get(status, 0) for status in active_statuses},
+        }
+    tickets = (
+        Ticket.query.filter(
+            Ticket.status.in_(active_statuses), Ticket.course == get_course()
         )
-        if entity not in tickets and isinstance(entity, Ticket):
-            if can_view_ticket(entity):
-                tickets.append(entity)
-        state["tickets"] = [ticket_json(ticket) for ticket in tickets]
+        .options(joinedload(Ticket.user, innerjoin=True))
+        .options(joinedload(Ticket.helper))
+        # members too, for checking who can see each group ticket
+        .options(joinedload(Ticket.group).selectinload(Group.attendees))
+    )
+    if current_user.is_staff:
+        # Staff get every ticket in full. A student gets only their own one or
+        # two, whose chats are loaded as they're sent.
+        tickets = tickets.options(with_chats(Ticket))
+    tickets = tickets.all()
+    if entity not in tickets and isinstance(entity, Ticket):
+        if can_view_ticket(entity):
+            tickets.append(entity)
+    return {"tickets": [ticket_json(ticket) for ticket in tickets]}
+
+
+def emit_state(attrs, entity=None):
+    state = {}
+    if "tickets" in attrs:
+        state.update(tickets_state(entity))
     if "assignments" in attrs:
         assignments = Assignment.query.filter_by(course=get_course()).all()
         state["assignments"] = [
@@ -446,8 +467,11 @@ def emit_state(attrs, entity=None):
                     Group.course == get_course(),
                 )
                 .options(selectinload(Group.attendees))
-                .all()
             )
+            if current_user.is_staff:
+                # As with the tickets: a student gets only their own group's chat.
+                groups = groups.options(with_chats(Group))
+            groups = groups.all()
         if entity not in groups and isinstance(entity, Group):
             if has_group_access(entity):
                 groups.append(entity)
@@ -1266,8 +1290,9 @@ def get_tickets(ticket_ids):
     and decides from them is still true when it writes: no one else can take,
     hold or close one in between. In order of id, so two actions on the same
     tickets take them in the same order rather than each waiting on the other.
-    Only the tickets: Postgres can't lock the chat messages that are
-    outer-joined onto them. A request's ids that aren't a list of ids are a 400."""
+    Only the tickets' rows, so a relationship joined onto them can't make
+    Postgres refuse the lock (it can't lock the nullable side of an outer
+    join). A request's ids that aren't a list of ids are a 400."""
     return (
         Ticket.query.filter(Ticket.id.in_(request_ids(ticket_ids)), Ticket.course == get_course())
         .order_by(Ticket.id)
@@ -1951,6 +1976,14 @@ def update_staff_online_setup(data):
     emit_state(["tickets"])
 
 
+def chat_length(mode, chat):
+    """How many messages a ticket's or group's chat holds, counted by the
+    database rather than by loading them. Nothing locks the chat between the
+    count and the insert, so two sends at once can take it one past the limit."""
+    column = ChatMessage.ticket_id if mode == "ticket" else ChatMessage.group_id
+    return db.session.query(db.func.count(ChatMessage.id)).filter(column == chat.id).scalar()
+
+
 @api("send_chat_message")
 @logged_in
 def send_chat_message(data):
@@ -1973,7 +2006,7 @@ def send_chat_message(data):
         chat = Group.query.filter_by(course=get_course(), id=event_id).one_or_none()
         if not has_group_access(chat):
             return socket_unauthorized()
-    if not current_user.is_staff and len(chat.messages) >= MAX_CHAT_MESSAGES:
+    if not current_user.is_staff and chat_length(mode, chat) >= MAX_CHAT_MESSAGES:
         return socket_error(f"This chat is full: it can hold {MAX_CHAT_MESSAGES} messages")
 
     message = ChatMessage(user=current_user, course=get_course(), body=content)
@@ -2016,6 +2049,10 @@ def get_user(user_id):
         .options(joinedload(Ticket.user, innerjoin=True))
         .options(joinedload(Ticket.helper))
         .options(joinedload(Ticket.group))
+        # Staff, or the person themselves, so nearly every ticket goes out in
+        # full. Not one a student helped on when they were staff: that goes
+        # out public, its chat loaded for nothing, which is rare enough.
+        .options(with_chats(Ticket))
         .all()
     )
     # Anyone in the course, or who was helped or helped in it (global admins
