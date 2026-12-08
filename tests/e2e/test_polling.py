@@ -64,7 +64,21 @@ def test_a_tab_shown_again_catches_up_at_once(site, app):
     site.wait(lambda: site.requests("connect") > polls, timeout=3)
     site.settle()
     # And then every ten seconds again.
+    polls = site.requests("connect")
+    site.wait(lambda: site.requests("connect") > polls, timeout=13)
     assert slow_polls(site) == 1
+    assert site.console_errors() == []
+
+
+def test_a_tab_shown_again_soon_polls_ten_seconds_after_the_last(site, app):
+    """Not when the minute it waited while hidden is up."""
+    staff_and_student_signed_in(site)
+    open_hidden(site)
+    polls = site.requests("connect")
+    site.driver.execute_script("window.setHidden(false)")
+    time.sleep(2)
+    assert site.requests("connect") == polls
+    site.wait(lambda: site.requests("connect") > polls, timeout=12)
     assert site.console_errors() == []
 
 

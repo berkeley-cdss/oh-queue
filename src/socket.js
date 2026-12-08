@@ -56,7 +56,11 @@ async function post(endpoint, data) {
       resp.status === 404 ||
       (resp.status === 503 && isJson)
     ) {
-      return fetch(window.location.href, { cache: "no-cache" }).then((page) => {
+      // With a timeout too, so a hung check can't stop the page's polling.
+      return timeoutPromise(
+        10000,
+        fetch(window.location.href, { cache: "no-cache" }),
+      ).then((page) => {
         if (!page.ok) {
           window.location.reload();
         }
@@ -84,10 +88,19 @@ export class Socket {
     this.polling = false;
     this.pollTimer = null;
     this.lastPollAt = 0;
-    // A page shown again after polling slowly catches up at once.
+    // A page shown again goes back to polling every POLL_MS: at once if
+    // that long has passed since the last poll, otherwise when it has, rather
+    // than when the minute set while it was hidden is up.
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden && Date.now() - this.lastPollAt >= POLL_MS) {
+      if (document.hidden || this.polling) {
+        return;
+      }
+      const wait = POLL_MS - (Date.now() - this.lastPollAt);
+      if (wait <= 0) {
         this.poll();
+      } else {
+        clearTimeout(this.pollTimer);
+        this.pollTimer = setTimeout(() => this.poll(), wait);
       }
     });
     this.poll();
