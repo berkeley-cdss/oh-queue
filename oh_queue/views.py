@@ -89,11 +89,12 @@ def message_json(message: ChatMessage):
 
 
 def with_chats(model):
-    """The loader option that loads tickets' or groups' chats, with who sent
-    each message, in one query for all of them, for queries whose results go
-    out in full. Elsewhere a chat is loaded when it's sent (ticket_json,
-    group_json): most tickets go out without one (public_ticket_json)."""
-    return selectinload(model.messages).joinedload(ChatMessage.user)
+    """The loader option that loads tickets' or groups' chats in one query
+    for all of them, for queries whose results go out in full. Each message's
+    sender comes with it (ChatMessage.user). Elsewhere a chat is loaded when
+    it's sent (ticket_json, group_json): most tickets go out without one
+    (public_ticket_json)."""
+    return selectinload(model.messages)
 
 
 def ticket_resolvers(tickets):
@@ -1884,6 +1885,14 @@ def update_staff_online_setup(data):
     emit_state(["tickets"])
 
 
+def chat_length(mode, chat):
+    """How many messages a ticket's or group's chat holds, counted by the
+    database rather than by loading them. Nothing locks the chat between the
+    count and the insert, so two sends at once can take it one past the limit."""
+    column = ChatMessage.ticket_id if mode == "ticket" else ChatMessage.group_id
+    return db.session.query(db.func.count(ChatMessage.id)).filter(column == chat.id).scalar()
+
+
 @api("send_chat_message")
 @logged_in
 def send_chat_message(data):
@@ -1906,7 +1915,7 @@ def send_chat_message(data):
         chat = Group.query.filter_by(course=get_course(), id=event_id).one_or_none()
         if not has_group_access(chat):
             return socket_unauthorized()
-    if not current_user.is_staff and len(chat.messages) >= MAX_CHAT_MESSAGES:
+    if not current_user.is_staff and chat_length(mode, chat) >= MAX_CHAT_MESSAGES:
         return socket_error(f"This chat is full: it can hold {MAX_CHAT_MESSAGES} messages")
 
     message = ChatMessage(user=current_user, course=get_course(), body=content)
@@ -1947,7 +1956,9 @@ def get_user(user_id):
         .options(joinedload(Ticket.user, innerjoin=True))
         .options(joinedload(Ticket.helper))
         .options(joinedload(Ticket.group))
-        # Staff, or the person themselves, so every ticket goes out in full.
+        # Staff, or the person themselves, so nearly every ticket goes out in
+        # full. Not one a student helped on when they were staff: that goes
+        # out public, its chat loaded for nothing, which is rare enough.
         .options(with_chats(Ticket))
         .all()
     )

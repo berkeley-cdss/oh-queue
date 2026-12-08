@@ -33,9 +33,13 @@ def statements(app):
         event.remove(engine, "before_cursor_execute", record)
 
 
-def chat_queries(run):
-    """The queries that read messages, on their own or joined onto something else."""
-    return [s for s in run if s.lstrip().upper().startswith("SELECT") and "chat_message" in s]
+def chat_queries(run, kind=None):
+    """The queries that read messages, on their own or joined onto something
+    else; with kind ("ticket" or "group"), only those reading that kind's chats."""
+    queries = [s for s in run if s.lstrip().upper().startswith("SELECT") and "chat_message" in s]
+    if kind:
+        queries = [s for s in queries if f"chat_message.{kind}_id" in s]
+    return queries
 
 
 def ticket_with_chat(people, student, *texts):  # noqa: F811
@@ -64,11 +68,16 @@ def test_a_students_poll_reads_no_one_elses_chat(app, people):  # noqa: F811
 
 def test_a_student_still_gets_their_own_chat(app, people):  # noqa: F811
     alice = ticket_with_chat(people, "alice", "help", "still stuck")
+    api(people["staff"], "send_chat_message", {"mode": "ticket", "id": alice, "content": "on my way"})
     ticket_with_chat(people, "bob", "hi")
-    state = connect(people["alice"])
+    with statements(app) as run:
+        state = connect(people["alice"])
+    # One query for her chat, its senders joined on: not one more per sender.
+    [chat] = chat_queries(run)
+    assert "JOIN users" in chat
     tickets = {ticket["id"]: ticket for ticket in state["tickets"]}
-    assert bodies(tickets[alice]) == ["help", "still stuck"]
-    assert [m["user"]["name"] for m in tickets[alice]["messages"]] == ["Alice Student"] * 2
+    assert bodies(tickets[alice]) == ["help", "still stuck", "on my way"]
+    assert [m["user"]["email"] for m in tickets[alice]["messages"]] == ["alice@example.edu"] * 2 + ["ta@example.edu"]
     assert all(ticket["messages"] == [] for id_, ticket in tickets.items() if id_ != alice)
 
 
@@ -77,8 +86,9 @@ def test_staff_get_every_chat_in_one_query(app, people):  # noqa: F811
     ids = {student: ticket_with_chat(people, student, *texts[student]) for student in texts}
     with statements(app) as run:
         state = connect(people["staff"])
-    # One for the messages, with their senders: not one per ticket or message.
-    assert len(chat_queries(run)) == 1
+    # One for the tickets' messages, with their senders: not one per ticket or
+    # message. Any active groups' chats would take one more, of their own.
+    assert len(chat_queries(run, "ticket")) == 1
     tickets = {ticket["id"]: ticket for ticket in state["tickets"]}
     for student, ticket in ids.items():
         assert bodies(tickets[ticket]) == texts[student]
@@ -102,7 +112,7 @@ def test_group_chats_go_to_members_and_staff_only(app, people):  # noqa: F811
     assert bodies(group_in(connect(people["carol"]))) == ["anyone?", "me"]
     with statements(app) as run:
         assert bodies(group_in(connect(people["staff"]))) == ["anyone?", "me"]
-    assert len(chat_queries(run)) == 1
+    assert len(chat_queries(run, "group")) == 1
 
 
 def test_a_users_page_sends_their_tickets_chats(app, people):  # noqa: F811
