@@ -1477,6 +1477,8 @@ def juggle(data):
             "One of these tickets is no longer yours to put on hold: it was closed, someone else "
             "has it, or the student asked for help again. None of them were changed.",
         )
+    if not tickets:
+        return get_next_ticket()
     location = None
     delay = datetime.timedelta(
         minutes=int(

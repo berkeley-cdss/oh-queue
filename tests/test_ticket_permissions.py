@@ -581,6 +581,31 @@ def test_continue_helping_a_ticket_you_put_on_hold(app, people):
         assert helped.helper.name == "TA Person"
 
 
+def test_a_second_juggle_click_changes_nothing_and_reads_no_settings(app, people):
+    """A double click finds the ticket already on hold: it's left as it is,
+    without looking up how long holds last."""
+    from oh_queue.models import ConfigEntry, TicketEvent
+
+    def history(held):
+        events = TicketEvent.query.filter_by(ticket_id=held.id).count()
+        return held.status, held.hold_time, held.rerequest_threshold, events
+
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "assign", [ticket])
+    api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+    with app.app_context():
+        held = db.session.get(Ticket, ticket)
+        before = history(held)
+        ConfigEntry.query.filter_by(key="juggling_delay").delete()
+        db.session.commit()
+
+    response = people["staff"].post(f"{COURSE}/api/juggle", json={"ticket_ids": [ticket]})
+
+    assert response.status_code == 200
+    with app.app_context():
+        assert history(db.session.get(Ticket, ticket)) == before
+
+
 def test_revive_still_puts_a_closed_ticket_back_on_the_queue(app, people):
     ticket = ticket_of(people, "alice")
     api(people["staff"], "resolve", {"ticket_ids": [ticket]})
