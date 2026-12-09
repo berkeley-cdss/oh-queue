@@ -183,9 +183,10 @@ jobs:
           # - concurrency 8: one gunicorn worker with 8 threads (Dockerfile) handles 8
           #   requests at a time; more would queue inside the instance instead of
           #   making Cloud Run start another one.
-          # - max 10: each instance holds up to 8 database connections, so 80 at most,
-          #   within production-cdss-web-apps-1's max_connections (200, shared with
-          #   sections, which also takes up to 80, and seating). While a deploy shifts
+          # - max 10: each instance holds up to 9 database connections (config.py's
+          #   pool: one per thread, plus one), so 90 at most, within
+          #   production-cdss-web-apps-1's max_connections (200, shared with
+          #   sections, which also takes up to 90, and seating). While a deploy shifts
           #   traffic, the old revision's instances overlap the new one's, so avoid
           #   deploying during office hours.
           # Removing a flag here doesn't reset it: set the new value (say
