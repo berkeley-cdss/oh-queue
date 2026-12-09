@@ -41,6 +41,24 @@ The app runs on Google Cloud Run, like seating and sections, from the `Dockerfil
 
 Each pull request from a branch in this repository is deployed as a preview on the staging project (`.github/workflows/pr-staging.yml`), and the preview's URL is commented on the PR. Previews share the staging database and never run migrations; see [docs/migrations.md](docs/migrations.md).
 
+Staging (`oh-staging`) is built and deployed from every commit on `main` by a Cloud Build trigger in `staging-cdss-web-apps`, which tags its image with the commit SHA.
+
+### Production
+
+Pushing a `v*` tag, or publishing a GitHub Release that creates one, runs `.github/workflows/deploy-production.yml`. It waits for a reviewer's approval in the `production` environment. The first time a commit is released, it copies staging's image of that commit, with the same digest, into the `oh` repository in `production-cdss-web-apps`. It then deploys that image to the `oh` service, so production runs exactly what staging ran. Tag a commit on `main` that staging has built. A pushed tag runs migrations when the new revision starts.
+
+To roll back, run the workflow from an older tag ("Run workflow", then choose the tag). It deploys production's own copy of that image, so it works even after staging has deleted old images. A manual run doesn't run migrations: the older code keeps working on the newer database (see [docs/migrations.md](docs/migrations.md)), and couldn't migrate it anyway. So deploy new releases by pushing a tag.
+
+Production uses the `oh` database on `production-cdss-web-apps-1`, which sections and seating share, as `oh-app@production-cdss-web-apps.iam`. That account can create tables in the database's `public` schema, and owns the tables it creates through migrations.
+
+### Production scaling
+
+The workflow's `flags` set production's scaling. Change them there, not in the Cloud Run console, because each deploy applies them again. Removing a flag doesn't reset it, because Cloud Run keeps settings a deploy doesn't mention. To undo one, set its new value (say `--min-instances=0`).
+
+- **Min instances 1:** one instance stays warm, so nobody waits for a cold start.
+- **Concurrency 8:** the image runs one gunicorn worker with 8 threads, so an instance handles 8 requests at a time. More would queue inside the instance instead of making Cloud Run start another one.
+- **Max instances 10:** each instance holds up to 8 database connections, so the queue uses at most 80. `production-cdss-web-apps-1` allows 200 (`max_connections`), shared with sections (up to 80) and seating. While a deploy shifts traffic, the old revision's instances keep their connections, so a deploy during a rush can briefly need twice as many. Avoid releasing during office hours.
+
 ## Running tests
 
 With the packages installed as above:
