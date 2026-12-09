@@ -200,18 +200,23 @@ jobs:
           # here is removed from the service, not kept from an earlier deploy.
           env_vars_update_strategy: overwrite
           secrets_update_strategy: overwrite
+          # Comments go here, not inside env_vars: the action passes every line of
+          # it to Cloud Run, splitting on commas, so a comment line there becomes a
+          # variable named after its text.
+          # - RUN_MIGRATIONS: migrations run when a new revision starts, before it
+          #   takes traffic, but only for a pushed tag. A manual run redeploys or
+          #   rolls back, and older code can't run `flask db upgrade` on a database
+          #   that has a newer migration (it keeps serving that database without
+          #   it). A manual run of a tag with new migrations is refused above.
+          #   Re-running an older tag's push run counts as a push, so it fails
+          #   (README.md).
+          # - CLOUD_SQL_INSTANCE, DB_USER, DB_NAME: Cloud SQL IAM database auth as
+          #   the service's own account; no password.
           env_vars: |
             ENV=prod
-            # Migrations run when a new revision starts, before it takes traffic,
-            # but only for a pushed tag. A manual run redeploys or rolls back, and
-            # older code can't run `flask db upgrade` on a database that has a
-            # newer migration (it keeps serving that database without it). A
-            # manual run of a tag with new migrations is refused above. Re-running
-            # an older tag's push run counts as a push, so it fails (README.md).
             RUN_MIGRATIONS=${{ github.event_name == 'push' }}
             CANVAS_SERVER_URL=https://bcourses.berkeley.edu/
             ADMIN_OVERRIDE_CANVAS_COURSE_ID=1549197
-            # Cloud SQL IAM database auth as the service's own account; no password.
             CLOUD_SQL_INSTANCE=production-cdss-web-apps:us-west1:production-cdss-web-apps-1
             DB_USER=oh-app@production-cdss-web-apps.iam
             DB_NAME=oh

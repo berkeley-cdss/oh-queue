@@ -57,6 +57,8 @@ A rollback runs the workflow as it was in the tag you choose, not as it is on `m
 
 Production uses the `oh` database on `production-cdss-web-apps-1`, which sections and seating share, as `oh-app@production-cdss-web-apps.iam`. That account can create tables in the database's `public` schema, and owns the tables it creates through migrations.
 
+The migrations can't build a database from empty: the first one changes tables that already exist. A new database gets its tables from `flask initdb`, which creates them from the models and marks the database as having every migration. Run it once, before the first deploy, as `oh-app` so that it owns the tables, for example with a Cloud Run job using the released image, the service's account and its variables and secrets: `gcloud run jobs create oh-initdb --image=<image> --service-account=oh-app@production-cdss-web-apps.iam.gserviceaccount.com --command=flask --args=initdb ...`, then `gcloud run jobs execute oh-initdb --wait`, then delete the job.
+
 ### Production scaling
 
 The workflow's `flags` set production's scaling. Change them there, not in the Cloud Run console, because each deploy applies them again. Removing a flag doesn't reset it, because Cloud Run keeps settings a deploy doesn't mention. To undo one, set its new value (say `--min-instances=0`).
