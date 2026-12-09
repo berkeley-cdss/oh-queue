@@ -1,7 +1,6 @@
 import { Link, Navigate } from "react-router-dom";
 import React from "react";
 import { app } from "../app_instance";
-import { isStaff } from "../state";
 import { Messages } from "./messages";
 import { Navbar } from "./navbar";
 import { OfflineIndicator } from "./offline_indicator";
@@ -12,8 +11,28 @@ import { Tab, Tabs } from "./tabs";
 export function ActivityLogLayout({ state }) {
   const [activeTab, setActiveTab] = React.useState(0);
 
-  const [userList, setUserList] = React.useState([]);
-  const [isLoading, setIsLoading] = React.useState(false);
+  // null until the server answers with the list. Asked for once, and again
+  // whenever the connection comes back, since a failed request leaves the page
+  // offline and calls no callback (as on the user page). Only for staff: the
+  // server refuses anyone else, and the refusal would show on the page they're
+  // sent to below.
+  const [userList, setUserList] = React.useState(null);
+  const online = !state.offline;
+  const isStaff = Boolean(state.currentUser && state.currentUser.isStaff);
+  const answered = userList !== null;
+  const users = userList ?? [];
+  React.useEffect(() => {
+    if (online && isStaff && !answered) {
+      app.makeRequest("list_users", (list) => {
+        // A refusal (its messages, not a list) leaves the page asking again
+        // once something changes, as when an expired sign-in signs out and the
+        // person signs in again, rather than showing nobody for good.
+        if (Array.isArray(list)) {
+          setUserList(list);
+        }
+      });
+    }
+  }, [online, isStaff, answered]);
 
   const [searchText, setSearchText] = React.useState("");
 
@@ -21,19 +40,7 @@ export function ActivityLogLayout({ state }) {
     return <Navigate to={`/user/${state.currentUser.id}`} replace />;
   }
 
-  // Only staff can list everyone, so not before the page knows this is
-  // staff: a student is sent to their own page above. And only a list: a
-  // refusal (as after their staff role was taken away) leaves it empty.
-  if (app && isStaff(state) && !isLoading && userList.length === 0) {
-    setIsLoading(true);
-    app.makeRequest("list_users", (users) => {
-      if (Array.isArray(users)) {
-        setUserList(users);
-      }
-    });
-  }
-
-  const foundUsers = userList.filter(({ name, email }) =>
+  const foundUsers = users.filter(({ name, email }) =>
     (name + email).toLowerCase().includes(searchText.toLowerCase()),
   );
 
@@ -92,13 +99,13 @@ export function ActivityLogLayout({ state }) {
               <Tab label="Staff">
                 <UserList
                   key="staff"
-                  users={userList.filter(({ isStaff }) => isStaff)}
+                  users={users.filter(({ isStaff }) => isStaff)}
                 />
               </Tab>
               <Tab label="Students">
                 <UserList
                   key="students"
-                  users={userList.filter(({ isStaff }) => !isStaff)}
+                  users={users.filter(({ isStaff }) => !isStaff)}
                 />
               </Tab>
             </Tabs>
