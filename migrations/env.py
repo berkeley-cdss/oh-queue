@@ -1,3 +1,6 @@
+import contextlib
+import time
+
 from alembic import context
 from flask import current_app
 from sqlalchemy import text
@@ -91,14 +94,37 @@ def run_migrations_online():
     )
 
     try:
-        with context.begin_transaction():
-            if connection.dialect.name == "postgresql":
-                # Several Cloud Run instances can start at once; the first takes
-                # this lock and migrates, and the rest wait, then find nothing to do.
-                connection.execute(text("SELECT pg_advisory_xact_lock(724502)"))
-            context.run_migrations()
+        with migration_lock(connection):
+            with context.begin_transaction():
+                context.run_migrations()
     finally:
         connection.close()
+
+
+@contextlib.contextmanager
+def migration_lock(connection):
+    """Several Cloud Run instances can start at once: the first takes this lock
+    and migrates, and the rest wait, then find nothing to do.
+
+    It's held by its own connection, for the whole run, rather than by the
+    migration's transaction: a migration that builds an index concurrently
+    commits that transaction partway (autocommit_block), which would let the
+    next instance in. The others ask again every second rather than wait in
+    one statement: CREATE INDEX CONCURRENTLY waits for every transaction
+    already running, so one waiting for this lock would deadlock with it."""
+    if connection.dialect.name != "postgresql":
+        yield
+        return
+    lock = get_engine().connect().execution_options(isolation_level="AUTOCOMMIT")
+    try:
+        while not lock.execute(text("SELECT pg_try_advisory_lock(724502)")).scalar():
+            time.sleep(1)
+        try:
+            yield
+        finally:
+            lock.execute(text("SELECT pg_advisory_unlock(724502)"))
+    finally:
+        lock.close()
 
 
 if context.is_offline_mode():
