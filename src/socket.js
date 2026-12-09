@@ -104,6 +104,9 @@ export class Socket {
   constructor({ needsPromptUpdates = () => true } = {}) {
     this.handlers = new Map();
     this.jobs = [];
+    // How many actions' answers have been applied: a poll answered after one
+    // that came while it was out may be older than it (see poll).
+    this.actionsAnswered = 0;
     this.needsPromptUpdates = needsPromptUpdates;
     this.polling = false;
     this.pollTimer = null;
@@ -128,6 +131,12 @@ export class Socket {
 
   // Asks for the queue's state now, then again a while after the answer
   // comes, so a slow answer never has the next poll waiting behind it.
+  //
+  // Not in the line of actions (emit), so a click never waits for a poll,
+  // which may take up to the timeout. If an action is answered while a poll
+  // is out, the server may have read the poll's state before that action, so
+  // its answer is dropped rather than undo what the action showed: the next
+  // poll brings it.
   poll() {
     if (this.polling) {
       return;
@@ -135,10 +144,20 @@ export class Socket {
     clearTimeout(this.pollTimer);
     this.polling = true;
     this.lastPollAt = Date.now();
-    this.emit("connect", { url: window.location.href }).finally(() => {
+    const actionsAnswered = this.actionsAnswered;
+    const stale = () => this.actionsAnswered !== actionsAnswered;
+    this.actuallyEmit(
+      "connect",
+      { url: window.location.href },
+      null,
+      stale,
+    ).finally(() => {
       this.polling = false;
-      const delay =
-        document.hidden && !this.needsPromptUpdates()
+      // A dropped answer is asked for again at once: a page that sends an
+      // action as it opens would otherwise wait a whole poll for its state.
+      const delay = stale()
+        ? 0
+        : document.hidden && !this.needsPromptUpdates()
           ? HIDDEN_POLL_MS
           : POLL_MS;
       this.pollTimer = setTimeout(() => this.poll(), delay);
@@ -158,7 +177,7 @@ export class Socket {
     }
   }
 
-  // Sends requests one at a time, in order. Returns a promise of whether this
+  // Sends actions one at a time, in order (polls go on their own: see poll). Returns a promise of whether this
   // one succeeded, settled once it's done (after its callback, if it has one),
   // since a failed request doesn't call its callback.
   emit(...args) {
@@ -179,7 +198,8 @@ export class Socket {
     });
   }
 
-  actuallyEmit(event, params = {}, callback = null) {
+  // stale: for a poll, whether its answer is too old to apply.
+  actuallyEmit(event, params = {}, callback = null, stale = null) {
     if (callback == null && typeof params === "function") {
       callback = params;
       params = {};
@@ -187,6 +207,12 @@ export class Socket {
     return post(`${window.basePath}/api/${event}`, params)
       .then(({ action, updates }) => {
         this.trigger("connect");
+        if (stale && stale()) {
+          return true;
+        }
+        if (!stale) {
+          this.actionsAnswered++;
+        }
         for (const [event, payload] of updates) {
           this.trigger(event, payload);
         }

@@ -20,10 +20,15 @@ export function ActivityLogLayout({ state }) {
     return <Navigate to={`/user/${state.currentUser.id}`} replace />;
   }
 
-  if (app && !isLoading && userList.length === 0) {
+  // Only staff can list everyone, so not before the page knows who this is: a
+  // student is sent to their own page above. And only a list: a refusal (as
+  // after their staff role was taken away) leaves it empty.
+  if (app && state.loaded && !isLoading && userList.length === 0) {
     setIsLoading(true);
     app.makeRequest("list_users", (users) => {
-      setUserList(users);
+      if (Array.isArray(users)) {
+        setUserList(users);
+      }
     });
   }
 
