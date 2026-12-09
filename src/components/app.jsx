@@ -87,7 +87,14 @@ export class App extends React.Component {
       this.setOffline(false);
     });
     this.socket.on("disconnect", () => this.setOffline(true));
-    this.socket.on("state", (data) => {
+    // An update superseded by a poll (see Socket.poll) may be older than what
+    // the page shows, and a poll is on its way: it only adds a ticket or group
+    // the page doesn't have yet, as the one a student just made, whose page
+    // they're sent to.
+    this.socket.on("state", (data, { superseded }) => {
+      if (superseded) {
+        return;
+      }
       // A poll that brings the same state as the last one changes nothing on
       // the page: it isn't drawn again, unless that was a while ago, since
       // times like "3 minutes ago" are worked out as the page is drawn.
@@ -102,8 +109,19 @@ export class App extends React.Component {
       // Only once it's applied: one that failed partway is applied again.
       this.lastStateSent = sent;
     });
-    this.socket.on("event", (data) => this.updateTicket(data));
-    this.socket.on("group_event", (data) => this.updateGroup(data));
+    this.socket.on("event", (data, { superseded }) => {
+      if (!superseded || !this.state.tickets.has(data.ticket.id)) {
+        this.updateTicket(data);
+      }
+    });
+    this.socket.on("group_event", (data, { superseded }) => {
+      if (
+        !superseded ||
+        !this.state.groups.some((group) => group.id === data.group.id)
+      ) {
+        this.updateGroup(data);
+      }
+    });
     // The state last sent, as the server wrote it, and when the page was last
     // drawn. Forgotten when a ticket or group changes some other way, as by
     // an action's answer, so the next poll is applied over it.
@@ -215,12 +233,18 @@ export class App extends React.Component {
   }
 
   // A load answered after a poll was applied may have read the ticket or
-  // group before the poll did (Socket.emit's superseded): it's asked for
-  // again rather than put back what the poll changed. A few times at most.
+  // group before the poll did (Socket.emit's superseded). If the poll brought
+  // it, the poll's is kept; otherwise it's asked for again, a few times at
+  // most, and then the last answer kept until the poll sent after it comes.
   loadTicket(id, tries = 0) {
     loadTicket(this.state, id);
     this.refresh();
     this.socket.emit("load_ticket", id, (ticket, { superseded }) => {
+      if (superseded && this.state.tickets.has(id)) {
+        receiveTicket(this.state, id, null);
+        this.refresh();
+        return;
+      }
       if (superseded && tries < MAX_LOADS) {
         this.loadTicket(id, tries + 1);
         return;
@@ -234,6 +258,9 @@ export class App extends React.Component {
   loadGroup(id, tries = 0) {
     if (isStaff(this.state)) {
       this.socket.emit("load_group", id, (group, { superseded }) => {
+        if (superseded && this.state.groups.some((group) => group.id === id)) {
+          return;
+        }
         if (superseded && tries < MAX_LOADS) {
           this.loadGroup(id, tries + 1);
           return;

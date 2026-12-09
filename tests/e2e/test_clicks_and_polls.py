@@ -6,6 +6,9 @@ answered after a poll, which may be older, leaves the page to a new poll."""
 import time
 
 from oh_queue.models import Location, Ticket, TicketStatus, db
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.select import Select
+
 from tests.browser import COURSE, STAFF, STUDENT
 from tests.e2e.test_pages import add_ticket, set_ticket_status, staff_and_student_signed_in
 
@@ -98,25 +101,62 @@ def test_a_page_loading_its_ticket_doesnt_hold_up_its_state(site, app):
 
 
 # window.holdNext(endpoint, ms) holds the next answer from that endpoint for ms
-# after the server has sent it; window.heldAnswered counts those let through.
+# after the server has sent it (one for each call); window.heldAnswered counts those let through,
+# and window.heldAnsweredAt is when the last was. window.pollsSentAt lists
+# when each poll was sent.
 HOLD_NEXT_ANSWER = """(() => {
     window.heldAnswered = 0;
-    let held = null;
-    window.holdNext = (endpoint, ms) => { held = [endpoint, ms]; };
+    window.heldAnsweredAt = null;
+    window.pollsSentAt = [];
+    const held = [];
+    window.holdNext = (endpoint, ms) => { held.push([endpoint, ms]); };
     const fetch = window.fetch;
     window.fetch = async (url, ...rest) => {
-        const hold = held && String(url).endsWith("/api/" + held[0]) ? held[1] : 0;
-        if (hold) {
-            held = null;
+        if (String(url).endsWith("/api/connect")) {
+            window.pollsSentAt.push(Date.now());
         }
+        const i = held.findIndex(([endpoint]) => String(url).endsWith("/api/" + endpoint));
+        const hold = i >= 0 ? held.splice(i, 1)[0][1] : 0;
         const response = await fetch(url, ...rest);
         if (hold) {
             await new Promise((resolve) => setTimeout(resolve, hold));
             window.heldAnswered++;
+            window.heldAnsweredAt = Date.now();
         }
         return response;
     };
 })();"""
+
+
+def poll_sent_on_held_answer(site):
+    """Whether a poll was sent as the held answer came, rather than when the
+    next was due: within a fifth of a second."""
+    return site.driver.execute_script("""
+        return window.pollsSentAt.some(
+            (at) => at >= window.heldAnsweredAt && at - window.heldAnsweredAt < 200);
+    """)
+
+
+# From when it's run, window.showed(text) says whether the page has ever shown
+# text, even for a moment.
+WATCH_FOR = """
+    window.seen = window.seen || {};
+    for (const text of arguments) {
+        window.seen[text] = false;
+    }
+    window.showed = (text) => window.seen[text];
+    new MutationObserver(() => {
+        for (const text of Object.keys(window.seen)) {
+            if (document.body.innerText.includes(text)) {
+                window.seen[text] = true;
+            }
+        }
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+"""
+
+
+def showed(site, text):
+    return site.driver.execute_script("return window.showed(arguments[0])", text)
 
 
 def test_a_click_answered_after_a_newer_poll_doesnt_undo_it(site, app):
@@ -140,22 +180,14 @@ def test_a_click_answered_after_a_newer_poll_doesnt_undo_it(site, app):
     site.wait(lambda: ticket_status(app, ticket_id) == TicketStatus.assigned)
     set_ticket_status(app, ticket_id, TicketStatus.resolved)
     site.wait(lambda: "Queued" not in site.text() and "Resolved" in site.text(), timeout=poll_seconds + 1)
-    # From now on, whether the page ever shows Help's answer, even for the
-    # moment before the poll sent after it puts things right.
-    site.driver.execute_script("""
-        window.showedHelp = false;
-        new MutationObserver(() => {
-            if (document.body.innerText.includes("Being helped by you")) {
-                window.showedHelp = true;
-            }
-        }).observe(document.body, { childList: true, subtree: true, characterData: true });
-    """)
+    # Whether the page ever shows Help's answer, even for the moment before
+    # the poll sent after it puts things right.
+    site.driver.execute_script(WATCH_FOR, "Being helped by you")
 
-    polls = site.requests("connect")
     site.wait(lambda: site.driver.execute_script("return window.heldAnswered") == 1, timeout=held + 2)
-    site.wait(lambda: site.requests("connect") > polls, timeout=1)
+    site.wait(lambda: poll_sent_on_held_answer(site), timeout=1)
     site.settle()
-    assert not site.driver.execute_script("return window.showedHelp")
+    assert not showed(site, "Being helped by you")
     assert "Resolved" in site.text()
     assert site.console_errors() == []
 
@@ -163,8 +195,8 @@ def test_a_click_answered_after_a_newer_poll_doesnt_undo_it(site, app):
 def test_a_ticket_loaded_before_a_newer_poll_doesnt_undo_it(site, app):
     """The ticket page loads its ticket as it opens. The ticket is resolved,
     and a poll that read that is answered before the load: the load's answer,
-    which may be older than the page, is asked for again rather than put the
-    ticket back on the queue."""
+    which may be older than the page, leaves the poll's copy rather than put
+    the ticket back on the queue."""
     staff_and_student_signed_in(site)
     ticket_id = add_ticket(app, STUDENT.email)
     site.log_in(STAFF)
@@ -182,10 +214,12 @@ def test_a_ticket_loaded_before_a_newer_poll_doesnt_undo_it(site, app):
     set_ticket_status(app, ticket_id, TicketStatus.resolved)
     site.wait(lambda: "Resolved" in site.text(), timeout=poll_seconds + 2)
     assert site.driver.execute_script("return window.heldAnswered") == 0
+    # Even for the moment before the poll sent after the load puts it right.
+    site.driver.execute_script(WATCH_FOR, "Queued")
 
     site.wait(lambda: site.driver.execute_script("return window.heldAnswered") == 1, timeout=held)
-    site.wait(lambda: site.requests("load_ticket") == 2, timeout=1)
     time.sleep(0.5)
+    assert not showed(site, "Queued")
     assert "Resolved" in site.text()
     assert "Queued" not in site.text()
     assert site.console_errors() == []
@@ -194,3 +228,65 @@ def test_a_ticket_loaded_before_a_newer_poll_doesnt_undo_it(site, app):
 def ticket_status(app, ticket_id):
     with app.app_context():
         return db.session.get(Ticket, ticket_id).status
+
+
+def test_a_ticket_made_while_a_poll_is_applied_shows_at_once(site, app):
+    """A poll is applied while a student's request for help is out, so its
+    answer is superseded: it still adds the new ticket, whose page the student
+    is sent to, rather than that page say it isn't found until a poll."""
+    staff_and_student_signed_in(site)
+    site.watch_requests()
+    site.scripts.append(site.add_script(HOLD_NEXT_ANSWER))
+    site.visit(COURSE + "/")
+    Select(site.driver.find_element(By.ID, "assignment_id")).select_by_visible_text("Hog")
+    Select(site.driver.find_element(By.ID, "location_id")).select_by_visible_text("Cory 247")
+    site.driver.find_element(By.ID, "question").send_keys("3")
+    site.driver.execute_script(WATCH_FOR, "Not found")
+    # A poll sent before the request, so read before the ticket was saved, is
+    # answered while the request is out; the request's answer comes after, so
+    # it's superseded. The poll after is held, so it's the request's answer
+    # itself that shows the ticket, not a poll after it.
+    polls = site.requests("connect")
+    site.driver.execute_script("window.holdNext('connect', 1500)")
+    site.wait(lambda: site.requests("connect") > polls, timeout=3)
+    site.driver.execute_script("window.holdNext('create', 3000)")
+    site.button("Request").click()
+    site.wait(lambda: site.driver.execute_script("return window.heldAnswered") == 1, timeout=3)
+    site.driver.execute_script("window.holdNext('connect', 5000)")
+    site.wait(lambda: site.driver.execute_script("return window.heldAnswered") == 2, timeout=4)
+    site.wait(lambda: "/tickets/" in site.driver.current_url and "Queued" in site.text(), timeout=2)
+    assert site.driver.execute_script("return window.heldAnswered") == 2
+    assert not showed(site, "Not found")
+    assert site.console_errors() == []
+
+
+def test_sign_in_expired_is_told_on_a_page_that_loads_as_it_opens(site, app, monkeypatch):
+    """The first poll is what tells someone their sign-in expired, and signs
+    them out, so only once. A ticket's page asks for its ticket as it opens:
+    that request goes after the first poll, even when the poll is slow to
+    leave, so it isn't the one that signs them out without telling them."""
+    staff_and_student_signed_in(site)
+    ticket_id = add_ticket(app, STUDENT.email)
+    monkeypatch.setitem(app.config, "SIGN_IN_MAX_AGE", -1)
+    site.scripts.append(site.add_script("""(() => {
+        let first = true;
+        const fetch = window.fetch;
+        window.fetch = async (url, ...rest) => {
+            if (!(first && String(url).endsWith("/api/connect"))) {
+                return fetch(url, ...rest);
+            }
+            first = false;
+            await new Promise((resolve) => setTimeout(resolve, 700));
+            const response = await fetch(url, ...rest);
+            const { updates } = await response.clone().json();
+            window.toldExpired = updates.some(
+                ([event, payload]) => event === "state" && payload.sign_in_expired);
+            window.firstPollAnswered = true;
+            return response;
+        };
+    })();"""))
+    site.driver.get(site.base_url + f"{COURSE}/tickets/{ticket_id}")
+    site.wait(lambda: site.driver.execute_script("return window.firstPollAnswered"), timeout=5)
+    # The ticket's page then says it isn't found, which shows no messages: so
+    # whether the poll's answer told them.
+    assert site.driver.execute_script("return window.toldExpired")

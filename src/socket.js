@@ -100,7 +100,7 @@ export const HIDDEN_POLL_MS = 6 * POLL_MS;
 
 // How many polls in a row may be dropped for an action answered while each
 // was out (see Socket.poll): then one is applied anyway, so someone who
-// keeps clicking still gets what the polls bring.
+// keeps clicking still gets what the polls bring, and another sent at once.
 const MAX_POLLS_DROPPED = 3;
 
 export class Socket {
@@ -144,12 +144,17 @@ export class Socket {
   // Not in the line of actions (emit), so a click never waits for a poll,
   // which may take up to the timeout. So the two can pass each other, and
   // what's shown last must not be older than what was shown before it:
-  // - An action that changed something answered while a poll is out: the
-  //   poll may have read the state before the action was saved, so its
-  //   answer is dropped and it's sent again at once.
-  // - An action answered after a poll was applied: the poll may have read
-  //   the state after the action was saved, and since, so the action's
-  //   updates are left out (its callback still runs) and a poll sent at once.
+  // - A request answered while a poll is out: the poll may have read the
+  //   state before the request changed it, so its answer is dropped and it's
+  //   sent again at once.
+  // - A request answered after a poll was applied: the poll may have read
+  //   the state after the request did, and since, so the request is
+  //   superseded: its updates are given to their handlers as such (see
+  //   trigger), its callback is told, and a poll is sent at once.
+  //
+  // Until a poll has been applied, polls go in the line too, first: a page's
+  // first requests then reach the server after its first poll, which is what
+  // tells someone their sign-in expired (and signs them out, so only once).
   poll() {
     if (this.polling) {
       return;
@@ -158,23 +163,24 @@ export class Socket {
     this.polling = true;
     this.pollStale = false;
     this.lastPollAt = Date.now();
-    this.actuallyEmit(
-      "connect",
-      { url: window.location.href },
-      null,
-      true,
-    ).then((applied) => {
-      this.polling = false;
-      if (applied === "dropped") {
-        this.poll();
-        return;
-      }
-      const delay =
-        document.hidden && !this.needsPromptUpdates()
-          ? HIDDEN_POLL_MS
-          : POLL_MS;
-      this.pollTimer = setTimeout(() => this.poll(), delay);
-    });
+    const send =
+      this.pollsApplied === 0
+        ? (...args) => this.emit(...args)
+        : (...args) => this.actuallyEmit(...args);
+    send("connect", { url: window.location.href }, null, true).then(
+      (applied) => {
+        this.polling = false;
+        if (applied === "dropped" || applied === "stale") {
+          this.poll();
+          return;
+        }
+        const delay =
+          document.hidden && !this.needsPromptUpdates()
+            ? HIDDEN_POLL_MS
+            : POLL_MS;
+        this.pollTimer = setTimeout(() => this.poll(), delay);
+      },
+    );
   }
 
   on(event, handler) {
@@ -184,9 +190,11 @@ export class Socket {
     this.handlers.get(event).push(handler);
   }
 
-  trigger(event, args) {
+  // Handlers get the payload, and { superseded } (see poll): what it says
+  // may be older than what the page shows.
+  trigger(event, args, { superseded = false } = {}) {
     for (const handler of this.handlers.get(event) || []) {
-      handler(args);
+      handler(args, { superseded });
     }
   }
 
@@ -214,8 +222,8 @@ export class Socket {
     });
   }
 
-  // Resolves to whether the request succeeded, or for a poll whose answer was
-  // dropped, "dropped".
+  // Resolves to whether the request succeeded; for a poll whose answer was
+  // dropped, "dropped", and for one applied though stale, "stale".
   actuallyEmit(event, params = {}, callback = null, isPoll = false) {
     if (callback == null && typeof params === "function") {
       callback = params;
@@ -225,21 +233,23 @@ export class Socket {
     return post(`${window.basePath}/api/${event}`, params)
       .then(({ action, updates }) => {
         this.trigger("connect");
+        let stale = false;
         if (isPoll) {
           if (this.pollStale && this.pollsDropped < MAX_POLLS_DROPPED) {
             this.pollsDropped++;
             return "dropped";
           }
+          stale = this.pollStale;
           this.pollsDropped = 0;
           this.pollsApplied++;
         }
         const superseded = !isPoll && this.pollsApplied !== pollsAppliedBefore;
-        if (!superseded) {
-          for (const [event, payload] of updates) {
-            this.trigger(event, payload);
-          }
+        for (const [event, payload] of updates) {
+          this.trigger(event, payload, { superseded });
         }
-        if (!isPoll && updates.length > 0) {
+        // Any request, not only one with updates: one can change something
+        // and send none, and a read costs only a poll sooner.
+        if (!isPoll) {
           if (this.polling) {
             this.pollStale = true;
           } else if (superseded) {
@@ -249,7 +259,7 @@ export class Socket {
         if (callback != null) {
           callback(action, { superseded });
         }
-        return true;
+        return stale ? "stale" : true;
       })
       .catch((e) => {
         console.error(e);

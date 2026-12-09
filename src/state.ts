@@ -313,7 +313,8 @@ export function isLoading(state: State, id: number): boolean {
 }
 
 export function receiveTicket(state: State, id: number, ticket: Ticket | null) {
-  if (ticket != null) {
+  // Not an error, as a refusal: only the ticket asked for.
+  if (ticket != null && ticket.id === id) {
     setTicket(state, ticket);
   }
   state.loadingTickets.delete(id);
