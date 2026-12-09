@@ -290,5 +290,6 @@ def test_a_page_load_that_cannot_add_its_settings_says_so(app, staff, monkeypatc
         ConfigEntry.query.filter_by(course="cs61a", key="juggling_delay").delete()
         db.session.commit()
     monkeypatch.setattr(views, "CONFIG_DEFAULTS", [("juggling_delay", None, True)])
-    with pytest.raises(sa.exc.IntegrityError):
-        staff.get(f"{COURSE}/")
+    # Answered as the server would, whatever an earlier test left the setting at.
+    monkeypatch.setitem(app.config, "PROPAGATE_EXCEPTIONS", False)
+    assert staff.get(f"{COURSE}/").status_code == 500
