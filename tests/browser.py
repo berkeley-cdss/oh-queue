@@ -4,6 +4,7 @@ the frontend build (`yarn build`), so `pytest` leaves them out (pytest.ini)."""
 
 import json
 import re
+import sys
 import threading
 import time
 from collections import namedtuple
@@ -12,9 +13,10 @@ from pathlib import Path
 
 import pytest
 from selenium import webdriver
-from selenium.common.exceptions import StaleElementReferenceException
+from selenium.common.exceptions import StaleElementReferenceException, TimeoutException
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import WebDriverWait
 from werkzeug.serving import make_server
 
@@ -121,6 +123,19 @@ class Site:
 
     def requests(self, endpoint):
         return self.driver.execute_script("return window.requests[arguments[0]] || 0", endpoint)
+
+    def type_over(self, field, text):
+        """Replace what a field holds with text, as someone would: select it all
+        and type. Not clear(), which empties the field without the input event
+        React listens for, so the next time the page is drawn (each poll) React
+        puts the old value back, and the typing goes after it."""
+        select_all = Keys.COMMAND if sys.platform == "darwin" else Keys.CONTROL
+        field.send_keys(select_all, "a")
+        field.send_keys(text)
+        try:
+            self.wait(lambda: field.get_attribute("value") == text)
+        except TimeoutException:
+            raise AssertionError(f"The field holds {field.get_attribute('value')!r}, not {text!r}") from None
 
     def text(self):
         return self.driver.find_element(By.TAG_NAME, "body").text
