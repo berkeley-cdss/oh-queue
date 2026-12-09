@@ -21,7 +21,7 @@ import { PresenceIndicator } from "./presence_indicator";
 import { StaffOnlineSetup } from "./staff_online_setup";
 import { TicketLayout } from "./ticket_layout";
 import { UserLayout } from "./user_layout";
-import { Socket } from "../socket";
+import { POLL_MS, Socket } from "../socket";
 import {
   addMessage,
   clearMessage,
@@ -55,6 +55,12 @@ import {
  * NB: calling app methods inside a render() method will result in an infinite
  * loop.
  */
+// How long since the page was last drawn before a poll with nothing new draws
+// it again, for times like "3 minutes ago": moment's wording changes at 45
+// seconds, then each minute. Checked as polls come, so the page goes at most
+// this and a poll (30 seconds) without being drawn.
+const REDRAW_MS = 2 * POLL_MS;
+
 export class App extends React.Component {
   constructor(props) {
     super(props);
@@ -77,14 +83,28 @@ export class App extends React.Component {
       this.setOffline(false);
     });
     this.socket.on("disconnect", () => this.setOffline(true));
-    this.socket.on("state", (data, callback) => {
-      this.updateState(data);
-      if (callback) {
-        callback();
+    this.socket.on("state", (data) => {
+      // A poll that brings the same state as the last one changes nothing on
+      // the page: it isn't drawn again, unless that was a while ago, since
+      // times like "3 minutes ago" are worked out as the page is drawn.
+      const sent = JSON.stringify(data);
+      if (
+        sent === this.lastStateSent &&
+        Date.now() - this.lastRefresh < REDRAW_MS
+      ) {
+        return;
       }
+      this.updateState(data);
+      // Only once it's applied: one that failed partway is applied again.
+      this.lastStateSent = sent;
     });
     this.socket.on("event", (data) => this.updateTicket(data));
     this.socket.on("group_event", (data) => this.updateGroup(data));
+    // The state last sent, as the server wrote it, and when the page was last
+    // drawn. Forgotten when a ticket or group changes some other way, as by
+    // an action's answer, so the next poll is applied over it.
+    this.lastStateSent = null;
+    this.lastRefresh = 0;
 
     this.loadTicket = this.loadTicket.bind(this);
     this.loadGroup = this.loadGroup.bind(this);
@@ -103,12 +123,16 @@ export class App extends React.Component {
   }
 
   refresh() {
+    this.lastRefresh = Date.now();
     this.setState(this.state);
   }
 
+  // Every answer says the page is online: only a change is drawn.
   setOffline(offline) {
-    this.state.offline = offline;
-    this.refresh();
+    if (this.state.offline !== offline) {
+      this.state.offline = offline;
+      this.refresh();
+    }
   }
 
   updateState(data) {
@@ -176,11 +200,13 @@ export class App extends React.Component {
 
   updateTicket(data) {
     setTicket(this.state, data.ticket);
+    this.lastStateSent = null;
     this.refresh();
   }
 
   updateGroup(data) {
     setGroup(this.state, data.group);
+    this.lastStateSent = null;
     this.refresh();
   }
 
@@ -189,6 +215,7 @@ export class App extends React.Component {
     this.refresh();
     this.socket.emit("load_ticket", id, (ticket) => {
       receiveTicket(this.state, id, ticket);
+      this.lastStateSent = null;
       this.refresh();
     });
   }
@@ -197,6 +224,7 @@ export class App extends React.Component {
     if (isStaff(this.state)) {
       this.socket.emit("load_group", id, (group) => {
         receiveGroup(this.state, id, group);
+        this.lastStateSent = null;
         this.refresh();
       });
     }

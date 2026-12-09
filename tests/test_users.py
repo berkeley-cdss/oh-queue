@@ -206,6 +206,19 @@ def test_who_is_online_is_counted_in_each_course(app, two_courses):
     assert connect(admin, OTHER)["presence"]["students"] == 2
 
 
+def test_staff_online_are_listed_in_order(app, two_courses):
+    # The page tells a poll with nothing new by its answer being the same, so
+    # the list can't come in a set's order, which differs between processes.
+    clients = []
+    for n, email in enumerate(["zed@example.edu", "amy@example.edu", "kim@example.edu"]):
+        client = app.test_client()
+        canvas_sign_in(client, email, {"101": role(is_staff=True)}, canvas_user_id=10 + n)
+        connect(client, COURSE)
+        clients.append(client)
+    emails = [email for email, _ in connect(clients[0], COURSE)["presence"]["staff_list"]]
+    assert emails == ["amy@example.edu", "kim@example.edu", "zed@example.edu"]
+
+
 def test_heartbeats_older_than_30_seconds_dont_count(client):
     log_in(client, "student@example.edu", is_staff=False)
     assert connect(client)["presence"]["students"] == 1

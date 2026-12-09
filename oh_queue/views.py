@@ -512,7 +512,9 @@ def emit_state(attrs, entity=None):
         out["staff"] = len(active_staff)
         # Only staff see who's online.
         if current_user.is_authenticated and current_user.is_staff:
-            out["staff_list"] = list(active_staff)
+            # In order: a set's differs between server processes, and the page
+            # tells an unchanged poll by its answer being the same.
+            out["staff_list"] = sorted(active_staff)
         state["presence"] = out
 
     add_response("state", state)
