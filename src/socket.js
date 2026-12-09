@@ -107,6 +107,9 @@ export class Socket {
     // While a poll is out, the actions answered meanwhile that changed
     // something: [when they were saved, their updates] (see poll).
     this.answeredDuringPoll = null;
+    // When the last poll applied began reading: an action's answer that comes
+    // after it, but was saved before, is older than what the page shows.
+    this.lastReadFrom = null;
     this.needsPromptUpdates = needsPromptUpdates;
     this.polling = false;
     this.pollTimer = null;
@@ -207,10 +210,18 @@ export class Socket {
     return post(`${window.basePath}/api/${event}`, params)
       .then(({ action, updates, read_from, saved_at }) => {
         this.trigger("connect");
-        for (const [event, payload] of updates) {
-          this.trigger(event, payload);
+        const older =
+          !isPoll &&
+          saved_at != null &&
+          this.lastReadFrom != null &&
+          saved_at < this.lastReadFrom;
+        if (!older) {
+          for (const [event, payload] of updates) {
+            this.trigger(event, payload);
+          }
         }
         if (isPoll) {
+          this.lastReadFrom = read_from ?? null;
           for (const [savedAt, saved] of this.answeredDuringPoll) {
             if (read_from == null || savedAt == null || savedAt > read_from) {
               for (const [event, payload] of saved) {

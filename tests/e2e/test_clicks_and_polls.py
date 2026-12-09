@@ -3,9 +3,9 @@ doesn't wait for a poll that's out, and a poll the server read before the
 click was saved still shows what it brings without undoing what the click
 showed."""
 
-from oh_queue.models import Location, db
+from oh_queue.models import Location, Ticket, TicketStatus, db
 from tests.browser import COURSE, STAFF, STUDENT
-from tests.e2e.test_pages import add_ticket, staff_and_student_signed_in
+from tests.e2e.test_pages import add_ticket, set_ticket_status, staff_and_student_signed_in
 
 
 def slow_poll(seconds, first=False, poll_ms=None):
@@ -91,3 +91,58 @@ def test_a_page_loading_its_ticket_doesnt_hold_up_its_state(site, app):
     assert site.requests("load_ticket") == 1
     assert site.requests("connect") == 1
     assert site.console_errors() == []
+
+
+# window.holdNext(endpoint, ms) holds the next answer from that endpoint for ms
+# after the server has sent it; window.heldAnswered counts those let through.
+HOLD_NEXT_ANSWER = """(() => {
+    window.heldAnswered = 0;
+    let held = null;
+    window.holdNext = (endpoint, ms) => { held = [endpoint, ms]; };
+    const fetch = window.fetch;
+    window.fetch = async (url, ...rest) => {
+        const hold = held && String(url).endsWith("/api/" + held[0]) ? held[1] : 0;
+        if (hold) {
+            held = null;
+        }
+        const response = await fetch(url, ...rest);
+        if (hold) {
+            await new Promise((resolve) => setTimeout(resolve, hold));
+            window.heldAnswered++;
+        }
+        return response;
+    };
+})();"""
+
+
+def test_a_click_answered_after_a_newer_poll_doesnt_undo_it(site, app):
+    """Help is saved, then the ticket resolved, and a poll that read both is
+    answered before Help's own answer: that answer, older than the page, is
+    left out."""
+    staff_and_student_signed_in(site)
+    ticket_id = add_ticket(app, STUDENT.email)
+    site.log_in(STAFF)
+    site.watch_requests()
+    # Polls far enough apart that the next one doesn't put things right
+    # before the held answer can be seen to have done harm.
+    poll_seconds, held = 4, 6
+    site.scripts.append(site.add_script(f"window.ohQueuePollMs = {poll_seconds * 1000};" + HOLD_NEXT_ANSWER))
+    site.visit(f"{COURSE}/tickets/{ticket_id}")
+    site.wait(lambda: "Queued" in site.text())
+    site.settle()
+
+    site.driver.execute_script(f"window.holdNext('assign', {held * 1000})")
+    site.button("Help").click()
+    site.wait(lambda: ticket_status(app, ticket_id) == TicketStatus.assigned)
+    set_ticket_status(app, ticket_id, TicketStatus.resolved)
+    site.wait(lambda: "Queued" not in site.text() and "Resolved" in site.text(), timeout=poll_seconds + 1)
+
+    site.wait(lambda: site.driver.execute_script("return window.heldAnswered") == 1, timeout=held + 2)
+    assert "Being helped by you" not in site.text()
+    assert "Resolved" in site.text()
+    assert site.console_errors() == []
+
+
+def ticket_status(app, ticket_id):
+    with app.app_context():
+        return db.session.get(Ticket, ticket_id).status

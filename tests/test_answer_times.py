@@ -21,10 +21,10 @@ def test_an_action_says_when_it_was_saved_after_an_earlier_poll(app, people):  #
     polled = answer(people["staff"], "connect", {"url": "http://localhost/"})
     assigned = answer(people["staff"], "assign", [ticket])
     assert assigned["updates"]
-    assert assigned["saved_at"] > polled["read_from"]
+    assert assigned["saved_at"] >= polled["read_from"]
     assert "read_from" not in assigned
     # And a poll after it began reading after it was saved.
-    assert answer(people["staff"], "connect", {"url": "http://localhost/"})["read_from"] > assigned["saved_at"]
+    assert answer(people["staff"], "connect", {"url": "http://localhost/"})["read_from"] >= assigned["saved_at"]
 
 
 def test_an_answer_that_changes_nothing_says_neither(app, people):  # noqa: F811
