@@ -34,8 +34,10 @@ def schema_problem(migrations_dir: str) -> str | None:
     code's migrations, or None if they can be served."""
     script = ScriptDirectory(migrations_dir)
     code_heads = set(script.get_heads())
-    with db.engine.connect() as connection:
-        db_heads = set(MigrationContext.configure(connection).get_current_heads())
+    # On the request's own connection, which Flask-Session's load of the session
+    # has usually checked out already: a connection of its own would be a second
+    # one from the pool for every request that runs the check (see config.py).
+    db_heads = set(MigrationContext.configure(db.session.connection()).get_current_heads())
     if db_heads == code_heads:
         return None
 
@@ -78,8 +80,10 @@ def check_schema_before_requests(app: flask.Flask, migrations_dir: str):
                 cached["expires_at"] = now + CACHE_SECONDS
             except Exception:
                 # Can't tell: let requests run and report their own errors, and
-                # try again shortly rather than on every request.
+                # try again shortly rather than on every request. The failed
+                # query may have aborted the request's transaction, so end it.
                 current_app.logger.exception("Couldn't compare the database schema with the migrations")
+                db.session.rollback()
                 cached["problem"] = None
                 cached["expires_at"] = now + FAILURE_SECONDS
         return cached["problem"]

@@ -140,3 +140,14 @@ def test_failed_check_is_retried_after_a_while(checked_app, monkeypatch):
         monkeypatch.setattr(schema_check.time, "monotonic", lambda: now + schema_check.FAILURE_SECONDS + 1)
         assert client.get("/health").status_code == 200
         assert check.call_count == 2
+
+
+def test_check_that_fails_partway_leaves_the_request_working(checked_app):
+    # The check queries on the request's own connection, so a failure there
+    # must not leave the request's transaction unusable for the view.
+    stamp(checked_app, HEAD)
+    client = checked_app.test_client()
+    lost = sa.exc.OperationalError("SELECT", {}, Exception("connection lost"))
+    with patch.object(schema_check.MigrationContext, "get_current_heads", side_effect=lost):
+        assert client.get("/").status_code == 200
+    assert checked_app.extensions["schema_check"]["problem"] is None

@@ -93,10 +93,15 @@ if not SQLALCHEMY_DATABASE_URI.startswith("sqlite"):
     # A hard cap on each gunicorn worker's connections, which README.md's
     # "Production scaling" budget counts on (SQLAlchemy's default allows 15).
     # Each of the worker's threads (Dockerfile) holds one for its request's
-    # session, and the overflow one covers a request that briefly opens a
-    # second (schema_check, session_cleanup). With none, threads that all
-    # wanted a second would wait for each other until pool_timeout.
-    SQLALCHEMY_ENGINE_OPTIONS.update(pool_size=int(os.getenv("GUNICORN_THREADS") or 8), max_overflow=1)
+    # session, and the overflow one is session_cleanup's, which opens a second
+    # so its commits leave the request's session alone; its lock lets only one
+    # thread at a time clean up. With none, the cleaning thread would wait for
+    # a connection until pool_timeout whenever every thread had a request.
+    threads = int(os.getenv("GUNICORN_THREADS") or 8)
+    if threads < 1:
+        # QueuePool takes a pool_size of 0 to mean no limit at all.
+        raise RuntimeError(f"GUNICORN_THREADS must be 1 or more, not {threads}")
+    SQLALCHEMY_ENGINE_OPTIONS.update(pool_size=threads, max_overflow=1)
 SQLALCHEMY_TRACK_MODIFICATIONS = False
 
 # As in seating and sections, development uses the fake Canvas
