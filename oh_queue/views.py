@@ -37,7 +37,7 @@ from oh_queue.models import (
     staff_in,
     utcnow,
 )
-from sqlalchemy import desc
+from sqlalchemy import desc, text as sa_text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload, selectinload
 
@@ -619,6 +619,14 @@ REQUEST_READERS = {
 }
 
 
+def database_clock():
+    """Seconds since 1970 by the database's clock, which every server instance
+    shares, unlike their own. SQLite's is this process's."""
+    if db.engine.dialect.name == "postgresql":
+        return float(db.session.execute(sa_text("SELECT extract(epoch FROM clock_timestamp())")).scalar())
+    return time.time()
+
+
 def api(endpoint):
     def decorator(f):
         # The first: requires_ticket_access and requires_group_access add a second.
@@ -629,12 +637,22 @@ def api(endpoint):
         @functools.wraps(f)
         def handler():
             body = request.json
+            # For the page to tell whether an action was saved before a poll
+            # read the state it sent (src/socket.js): when the poll began
+            # reading, and when the action's changes were saved (endpoints
+            # commit before they return).
+            read_from = database_clock() if endpoint == "connect" else None
             if parameter is None or (body == {} and optional):
                 # The app sends {} for a request with nothing in it.
                 resp = f()
             else:
                 resp = f(read(body))
-            return jsonify({"action": resp, "updates": g.response_buffer})
+            answer = {"action": resp, "updates": g.response_buffer}
+            if read_from is not None:
+                answer["read_from"] = read_from
+            elif g.response_buffer:
+                answer["saved_at"] = database_clock()
+            return jsonify(answer)
 
         bp.add_url_rule(
             "/api/{}".format(endpoint), f.__name__, handler, methods=["POST"]

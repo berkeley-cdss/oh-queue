@@ -1,8 +1,9 @@
 """Polls go on their own, not in line with clicks (src/socket.js): a click
-doesn't wait for a poll that's out, a poll the server answered before a click
-doesn't undo what the click showed, and a page that asks for something as it
-opens still gets the queue's state at once."""
+doesn't wait for a poll that's out, and a poll the server read before the
+click was saved still shows what it brings without undoing what the click
+showed."""
 
+from oh_queue.models import Location, db
 from tests.browser import COURSE, STAFF, STUDENT
 from tests.e2e.test_pages import add_ticket, staff_and_student_signed_in
 
@@ -44,33 +45,39 @@ def test_a_click_is_answered_while_a_slow_poll_is_out(site, app):
     ticket_id = add_ticket(app, STUDENT.email)
     site.log_in(STAFF)
     site.watch_requests()
-    held, poll_seconds = 4, 3
+    # Polls far apart, so what shows when the slow one comes is what it brought.
+    held, poll_seconds = 4, 5
     site.scripts.append(site.add_script(slow_poll(held, poll_ms=poll_seconds * 1000)))
     site.visit(f"{COURSE}/tickets/{ticket_id}")
     site.wait(lambda: "Queued" in site.text())
     site.settle()
 
+    # A change the next poll reads before the click is saved, and that only a
+    # poll brings: the room's name (the click's answer brings only the ticket).
+    with app.app_context():
+        db.session.get(Location, 1).name = "Soda 306"
+        db.session.commit()
     site.driver.execute_script("window.slowPoll()")
     polls = site.requests("connect")
-    site.wait(lambda: site.requests("connect") > polls, timeout=poll_seconds + 2)
-    slow = site.requests("connect")
+    site.wait(lambda: site.requests("connect") > polls, timeout=poll_seconds + 3)
     site.button("Help").click()
     # Well before the poll's answer comes.
-    site.wait(lambda: "Being helped by you" in site.text(), timeout=held - 2)
+    site.wait(lambda: "Being helped by you" in site.text(), timeout=held - 1)
+    assert "Soda 306" not in site.text()
 
-    # The poll's answer, from before the click, comes after it: dropped...
-    site.wait(lambda: slow_answered(site) == 1, timeout=held + 2)
+    # The poll's answer comes after the click's: what it brought shows, and the
+    # ticket, which it read before the click, is still as the click left it.
+    site.wait(lambda: slow_answered(site) == 1, timeout=held + 3)
+    site.wait(lambda: "Soda 306" in site.text(), timeout=1)
     assert "Being helped by you" in site.text()
     assert "Queued" not in site.text()
-    # ...and asked for again at once, not a poll later.
-    site.wait(lambda: site.requests("connect") > slow, timeout=poll_seconds - 1.5)
     assert site.console_errors() == []
 
 
 def test_a_page_loading_its_ticket_doesnt_hold_up_its_state(site, app):
-    """The ticket page loads its ticket as it opens. That only reads, so when
-    it's answered before the first poll, the poll's answer is still applied:
-    not dropped and left to the next poll, ten seconds later on the real site."""
+    """The ticket page loads its ticket as it opens, which can be answered
+    before the first poll: the poll's state is applied as soon as it comes,
+    not left to the next poll, ten seconds later on the real site."""
     staff_and_student_signed_in(site)
     ticket_id = add_ticket(app, STUDENT.email)
     site.log_in(STAFF)

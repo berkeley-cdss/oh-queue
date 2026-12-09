@@ -104,11 +104,9 @@ export class Socket {
   constructor({ needsPromptUpdates = () => true } = {}) {
     this.handlers = new Map();
     this.jobs = [];
-    // How many actions' answers have been applied: a poll answered after one
-    // that came while it was out may be older than it (see poll).
-    this.actionsAnswered = 0;
-    // Whether the last poll was sent again at once, after its answer was dropped.
-    this.repolled = false;
+    // While a poll is out, the actions answered meanwhile that changed
+    // something: [when they were saved, their updates] (see poll).
+    this.answeredDuringPoll = null;
     this.needsPromptUpdates = needsPromptUpdates;
     this.polling = false;
     this.pollTimer = null;
@@ -135,10 +133,13 @@ export class Socket {
   // comes, so a slow answer never has the next poll waiting behind it.
   //
   // Not in the line of actions (emit), so a click never waits for a poll,
-  // which may take up to the timeout. If an action is answered while a poll
-  // is out, the server may have read the poll's state before that action, so
-  // its answer is dropped rather than undo what the action showed, and asked
-  // for again.
+  // which may take up to the timeout. So an action can be answered while a
+  // poll is out, and the server may have read the poll's state before saving
+  // the action: then the action's updates are applied again after the poll's,
+  // rather than the poll undo what the action showed. The server says when,
+  // by the database's clock, which every server instance shares: when a
+  // poll began reading (read_from), and when an action's changes were saved
+  // (saved_at).
   poll() {
     if (this.polling) {
       return;
@@ -146,23 +147,17 @@ export class Socket {
     clearTimeout(this.pollTimer);
     this.polling = true;
     this.lastPollAt = Date.now();
-    const actionsAnswered = this.actionsAnswered;
-    const stale = () => this.actionsAnswered !== actionsAnswered;
+    this.answeredDuringPoll = [];
     this.actuallyEmit(
       "connect",
       { url: window.location.href },
       null,
-      stale,
+      true,
     ).finally(() => {
       this.polling = false;
-      // A dropped answer is asked for again at once, so the page isn't a
-      // whole poll behind: but only once in a row, so actions answered during
-      // every poll can't keep it polling nonstop.
-      const repoll = stale() && !this.repolled;
-      this.repolled = repoll;
-      const delay = repoll
-        ? 0
-        : document.hidden && !this.needsPromptUpdates()
+      this.answeredDuringPoll = null;
+      const delay =
+        document.hidden && !this.needsPromptUpdates()
           ? HIDDEN_POLL_MS
           : POLL_MS;
       this.pollTimer = setTimeout(() => this.poll(), delay);
@@ -182,9 +177,10 @@ export class Socket {
     }
   }
 
-  // Sends actions one at a time, in order (polls go on their own: see poll). Returns a promise of whether this
-  // one succeeded, settled once it's done (after its callback, if it has one),
-  // since a failed request doesn't call its callback.
+  // Sends actions one at a time, in order (polls go on their own: see poll).
+  // Returns a promise of whether this one succeeded, settled once it's done
+  // (after its callback, if it has one), since a failed request doesn't call
+  // its callback.
   emit(...args) {
     return new Promise((resolve) => {
       const processQueue = () => {
@@ -203,34 +199,27 @@ export class Socket {
     });
   }
 
-  // stale: for a poll, whether its answer is too old to apply.
-  actuallyEmit(event, params = {}, callback = null, stale = null) {
+  actuallyEmit(event, params = {}, callback = null, isPoll = false) {
     if (callback == null && typeof params === "function") {
       callback = params;
       params = {};
     }
     return post(`${window.basePath}/api/${event}`, params)
-      .then(({ action, updates }) => {
+      .then(({ action, updates, read_from, saved_at }) => {
         this.trigger("connect");
-        if (stale && stale()) {
-          // Except that the server signed them out: it says so only once.
-          for (const [event, payload] of updates) {
-            if (event === "state" && payload.sign_in_expired) {
-              this.trigger(event, {
-                current_user: payload.current_user,
-                sign_in_expired: payload.sign_in_expired,
-              });
-            }
-          }
-          return true;
-        }
-        // Only an answer that changes something: one that only reads (a
-        // ticket's page loading it, the magic word) can't make a poll stale.
-        if (!stale && updates.length > 0) {
-          this.actionsAnswered++;
-        }
         for (const [event, payload] of updates) {
           this.trigger(event, payload);
+        }
+        if (isPoll) {
+          for (const [savedAt, saved] of this.answeredDuringPoll) {
+            if (read_from == null || savedAt == null || savedAt > read_from) {
+              for (const [event, payload] of saved) {
+                this.trigger(event, payload);
+              }
+            }
+          }
+        } else if (this.answeredDuringPoll && updates.length > 0) {
+          this.answeredDuringPoll.push([saved_at, updates]);
         }
         if (callback != null) {
           callback(action);
