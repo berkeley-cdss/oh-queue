@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 from selenium import webdriver
-from selenium.common.exceptions import StaleElementReferenceException
+from selenium.common.exceptions import StaleElementReferenceException, TimeoutException
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
@@ -132,7 +132,10 @@ class Site:
         select_all = Keys.COMMAND if sys.platform == "darwin" else Keys.CONTROL
         field.send_keys(select_all, "a")
         field.send_keys(text)
-        self.wait(lambda: field.get_attribute("value") == text)
+        try:
+            self.wait(lambda: field.get_attribute("value") == text)
+        except TimeoutException:
+            raise AssertionError(f"The field holds {field.get_attribute('value')!r}, not {text!r}") from None
 
     def text(self):
         return self.driver.find_element(By.TAG_NAME, "body").text
