@@ -40,11 +40,16 @@ def site(app, live):
     live.driver.delete_all_cookies()
     live.console_errors()
     yield live
-    # Leave the test's page before the database starts over: it would keep
-    # polling, and a poll answered from the empty database fails, which the
-    # next test would find in the console.
-    live.driver.get("about:blank")
-    live.remove_scripts()
+    try:
+        # Leave the test's page before the next test empties the database: it
+        # would keep polling, and a poll still in flight when the next test
+        # clears the console fails on the empty database after the clear, so
+        # that test would find the error.
+        live.driver.get("about:blank")
+    finally:
+        # Even when the page can't be left (a confirm dialog still open), the
+        # next tests mustn't run this test's scripts.
+        live.remove_scripts()
 
 
 @pytest.hookimpl(hookwrapper=True)
