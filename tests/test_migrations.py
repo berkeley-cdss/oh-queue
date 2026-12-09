@@ -122,7 +122,7 @@ def test_it_is_the_only_head(app_context):
     from alembic.script import ScriptDirectory
 
     config = app_context.extensions["migrate"].migrate.get_config()
-    assert ScriptDirectory.from_config(config).get_heads() == ["6a1d9e3b5c27"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["163e9ffd3979"]
 
 
 APPOINTMENT_KEYS = [
@@ -558,5 +558,27 @@ def test_indexes_ticket_events_by_ticket(app_context):
         upgrade(revision="6a1d9e3b5c27")
         indexes = {i["name"]: i["column_names"] for i in sa.inspect(db.engine).get_indexes("ticket_event")}
         assert indexes["ix_ticket_event_ticket_id_event_type_id"] == ["ticket_id", "event_type", "id"]
+    finally:
+        sql("DROP TABLE IF EXISTS alembic_version")
+
+
+def test_keeps_one_config_entry_per_course_and_key(app_context):
+    try:
+        stamp(revision="163e9ffd3979")
+        downgrade(revision="6a1d9e3b5c27")
+        # cs61a: two first page loads of a course at once, each adding the default.
+        # data8: a course given its defaults, then its settings from the old queue
+        # (scripts/merge.py), which added rows without looking for the course's own.
+        for course, value in [("cs61a", "5"), ("cs61a", "5"), ("cs61a", "5"), ("data8", "5"), ("data8", "9")]:
+            sql("INSERT INTO config_entries (key, value, public, course) VALUES ('juggling_delay', :value, 1, :course)",
+                value=value, course=course)
+        upgrade(revision="163e9ffd3979")
+        # The newest of each: the old queue's setting, not the default it was added over.
+        assert sql("SELECT id, course, value FROM config_entries ORDER BY id") == [(3, "cs61a", "5"), (5, "data8", "9")]
+        with pytest.raises(sa.exc.IntegrityError):
+            sql("INSERT INTO config_entries (key, value, public, course) VALUES ('juggling_delay', '5', 1, 'cs61a')")
+        downgrade(revision="6a1d9e3b5c27")
+        sql("INSERT INTO config_entries (key, value, public, course) VALUES ('juggling_delay', '5', 1, 'cs61a')")
+        assert "ix_config_entries_course" in {i["name"] for i in sa.inspect(db.engine).get_indexes("config_entries")}
     finally:
         sql("DROP TABLE IF EXISTS alembic_version")
