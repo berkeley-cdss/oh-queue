@@ -44,33 +44,33 @@ def test_a_click_is_answered_while_a_slow_poll_is_out(site, app):
     ticket_id = add_ticket(app, STUDENT.email)
     site.log_in(STAFF)
     site.watch_requests()
-    held = 4
-    site.scripts.append(site.add_script(slow_poll(held)))
+    held, poll_seconds = 4, 3
+    site.scripts.append(site.add_script(slow_poll(held, poll_ms=poll_seconds * 1000)))
     site.visit(f"{COURSE}/tickets/{ticket_id}")
     site.wait(lambda: "Queued" in site.text())
     site.settle()
 
     site.driver.execute_script("window.slowPoll()")
     polls = site.requests("connect")
-    site.wait(lambda: site.requests("connect") > polls)
+    site.wait(lambda: site.requests("connect") > polls, timeout=poll_seconds + 2)
+    slow = site.requests("connect")
     site.button("Help").click()
     # Well before the poll's answer comes.
     site.wait(lambda: "Being helped by you" in site.text(), timeout=held - 2)
 
-    # The poll's answer, from before the click, comes after it: dropped.
+    # The poll's answer, from before the click, comes after it: dropped...
     site.wait(lambda: slow_answered(site) == 1, timeout=held + 2)
     assert "Being helped by you" in site.text()
     assert "Queued" not in site.text()
-    # And the next poll still comes.
-    polls = site.requests("connect")
-    site.wait(lambda: site.requests("connect") > polls)
+    # ...and asked for again at once, not a poll later.
+    site.wait(lambda: site.requests("connect") > slow, timeout=poll_seconds - 1.5)
     assert site.console_errors() == []
 
 
-def test_a_page_that_asks_for_something_as_it_opens_gets_its_state_at_once(site, app):
-    """The ticket page loads its ticket as it opens. That's answered before the
-    first poll here, so the poll's answer is dropped: it's asked for again at
-    once, not at the next poll, ten seconds later as on the real site."""
+def test_a_page_loading_its_ticket_doesnt_hold_up_its_state(site, app):
+    """The ticket page loads its ticket as it opens. That only reads, so when
+    it's answered before the first poll, the poll's answer is still applied:
+    not dropped and left to the next poll, ten seconds later on the real site."""
     staff_and_student_signed_in(site)
     ticket_id = add_ticket(app, STUDENT.email)
     site.log_in(STAFF)
@@ -80,6 +80,7 @@ def test_a_page_that_asks_for_something_as_it_opens_gets_its_state_at_once(site,
     site.driver.get(site.base_url + f"{COURSE}/tickets/{ticket_id}")
     site.wait(lambda: slow_answered(site) == 1, timeout=held + 5)
     # Help is only for staff: it shows once a poll's state, with who this is, is applied.
-    site.wait(lambda: "Help" in site.text().split() and "Queued" in site.text(), timeout=3)
-    assert site.requests("connect") == 2
+    site.wait(lambda: "Help" in site.text().split() and "Queued" in site.text(), timeout=1)
+    assert site.requests("load_ticket") == 1
+    assert site.requests("connect") == 1
     assert site.console_errors() == []

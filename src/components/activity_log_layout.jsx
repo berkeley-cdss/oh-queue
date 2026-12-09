@@ -1,6 +1,7 @@
 import { Link, Navigate } from "react-router-dom";
 import React from "react";
 import { app } from "../app_instance";
+import { isStaff } from "../state";
 import { Messages } from "./messages";
 import { Navbar } from "./navbar";
 import { OfflineIndicator } from "./offline_indicator";
@@ -20,10 +21,10 @@ export function ActivityLogLayout({ state }) {
     return <Navigate to={`/user/${state.currentUser.id}`} replace />;
   }
 
-  // Only staff can list everyone, so not before the page knows who this is: a
-  // student is sent to their own page above. And only a list: a refusal (as
-  // after their staff role was taken away) leaves it empty.
-  if (app && state.loaded && !isLoading && userList.length === 0) {
+  // Only staff can list everyone, so not before the page knows this is
+  // staff: a student is sent to their own page above. And only a list: a
+  // refusal (as after their staff role was taken away) leaves it empty.
+  if (app && isStaff(state) && !isLoading && userList.length === 0) {
     setIsLoading(true);
     app.makeRequest("list_users", (users) => {
       if (Array.isArray(users)) {

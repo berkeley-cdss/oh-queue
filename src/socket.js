@@ -107,6 +107,8 @@ export class Socket {
     // How many actions' answers have been applied: a poll answered after one
     // that came while it was out may be older than it (see poll).
     this.actionsAnswered = 0;
+    // Whether the last poll was sent again at once, after its answer was dropped.
+    this.repolled = false;
     this.needsPromptUpdates = needsPromptUpdates;
     this.polling = false;
     this.pollTimer = null;
@@ -135,8 +137,8 @@ export class Socket {
   // Not in the line of actions (emit), so a click never waits for a poll,
   // which may take up to the timeout. If an action is answered while a poll
   // is out, the server may have read the poll's state before that action, so
-  // its answer is dropped rather than undo what the action showed: the next
-  // poll brings it.
+  // its answer is dropped rather than undo what the action showed, and asked
+  // for again.
   poll() {
     if (this.polling) {
       return;
@@ -153,9 +155,12 @@ export class Socket {
       stale,
     ).finally(() => {
       this.polling = false;
-      // A dropped answer is asked for again at once: a page that sends an
-      // action as it opens would otherwise wait a whole poll for its state.
-      const delay = stale()
+      // A dropped answer is asked for again at once, so the page isn't a
+      // whole poll behind: but only once in a row, so actions answered during
+      // every poll can't keep it polling nonstop.
+      const repoll = stale() && !this.repolled;
+      this.repolled = repoll;
+      const delay = repoll
         ? 0
         : document.hidden && !this.needsPromptUpdates()
           ? HIDDEN_POLL_MS
@@ -208,9 +213,20 @@ export class Socket {
       .then(({ action, updates }) => {
         this.trigger("connect");
         if (stale && stale()) {
+          // Except that the server signed them out: it says so only once.
+          for (const [event, payload] of updates) {
+            if (event === "state" && payload.sign_in_expired) {
+              this.trigger(event, {
+                current_user: payload.current_user,
+                sign_in_expired: payload.sign_in_expired,
+              });
+            }
+          }
           return true;
         }
-        if (!stale) {
+        // Only an answer that changes something: one that only reads (a
+        // ticket's page loading it, the magic word) can't make a poll stale.
+        if (!stale && updates.length > 0) {
           this.actionsAnswered++;
         }
         for (const [event, payload] of updates) {
