@@ -559,7 +559,11 @@ def init_config():
     if missing:
         for key, value, public in missing:
             db.session.add(ConfigEntry(key=key, value=value, public=public, course=get_course()))
-        db.session.commit()
+        try:
+            db.session.commit()
+        except IntegrityError:
+            # Another page load of the course added them first.
+            db.session.rollback()
 
 
 # We run a React app, so serve index.html on all of a course's pages.

@@ -315,6 +315,7 @@ class ConfigEntry(db.Model):
     """Represents persistent server-side configuration entries"""
 
     __tablename__ = "config_entries"
+    __table_args__ = (db.UniqueConstraint("course", "key", name="uq_config_entries_course_key"),)
     id = db.Column(db.Integer, primary_key=True)
     key = db.Column(db.String(255), nullable=False)
     value = db.Column(db.Text(), nullable=False)

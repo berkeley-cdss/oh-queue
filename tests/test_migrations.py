@@ -122,7 +122,7 @@ def test_it_is_the_only_head(app_context):
     from alembic.script import ScriptDirectory
 
     config = app_context.extensions["migrate"].migrate.get_config()
-    assert ScriptDirectory.from_config(config).get_heads() == ["3c8e5f1a7d42"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["163e9ffd3979"]
 
 
 APPOINTMENT_KEYS = [
@@ -545,5 +545,24 @@ def test_adds_magic_word_failure(app_context):
         assert "magic_word_failure" in tables()
         indexes = {i["name"] for i in sa.inspect(db.engine).get_indexes("magic_word_failure")}
         assert indexes == {"ix_magic_word_failure_course_user_id_time", "ix_magic_word_failure_time"}
+    finally:
+        sql("DROP TABLE IF EXISTS alembic_version")
+
+
+def test_keeps_one_config_entry_per_course_and_key(app_context):
+    try:
+        stamp(revision="163e9ffd3979")
+        downgrade(revision="3c8e5f1a7d42")
+        # Two first page loads of a course at once, each adding the default.
+        for course, value in [("cs61a", "5"), ("cs61a", "5"), ("cs61a", "5"), ("data8", "5"), ("data8", "9")]:
+            sql("INSERT INTO config_entries (key, value, public, course) VALUES ('juggling_delay', :value, 1, :course)",
+                value=value, course=course)
+        upgrade(revision="163e9ffd3979")
+        assert sql("SELECT id, course, value FROM config_entries ORDER BY id") == [(1, "cs61a", "5"), (4, "data8", "5")]
+        with pytest.raises(sa.exc.IntegrityError):
+            sql("INSERT INTO config_entries (key, value, public, course) VALUES ('juggling_delay', '5', 1, 'cs61a')")
+        downgrade(revision="3c8e5f1a7d42")
+        sql("INSERT INTO config_entries (key, value, public, course) VALUES ('juggling_delay', '5', 1, 'cs61a')")
+        assert "ix_config_entries_course" in {i["name"] for i in sa.inspect(db.engine).get_indexes("config_entries")}
     finally:
         sql("DROP TABLE IF EXISTS alembic_version")
