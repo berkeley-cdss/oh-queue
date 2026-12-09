@@ -1,5 +1,5 @@
-"""Answers say when, by the database's clock, a poll began reading and an
-action's changes were saved, so the page can tell whether a poll's state is
+"""Answers say when, by the database's clock, a poll or a load began reading
+and an action's changes were saved, so the page can tell whether a poll's state is
 older than an action it already showed (src/socket.js)."""
 
 from tests.conftest import COURSE
@@ -27,8 +27,20 @@ def test_an_action_says_when_it_was_saved_after_an_earlier_poll(app, people):  #
     assert answer(people["staff"], "connect", {"url": "http://localhost/"})["read_from"] >= assigned["saved_at"]
 
 
-def test_an_answer_that_changes_nothing_says_neither(app, people):  # noqa: F811
+def test_loading_a_ticket_or_group_says_when_it_began_reading(app, people):  # noqa: F811
     ticket = ticket_of(people, "alice")
+    assigned = answer(people["staff"], "assign", [ticket])
     loaded = answer(people["staff"], "load_ticket", ticket)
     assert loaded["updates"] == []
-    assert "saved_at" not in loaded and "read_from" not in loaded
+    assert loaded["read_from"] >= assigned["saved_at"]
+    assert "saved_at" not in loaded
+    polled = answer(people["staff"], "connect", {"url": "http://localhost/"})
+    assert polled["read_from"] >= loaded["read_from"]
+    # Read even when there's no such group, which the page shows as missing.
+    assert isinstance(answer(people["staff"], "load_group", 999999)["read_from"], float)
+
+
+def test_an_answer_that_reads_and_changes_nothing_says_neither(app, people):  # noqa: F811
+    listed = answer(people["staff"], "list_users", {})
+    assert listed["updates"] == []
+    assert "saved_at" not in listed and "read_from" not in listed

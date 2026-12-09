@@ -88,6 +88,23 @@ async function post(endpoint, data) {
   });
 }
 
+// An action's updates to apply again over a poll's state (see Socket.poll):
+// its ticket and group events, and the state it changed, but not a list of
+// every ticket. The poll's list is the one to keep: one read for the action
+// left out any ticket created since, and showing it would take those off the
+// page until the next poll.
+function replayable(updates) {
+  return updates.map(([event, payload]) => {
+    if (event !== "state" || !Object.hasOwn(payload, "tickets")) {
+      return [event, payload];
+    }
+    const rest = { ...payload };
+    delete rest.tickets;
+    delete rest.ticket_counts;
+    return [event, rest];
+  });
+}
+
 // How often the page asks for the queue's state. The end to end tests set
 // window.ohQueuePollMs before the page loads (tests/e2e/conftest.py), so
 // they wait a second for each poll rather than ten.
@@ -138,8 +155,9 @@ export class Socket {
   // Not in the line of actions (emit), so a click never waits for a poll,
   // which may take up to the timeout. So an action can be answered while a
   // poll is out, and the server may have read the poll's state before saving
-  // the action: then the action's updates are applied again after the poll's,
-  // rather than the poll undo what the action showed. The server says when,
+  // the action: then the action's updates are applied again after the poll's
+  // (but not its list of tickets: see replayable), rather than the poll undo
+  // what the action showed. The server says when,
   // by the database's clock, which every server instance shares: when a
   // poll began reading (read_from), and when an action's changes were saved
   // (saved_at).
@@ -183,7 +201,9 @@ export class Socket {
   // Sends actions one at a time, in order (polls go on their own: see poll).
   // Returns a promise of whether this one succeeded, settled once it's done
   // (after its callback, if it has one), since a failed request doesn't call
-  // its callback.
+  // its callback. The callback gets the answer, and { older }: whether it was
+  // saved or read before the last poll applied, so what it says is older than
+  // what the page shows.
   emit(...args) {
     return new Promise((resolve) => {
       const processQueue = () => {
@@ -210,11 +230,14 @@ export class Socket {
     return post(`${window.basePath}/api/${event}`, params)
       .then(({ action, updates, read_from, saved_at }) => {
         this.trigger("connect");
+        // Saved, or for a load (load_ticket, load_group) read, before the
+        // last poll applied began reading, so older than what the page shows.
+        const at = saved_at ?? read_from;
         const older =
           !isPoll &&
-          saved_at != null &&
+          at != null &&
           this.lastReadFrom != null &&
-          saved_at < this.lastReadFrom;
+          at < this.lastReadFrom;
         if (!older) {
           for (const [event, payload] of updates) {
             this.trigger(event, payload);
@@ -230,10 +253,10 @@ export class Socket {
             }
           }
         } else if (this.answeredDuringPoll && updates.length > 0) {
-          this.answeredDuringPoll.push([saved_at, updates]);
+          this.answeredDuringPoll.push([saved_at, replayable(updates)]);
         }
         if (callback != null) {
-          callback(action);
+          callback(action, { older });
         }
         return true;
       })

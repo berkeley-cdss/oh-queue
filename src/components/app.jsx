@@ -187,15 +187,21 @@ export class App extends React.Component {
   loadTicket(id) {
     loadTicket(this.state, id);
     this.refresh();
-    this.socket.emit("load_ticket", id, (ticket) => {
-      receiveTicket(this.state, id, ticket);
+    this.socket.emit("load_ticket", id, (ticket, { older }) => {
+      // Read before the last poll: the poll's copy, if it sent one, is newer.
+      const stale = older && this.state.tickets.has(id);
+      receiveTicket(this.state, id, stale ? null : ticket);
       this.refresh();
     });
   }
 
   loadGroup(id) {
     if (isStaff(this.state)) {
-      this.socket.emit("load_group", id, (group) => {
+      this.socket.emit("load_group", id, (group, { older }) => {
+        // Read before the last poll: the poll's copy, if it sent one, is newer.
+        if (older && this.state.groups.some((group) => group.id === id)) {
+          return;
+        }
         receiveGroup(this.state, id, group);
         this.refresh();
       });

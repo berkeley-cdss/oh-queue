@@ -627,6 +627,15 @@ def database_clock():
     return time.time()
 
 
+def mark_read_from():
+    """For a request that reads state for the page (a poll, or loading one
+    ticket or group): the time, by database_clock, just before it reads. Under
+    READ COMMITTED, what it reads includes every change committed before then,
+    so the page can leave out what was read before what it already shows
+    (src/socket.js)."""
+    g.read_from = database_clock()
+
+
 def api(endpoint):
     def decorator(f):
         # The first: requires_ticket_access and requires_group_access add a second.
@@ -637,19 +646,18 @@ def api(endpoint):
         @functools.wraps(f)
         def handler():
             body = request.json
-            # For the page to tell whether an action was saved before a poll
-            # read the state it sent (src/socket.js): when the poll began
-            # reading, and when the action's changes were saved (endpoints
-            # commit before they return).
-            read_from = database_clock() if endpoint == "connect" else None
+            g.read_from = None
             if parameter is None or (body == {} and optional):
                 # The app sends {} for a request with nothing in it.
                 resp = f()
             else:
                 resp = f(read(body))
+            # For the page to tell what's older than what it shows
+            # (src/socket.js): when a read began (mark_read_from), or when an
+            # action's changes were saved (endpoints commit before they return).
             answer = {"action": resp, "updates": g.response_buffer}
-            if read_from is not None:
-                answer["read_from"] = read_from
+            if g.read_from is not None:
+                answer["read_from"] = g.read_from
             elif g.response_buffer:
                 answer["saved_at"] = database_clock()
             return jsonify(answer)
@@ -978,6 +986,9 @@ def connect(data=None):
     else:
         entity = None
 
+    # After the heartbeat's and close_abandoned_groups' commits, so it's when
+    # the state below began to be read.
+    mark_read_from()
     emit_state(
         [
             "tickets",
@@ -1700,6 +1711,7 @@ def unshuffle_tickets(ticket_ids):
 def load_ticket(ticket_id):
     if not ticket_id:
         return socket_error("Invalid ticket ID")
+    mark_read_from()
     ticket = Ticket.query.filter_by(course=get_course(), id=ticket_id).one_or_none()
     if ticket:
         return ticket_json(ticket)
@@ -2416,6 +2428,7 @@ def create_group(form):
 def load_group(group_id):
     if not group_id:
         return socket_error("Invalid group ID")
+    mark_read_from()
     group = Group.query.filter_by(id=group_id, course=get_course()).one_or_none()
     if group:
         return group_json(group)

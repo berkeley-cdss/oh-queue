@@ -3,9 +3,11 @@ doesn't wait for a poll that's out, and a poll the server read before the
 click was saved still shows what it brings without undoing what the click
 showed."""
 
+import time
+
 from oh_queue.models import Location, Ticket, TicketStatus, db
 from tests.browser import COURSE, STAFF, STUDENT
-from tests.e2e.test_pages import add_ticket, set_ticket_status, staff_and_student_signed_in
+from tests.e2e.test_pages import add_ticket, current_nav_link, set_ticket_status, staff_and_student_signed_in
 
 
 def slow_poll(seconds, first=False, poll_ms=None):
@@ -140,6 +142,78 @@ def test_a_click_answered_after_a_newer_poll_doesnt_undo_it(site, app):
     site.wait(lambda: site.driver.execute_script("return window.heldAnswered") == 1, timeout=held + 2)
     assert "Being helped by you" not in site.text()
     assert "Resolved" in site.text()
+    assert site.console_errors() == []
+
+
+def test_a_click_answered_during_a_poll_keeps_the_polls_tickets(site, app):
+    """An action whose answer sends every ticket (saving the online setup) is
+    answered while a poll is out: applied again after the poll, it keeps the
+    poll's tickets rather than its own list, which, read at another moment,
+    may lack one the poll has. Here its list is made empty to show that."""
+    staff_and_student_signed_in(site)
+    add_ticket(app, STUDENT.email)
+    site.log_in(STAFF)
+    site.watch_requests()
+    held, poll_seconds = 3, 10
+    site.scripts.append(site.add_script(slow_poll(held, poll_ms=poll_seconds * 1000) + """(() => {
+        const fetch = window.fetch;
+        window.fetch = async (url, ...rest) => {
+            const response = await fetch(url, ...rest);
+            if (!String(url).endsWith("/api/update_staff_online_setup")) {
+                return response;
+            }
+            const answer = await response.json();
+            for (const [event, payload] of answer.updates) {
+                if (event === "state" && payload.tickets) {
+                    payload.tickets = [];
+                }
+            }
+            return new Response(JSON.stringify(answer), { headers: response.headers });
+        };
+    })();"""))
+    site.visit(f"{COURSE}/online_setup")
+    site.settle()
+
+    site.driver.execute_script("window.slowPoll()")
+    polls = site.requests("connect")
+    site.wait(lambda: site.requests("connect") > polls, timeout=poll_seconds + 3)
+    site.button("Submit").click()
+    site.wait(lambda: site.requests("update_staff_online_setup") == 1)
+    site.wait(lambda: slow_answered(site) == 1, timeout=held + 3)
+
+    # Well before the next poll.
+    site.button("Queue").click()
+    site.wait(lambda: current_nav_link(site) == "Queue")
+    assert "Waiting (1)" in site.text()
+    assert site.console_errors() == []
+
+
+def test_a_ticket_loaded_before_a_newer_poll_doesnt_undo_it(site, app):
+    """The ticket page loads its ticket as it opens. The ticket is resolved,
+    and a poll that read that is answered before the load: the load's answer,
+    older than the page, doesn't put the ticket back on the queue."""
+    staff_and_student_signed_in(site)
+    ticket_id = add_ticket(app, STUDENT.email)
+    site.log_in(STAFF)
+    site.watch_requests()
+    # The load's answer comes midway between two polls, so the next poll
+    # doesn't put things right before it can be seen to have done harm.
+    poll_seconds, held = 6, 9
+    site.scripts.append(site.add_script(
+        f"window.ohQueuePollMs = {poll_seconds * 1000};" + HOLD_NEXT_ANSWER
+        + f"window.holdNext('load_ticket', {held * 1000});"))
+    site.visit(f"{COURSE}/tickets/{ticket_id}")
+    site.wait(lambda: "Queued" in site.text())
+    assert site.requests("load_ticket") == 1
+
+    set_ticket_status(app, ticket_id, TicketStatus.resolved)
+    site.wait(lambda: "Resolved" in site.text(), timeout=poll_seconds + 2)
+    assert site.driver.execute_script("return window.heldAnswered") == 0
+
+    site.wait(lambda: site.driver.execute_script("return window.heldAnswered") == 1, timeout=held)
+    time.sleep(0.5)
+    assert "Resolved" in site.text()
+    assert "Queued" not in site.text()
     assert site.console_errors() == []
 
 
