@@ -55,9 +55,11 @@ import {
  * NB: calling app methods inside a render() method will result in an infinite
  * loop.
  */
-// How long the page goes at most without being drawn again, for times like
-// "3 minutes ago": moment's wording changes at 45 seconds, then each minute.
-const REDRAW_MS = 3 * POLL_MS;
+// How long since the page was last drawn before a poll with nothing new draws
+// it again, for times like "3 minutes ago": moment's wording changes at 45
+// seconds, then each minute. Checked as polls come, so the page goes at most
+// this and a poll (30 seconds) without being drawn.
+const REDRAW_MS = 2 * POLL_MS;
 
 export class App extends React.Component {
   constructor(props) {
@@ -92,8 +94,9 @@ export class App extends React.Component {
       ) {
         return;
       }
-      this.lastStateSent = sent;
       this.updateState(data);
+      // Only once it's applied: one that failed partway is applied again.
+      this.lastStateSent = sent;
     });
     this.socket.on("event", (data) => this.updateTicket(data));
     this.socket.on("group_event", (data) => this.updateGroup(data));

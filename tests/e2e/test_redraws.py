@@ -25,7 +25,7 @@ COUNT_DRAWS = """(() => {
     };
 })();"""
 
-REDRAW_MS = 3 * POLL_MS  # as in src/components/app.jsx
+REDRAW_MS = 2 * POLL_MS  # as in src/components/app.jsx
 
 
 def open_counting(site, path=COURSE + "/"):
@@ -49,8 +49,8 @@ def test_polls_with_nothing_new_draw_the_page_only_now_and_then(site, app):
     time.sleep(seconds)
     polls, drawn = site.requests("connect") - polls, draws(site) - drawn
     assert polls >= seconds * 1000 // POLL_MS - 2
-    # Each poll drew the page. Now: at most once every REDRAW_MS, and at least
-    # once, for the times shown.
+    # Each poll drew the page. Now: at most once every REDRAW_MS (the first
+    # poll after it), and at least once, for the times shown.
     assert 1 <= drawn <= seconds * 1000 // REDRAW_MS + 1
     assert site.console_errors() == []
 
