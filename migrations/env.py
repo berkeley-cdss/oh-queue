@@ -106,23 +106,26 @@ def run_migrations_online():
     conf_args.setdefault("render_as_batch", True)
     conf_args.setdefault("process_revision_directives", process_revision_directives)
 
-    connection = connect()
-    context.configure(
-        connection=connection,
-        target_metadata=target_metadata,
-        **conf_args
-    )
-
-    try:
-        with migration_lock(connection):
+    # The lock first, so an instance waiting for it holds no other connection.
+    with migration_lock():
+        connection = connect()
+        try:
+            context.configure(
+                connection=connection,
+                target_metadata=target_metadata,
+                **conf_args
+            )
             with context.begin_transaction():
                 context.run_migrations()
-    finally:
-        connection.close()
+        finally:
+            connection.close()
+
+
+MIGRATION_LOCK = 724502
 
 
 @contextlib.contextmanager
-def migration_lock(connection):
+def migration_lock():
     """Several Cloud Run instances can start at once: the first takes this lock
     and migrates, and the rest wait, then find nothing to do.
 
@@ -132,17 +135,36 @@ def migration_lock(connection):
     next instance in. The others ask again every second rather than wait in
     one statement: CREATE INDEX CONCURRENTLY waits for every transaction
     already running, so one waiting for this lock would deadlock with it."""
-    if connection.dialect.name != "postgresql":
+    if get_engine().dialect.name != "postgresql":
         yield
         return
     lock = connect().execution_options(isolation_level="AUTOCOMMIT")
     try:
-        while not lock.execute(text("SELECT pg_try_advisory_lock(724502)")).scalar():
+        started = time.monotonic()
+        next_log = started
+        while not lock.execute(text(f"SELECT pg_try_advisory_lock({MIGRATION_LOCK})")).scalar():
+            # Waiting is otherwise silent, and looks like a startup that hangs.
+            if time.monotonic() >= next_log:
+                logger.info(
+                    "Waiting for another instance's migrations (advisory lock %d), %d s so far",
+                    MIGRATION_LOCK, time.monotonic() - started,
+                )
+                next_log += 60
             time.sleep(1)
+        if next_log > started:
+            logger.info("Got the migration lock after %d s", time.monotonic() - started)
         try:
             yield
         finally:
-            lock.execute(text("SELECT pg_advisory_unlock(724502)"))
+            # Closing the connection releases the lock anyway, so a failure
+            # here, as when the connection was lost, mustn't replace the
+            # migration's own error.
+            try:
+                lock.execute(text(f"SELECT pg_advisory_unlock({MIGRATION_LOCK})"))
+            except Exception:
+                logger.warning("Couldn't release the migration lock", exc_info=True)
+                # Not returned to the pool, whose reset would fail the same way.
+                lock.invalidate()
     finally:
         lock.close()
 
