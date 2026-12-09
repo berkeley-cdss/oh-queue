@@ -168,7 +168,21 @@ jobs:
             fi
           fi
 
-          gcloud artifacts docker tags add "$RELEASE_IMAGE@$digest" "$RELEASE_IMAGE:$GITHUB_REF_NAME" --quiet
+          # Tag the image with the release, unless an earlier run of this tag (a
+          # rerun or a rollback) already did. Setting a tag that exists, even to the
+          # same image, needs artifactregistry.tags.delete, which the deployer
+          # doesn't have, so it never moves a release's tag.
+          status=0
+          tagged=$(lookup "$RELEASE_IMAGE:$GITHUB_REF_NAME") || status=$?
+          if [ "$status" = 1 ]; then
+            gcloud artifacts docker tags add "$RELEASE_IMAGE@$digest" "$RELEASE_IMAGE:$GITHUB_REF_NAME" --quiet
+          elif [ "$status" = 2 ]; then
+            echo "::error::Couldn't look up $RELEASE_IMAGE:$GITHUB_REF_NAME (error above)."
+            exit 1
+          elif [ "$tagged" != "$digest" ]; then
+            echo "::error::$RELEASE_IMAGE:$GITHUB_REF_NAME is already $tagged, not this commit's image ($digest): was $GITHUB_REF_NAME moved to another commit? Release under a new tag."
+            exit 1
+          fi
           echo "image=$RELEASE_IMAGE@$digest" >> "$GITHUB_OUTPUT"
 
       - name: Deploy to Cloud Run (Production)
