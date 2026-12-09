@@ -3,8 +3,9 @@ the course's queue until someone fixes it."""
 
 import pytest
 
-from oh_queue.models import ConfigEntry
-from oh_queue.views import CONFIG_KEYS, MAX_JUGGLING_DELAY
+from oh_queue import views
+from oh_queue.models import ConfigEntry, db
+from oh_queue.views import CONFIG_DEFAULTS, CONFIG_KEYS, MAX_JUGGLING_DELAY
 from tests.conftest import COURSE, log_in
 
 
@@ -213,3 +214,44 @@ def test_a_course_missing_a_setting_gets_its_default(app, staff):
     assert setting(app, "enable_shuffle") == "false"
     assert not warning(api(staff, "update_config", {"key": "enable_shuffle", "value": "true"}))
     assert setting(app, "enable_shuffle") == "true"
+
+
+def test_a_new_course_gets_every_setting(app, staff):
+    with app.app_context():
+        keys = {entry.key for entry in ConfigEntry.query.filter_by(course="cs61a")}
+    assert keys == {key for key, _, _ in CONFIG_DEFAULTS}
+
+
+def test_a_missing_setting_is_added_back_on_the_next_page_load(app, staff):
+    with app.app_context():
+        ConfigEntry.query.filter_by(course="cs61a", key="juggling_delay").delete()
+        db.session.commit()
+    staff.get(f"{COURSE}/")
+    assert setting(app, "juggling_delay") == "5"
+
+
+def test_a_page_load_writes_no_settings_when_the_course_has_them_all(app, staff, monkeypatch):
+    # Only init_config's own writes: the sign-in session is saved on every request.
+    # That save commits the same session, so anything init_config adds or changes
+    # without committing would still be written: count adds and look at the session too.
+    calls, commits, adds, pending = [], [], [], []
+    init_config = views.init_config
+
+    def unsaved():
+        return set(db.session.new) | set(db.session.dirty) | set(db.session.deleted)
+
+    def counted():
+        calls.append(1)
+        before = unsaved()
+        with monkeypatch.context() as patch:
+            patch.setattr(db.session, "commit", lambda: commits.append(1))
+            patch.setattr(db.session, "add", lambda entry, *a, **k: adds.append(entry))
+            init_config()
+        pending.extend(unsaved() - before)
+
+    monkeypatch.setattr(views, "init_config", counted)
+    assert staff.get(f"{COURSE}/").status_code == 200
+    assert calls == [1]
+    assert commits == []
+    assert adds == []
+    assert pending == []
