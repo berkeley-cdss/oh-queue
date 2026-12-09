@@ -545,13 +545,25 @@ CONFIG_DEFAULTS = [
 def init_config():
     """Give the course any setting it doesn't have yet, with its default: a new
     course gets them all, and one copied from the old queue gets the newer ones."""
-    have = {key for (key,) in db.session.query(ConfigEntry.key).filter_by(course=get_course())}
-    missing = [(key, value, public) for key, value, public in CONFIG_DEFAULTS if key not in have]
-    # Every page load asks, so it only writes when a setting is missing.
-    if missing:
+    # Another page load of the course can add some of them first, and the
+    # rollback drops all of this one's: so look again and add what it didn't
+    # (during a deploy, a page load on the older release knows fewer settings).
+    # Losing twice isn't a race, so that error is raised.
+    for attempt in range(2):
+        have = {key for (key,) in db.session.query(ConfigEntry.key).filter_by(course=get_course())}
+        missing = [(key, value, public) for key, value, public in CONFIG_DEFAULTS if key not in have]
+        # Every page load asks, so it only writes when a setting is missing.
+        if not missing:
+            return
         for key, value, public in missing:
             db.session.add(ConfigEntry(key=key, value=value, public=public, course=get_course()))
-        db.session.commit()
+        try:
+            db.session.commit()
+            return
+        except IntegrityError:
+            db.session.rollback()
+            if attempt:
+                raise
 
 
 # We run a React app, so serve index.html on all of a course's pages.

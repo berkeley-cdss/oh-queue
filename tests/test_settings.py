@@ -2,6 +2,7 @@
 the course's queue until someone fixes it."""
 
 import pytest
+import sqlalchemy as sa
 
 from oh_queue import views
 from oh_queue.models import ConfigEntry, db
@@ -255,3 +256,40 @@ def test_a_page_load_writes_no_settings_when_the_course_has_them_all(app, staff,
     assert commits == []
     assert adds == []
     assert pending == []
+
+
+def test_a_page_load_that_loses_the_race_still_adds_the_settings_the_other_one_did_not(app, staff, monkeypatch):
+    with app.app_context():
+        ConfigEntry.query.filter_by(course="cs61a").filter(
+            ConfigEntry.key.in_(["juggling_delay", "enable_shuffle"])).delete()
+        db.session.commit()
+    commit, raced = db.session.commit, []
+
+    def other_load_first():
+        # Another page load of the course, on the older release, which knows only
+        # juggling_delay, commits it just before this one commits both.
+        if not raced and any(isinstance(entry, ConfigEntry) for entry in db.session.new):
+            raced.append(1)
+            with db.engine.begin() as other:
+                other.execute(sa.insert(ConfigEntry).values(key="juggling_delay", value="5", public=True,
+                                                            course="cs61a"))
+        commit()
+
+    monkeypatch.setattr(db.session, "commit", other_load_first)
+    assert staff.get(f"{COURSE}/").status_code == 200
+    monkeypatch.undo()
+    assert raced == [1]
+    with app.app_context():
+        for key in ["juggling_delay", "enable_shuffle"]:
+            assert ConfigEntry.query.filter_by(course="cs61a", key=key).count() == 1
+
+
+def test_a_page_load_that_cannot_add_its_settings_says_so(app, staff, monkeypatch):
+    # Losing twice isn't a race: an error from the settings themselves isn't hidden.
+    with app.app_context():
+        ConfigEntry.query.filter_by(course="cs61a", key="juggling_delay").delete()
+        db.session.commit()
+    monkeypatch.setattr(views, "CONFIG_DEFAULTS", [("juggling_delay", None, True)])
+    # Answered as the server would, whatever an earlier test left the setting at.
+    monkeypatch.setitem(app.config, "PROPAGATE_EXCEPTIONS", False)
+    assert staff.get(f"{COURSE}/").status_code == 500
