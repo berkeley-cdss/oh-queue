@@ -1,9 +1,6 @@
-import contextlib
-import time
-
 from alembic import context
 from flask import current_app
-from sqlalchemy import event, text
+from sqlalchemy import text
 from logging.config import fileConfig
 import logging
 
@@ -23,26 +20,6 @@ logger = logging.getLogger("alembic.env")
 # Run, with IAM auth through the Cloud SQL connector rather than a URL).
 def get_engine():
     return current_app.extensions["migrate"].db.engine
-
-
-def connect():
-    """A connection to migrate with, which can be switched to AUTOCOMMIT."""
-    connection = get_engine().connect()
-    event.listen(connection, "set_connection_execution_options", end_driver_transaction)
-    return connection
-
-
-def end_driver_transaction(connection, opts):
-    """pg8000, which the app uses on Cloud Run, starts a transaction on the
-    server for any query, even one SQLAlchemy runs outside a transaction, such
-    as the isolation level that alembic's autocommit_block asks for before it
-    switches to AUTOCOMMIT. Switching doesn't end that transaction, so the
-    block's statements would run in it, and CREATE or DROP INDEX CONCURRENTLY
-    refuses to. This ends it, just before the switch. Only when SQLAlchemy has
-    no transaction open, so it holds nothing but those queries' reads. With no
-    transaction on the server, the drivers' rollback does nothing."""
-    if opts.get("isolation_level") == "AUTOCOMMIT" and not connection.in_transaction():
-        connection.connection.dbapi_connection.rollback()
 
 
 # For offline mode, which only needs the URL
@@ -106,67 +83,22 @@ def run_migrations_online():
     conf_args.setdefault("render_as_batch", True)
     conf_args.setdefault("process_revision_directives", process_revision_directives)
 
-    # The lock first, so an instance waiting for it holds no other connection.
-    with migration_lock():
-        connection = connect()
-        try:
-            context.configure(
-                connection=connection,
-                target_metadata=target_metadata,
-                **conf_args
-            )
-            with context.begin_transaction():
-                context.run_migrations()
-        finally:
-            connection.close()
+    connection = get_engine().connect()
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        **conf_args
+    )
 
-
-MIGRATION_LOCK = 724502
-
-
-@contextlib.contextmanager
-def migration_lock():
-    """Several Cloud Run instances can start at once: the first takes this lock
-    and migrates, and the rest wait, then find nothing to do.
-
-    It's held by its own connection, for the whole run, rather than by the
-    migration's transaction: a migration that builds an index concurrently
-    commits that transaction partway (autocommit_block), which would let the
-    next instance in. The others ask again every second rather than wait in
-    one statement: CREATE INDEX CONCURRENTLY waits for every transaction
-    already running, so one waiting for this lock would deadlock with it."""
-    if get_engine().dialect.name != "postgresql":
-        yield
-        return
-    lock = connect().execution_options(isolation_level="AUTOCOMMIT")
     try:
-        started = time.monotonic()
-        next_log = started
-        while not lock.execute(text(f"SELECT pg_try_advisory_lock({MIGRATION_LOCK})")).scalar():
-            # Waiting is otherwise silent, and looks like a startup that hangs.
-            if time.monotonic() >= next_log:
-                logger.info(
-                    "Waiting for another instance's migrations (advisory lock %d), %d s so far",
-                    MIGRATION_LOCK, time.monotonic() - started,
-                )
-                next_log += 60
-            time.sleep(1)
-        if next_log > started:
-            logger.info("Got the migration lock after %d s", time.monotonic() - started)
-        try:
-            yield
-        finally:
-            # Closing the connection releases the lock anyway, so a failure
-            # here, as when the connection was lost, mustn't replace the
-            # migration's own error.
-            try:
-                lock.execute(text(f"SELECT pg_advisory_unlock({MIGRATION_LOCK})"))
-            except Exception:
-                logger.warning("Couldn't release the migration lock", exc_info=True)
-                # Not returned to the pool, whose reset would fail the same way.
-                lock.invalidate()
+        with context.begin_transaction():
+            if connection.dialect.name == "postgresql":
+                # Several Cloud Run instances can start at once; the first takes
+                # this lock and migrates, and the rest wait, then find nothing to do.
+                connection.execute(text("SELECT pg_advisory_xact_lock(724502)"))
+            context.run_migrations()
     finally:
-        lock.close()
+        connection.close()
 
 
 if context.is_offline_mode():
