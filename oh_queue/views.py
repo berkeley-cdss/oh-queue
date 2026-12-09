@@ -285,12 +285,7 @@ def get_online_location():
     online_location = Location.query.filter_by(
         course=get_course(), name="Online"
     ).first()
-    online_visible = (
-        ConfigEntry.query.filter_by(key="online_active", course=get_course())
-        .one()
-        .value
-        == "true"
-    )
+    online_visible = config_value("online_active") == "true"
     if online_location is None:
         online_location = Location(
             name="Online",
@@ -308,11 +303,7 @@ def get_online_location():
 
 
 def config_json():
-    config = {}
-    for config_entry in ConfigEntry.query.filter_by(course=get_course()).all():
-        if config_entry.public:
-            config[config_entry.key] = config_entry.value
-    return config
+    return {key: value for key, (value, public) in course_settings().items() if public}
 
 
 def public_group_json(group: Group):
@@ -507,22 +498,23 @@ def emit_state(attrs, entity=None):
         since = utcnow() - datetime.timedelta(seconds=30)
         online = Heartbeat.recent(get_course(), since)
         out = dict(students=online.filter(~staff_in(get_course())).count())
-        active_staff = {
-            (t.helper.email, t.helper.name)
-            for t in Ticket.query.filter(
-                Ticket.status.in_(active_statuses),
-                Ticket.helper_id.isnot(None),
-                Ticket.course == get_course(),
-            ).all()
-        }
-        active_staff |= {
-            (user.email, user.name)
-            for user in online.filter(staff_in(get_course())).all()
-        }
+        # Who's helping someone, and staff with the queue open: names only,
+        # together in one UNION query, rather than every active ticket and then
+        # each one's helper.
+        helping = (
+            db.session.query(User.email, User.name)
+            .join(Ticket, Ticket.helper_id == User.id)
+            .filter(Ticket.status.in_(active_statuses), Ticket.course == get_course())
+            .distinct()
+        )
+        online_staff = online.filter(staff_in(get_course())).with_entities(User.email, User.name)
+        active_staff = {(email, name) for email, name in helping.union(online_staff)}
         out["staff"] = len(active_staff)
         # Only staff see who's online.
         if current_user.is_authenticated and current_user.is_staff:
-            out["staff_list"] = list(active_staff)
+            # In order: a set's differs between server processes, and the page
+            # tells an unchanged poll by its answer being the same.
+            out["staff_list"] = sorted(active_staff)
         state["presence"] = out
 
     add_response("state", state)
@@ -583,6 +575,9 @@ def index(*args, **kwargs):
 @app.before_request
 def initialize_response_buffer():
     g.response_buffer = []
+    # Read again by each request (course_settings): g outlives a request when
+    # it runs in an app context that was already open, as in a test or a shell.
+    g.pop("course_settings", None)
 
 
 class RequestData(dict):
@@ -982,24 +977,12 @@ def connect(data=None):
 
 def get_magic_word(mode=None, data=None, time_offset=0):
     if mode is None:
-        mode = (
-            ConfigEntry.query.filter_by(
-                course=get_course(), key="queue_magic_word_mode"
-            )
-            .one()
-            .value
-        )
+        mode = config_value("queue_magic_word_mode")
     if mode == "none":
         return None
 
     if data is None:
-        data = (
-            ConfigEntry.query.filter_by(
-                course=get_course(), key="queue_magic_word_data"
-            )
-            .one()
-            .value
-        )
+        data = config_value("queue_magic_word_data")
     if mode == "text":
         return data
     if mode == "timed_numeric":
@@ -1021,21 +1004,13 @@ def get_magic_word(mode=None, data=None, time_offset=0):
 
 
 def magic_word_mode():
-    return (
-        ConfigEntry.query.filter_by(course=get_course(), key="queue_magic_word_mode")
-        .one()
-        .value
-    )
+    return config_value("queue_magic_word_mode")
 
 
 def check_magic_word(magic_word, mode):
     if mode == "none":
         return True
-    data = (
-        ConfigEntry.query.filter_by(course=get_course(), key="queue_magic_word_data")
-        .one()
-        .value
-    )
+    data = config_value("queue_magic_word_data")
     if mode == "timed_numeric":
         # Allow for temporal leeway from lagging clients/humans
         for offset in (0, -1, 1):
@@ -1220,21 +1195,9 @@ def create(form):
     """Stores a new ticket to the persistent database, and emits it to all
     connected clients.
     """
-    is_open = (
-        ConfigEntry.query.filter_by(course=get_course(), key="is_queue_open")
-        .one()
-        .value
-        == "true"
-    )
+    is_open = config_value("is_queue_open") == "true"
     party_on = party_enabled()
-    private_party_tickets_allowed = (
-        ConfigEntry.query.filter_by(
-            course=get_course(), key="allow_private_party_tickets"
-        )
-        .one()
-        .value
-        == "true"
-    )
+    private_party_tickets_allowed = config_value("allow_private_party_tickets") == "true"
     if not is_open or (party_on and not private_party_tickets_allowed):
         return socket_error("The queue is closed", category="warning")
     refused = magic_word_error(form.get("magic_word"))
@@ -1255,11 +1218,7 @@ def create(form):
     assignment_id = form.get("assignment_id")
     location_id = form.get("location_id")
     question = form.get("question")
-    description = form.get("description") or (
-        ConfigEntry.query.filter_by(course=get_course(), key="default_description")
-        .one()
-        .value
-    )
+    description = form.get("description") or config_value("default_description")
     # The default too, in case it was saved before descriptions had a limit.
     too_long = text_error({"description": description}, TICKET_TEXT)
     if too_long:
@@ -1486,13 +1445,7 @@ def juggle(data):
     if not tickets:
         return get_next_ticket()
     location = None
-    delay = datetime.timedelta(
-        minutes=int(
-            ConfigEntry.query.filter_by(course=get_course(), key="juggling_delay")
-            .one()
-            .value
-        )
-    )
+    delay = datetime.timedelta(minutes=int(config_value("juggling_delay")))
     for ticket in tickets:
         ticket.status = TicketStatus.juggled
         ticket.hold_time = utcnow()
@@ -1854,8 +1807,29 @@ def party_enabled():
     return config_value("party_enabled") == "true"
 
 
+def course_settings():
+    """The course's settings, key to (value, public), read once per request
+    (each request has its own g): one request can check several. Only
+    update_config changes them, and it reads them again under its lock;
+    init_config adds them, before a page load reads any."""
+    cached = g.get("course_settings")
+    if cached is None or cached[0] != get_course():
+        remember_settings(ConfigEntry.query.filter_by(course=get_course()))
+        cached = g.course_settings
+    return cached[1]
+
+
+def settings_of(entries):
+    # Values, not the rows: a commit expires rows, and each would be read again.
+    return get_course(), {entry.key: (entry.value, entry.public) for entry in entries}
+
+
+def remember_settings(entries):
+    g.course_settings = settings_of(entries)
+
+
 def config_value(key):
-    return ConfigEntry.query.filter_by(course=get_course(), key=key).one().value
+    return course_settings()[key][0]
 
 
 def unknown_setting_error(keys):
@@ -1960,8 +1934,10 @@ def update_config(body=EMPTY_BODY):
     # saving at once can't each check theirs against settings the other is
     # changing (like a magic word mode and its word). In id order, so that two
     # requests can't each hold rows the other waits for.
-    ConfigEntry.query.filter_by(course=get_course()).order_by(ConfigEntry.id) \
+    # What's read below is what was locked, not what this request read before.
+    locked = ConfigEntry.query.filter_by(course=get_course()).order_by(ConfigEntry.id) \
         .with_for_update().populate_existing().all()
+    remember_settings(locked)
     if config.get("queue_magic_word_mode") in ("none", "timed_numeric"):
         # The data is only used in text mode, and the form sends whatever it
         # holds, which may be an old word longer than the limit: checking it
@@ -1980,12 +1956,16 @@ def update_config(body=EMPTY_BODY):
     if config.get("queue_magic_word_mode") == "timed_numeric":
         # Whatever the form sent (it shows the current code) is replaced by a new seed.
         config["queue_magic_word_data"] = format(random.randrange(2**64), "x") + ":60:0:9999"
+    entries = {entry.key: entry for entry in locked}
     for key, value in config.items():
-        entry = ConfigEntry.query.filter_by(key=key, course=get_course()).one()
-        entry.value = value
+        entries[key].value = value
     if config.keys() & {"queue_magic_word_mode", "queue_magic_word_data"}:
         forget_magic_word_failures()
+    # Read before the commit, which would expire the rows, and kept once it's
+    # saved, so a failed commit leaves the request with what's in the database.
+    saved = settings_of(entries.values())
     db.session.commit()
+    g.course_settings = saved
 
     emit_state(["config", "locations"])
 
@@ -2604,10 +2584,7 @@ def update_group(data, group):
 @api("create_group_ticket")
 @requires_group_access
 def create_group_ticket(data, group):
-    is_queue_open = ConfigEntry.query.filter_by(
-        course=get_course(), key="is_queue_open"
-    ).one()
-    if is_queue_open.value != "true":
+    if config_value("is_queue_open") != "true":
         return socket_error("The queue is closed", category="warning")
     if not party_enabled():
         return socket_error("Party mode is not enabled.", category="warning")

@@ -420,8 +420,7 @@ def test_admin_saves_settings(site, app):
 
     # a setting with a Save button: the hold delay
     delay = site.driver.find_element(By.CSS_SELECTOR, "input[type=number]")
-    delay.clear()
-    delay.send_keys("12")
+    site.type_over(delay, "12")
     site.driver.find_elements(By.CSS_SELECTOR, "button[name=btn-submit]")[0].click()
     site.wait(lambda: config_value(app, "juggling_delay") == "12")
     # the button is disabled while saving, then back
@@ -461,8 +460,7 @@ def test_ticket_description_is_saved(site, app):
     site.visit(f"{COURSE}/tickets/{ticket_id}")
     box = site.wait(lambda: site.driver.find_element(By.CSS_SELECTOR, "textarea.description-box"))
     assert box.get_attribute("value") == "Old description"
-    box.clear()
-    box.send_keys("New description")
+    site.type_over(box, "New description")
     site.button("Save Description").click()
     site.wait(lambda: ticket_description(app, ticket_id) == "New description")
     assert site.console_errors() == []
@@ -550,8 +548,7 @@ def test_failed_setting_save_can_be_tried_again(site):
     site.log_in(STAFF)
     site.visit(COURSE + "/admin")
     delay = site.driver.find_element(By.CSS_SELECTOR, "input[type=number]")
-    delay.clear()
-    delay.send_keys("12")
+    site.type_over(delay, "12")
     save = site.driver.find_elements(By.CSS_SELECTOR, "button[name=btn-submit]")[0]
     save.click()
     site.wait(lambda: site.requests("update_config") == 1)
@@ -643,8 +640,7 @@ def test_description_is_asked_for_when_required(site, app):
     box = dialog.find_element(By.ID, "description-box")
     # the dialog takes the focus, so it can be used from the keyboard
     site.wait(lambda: site.driver.execute_script("return arguments[0].contains(document.activeElement)", dialog))
-    box.clear()
-    box.send_keys("My tests time out")
+    site.type_over(box, "My tests time out")
     dialog.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
     site.wait(lambda: "/tickets/" in site.driver.current_url)
     with app.app_context():
