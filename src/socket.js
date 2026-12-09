@@ -94,14 +94,14 @@ async function post(endpoint, data) {
 // left out any ticket created since, and showing it would take those off the
 // page until the next poll.
 function replayable(updates) {
-  return updates.map(([event, payload]) => {
+  return updates.flatMap(([event, payload]) => {
     if (event !== "state" || !Object.hasOwn(payload, "tickets")) {
-      return [event, payload];
+      return [[event, payload]];
     }
     const rest = { ...payload };
     delete rest.tickets;
     delete rest.ticket_counts;
-    return [event, rest];
+    return Object.keys(rest).length > 0 ? [[event, rest]] : [];
   });
 }
 

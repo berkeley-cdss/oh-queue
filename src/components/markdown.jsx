@@ -1,3 +1,4 @@
+import React from "react";
 import { characterEntitiesLegacy } from "character-entities-legacy";
 import { decodeNamedCharacterReference } from "decode-named-character-reference";
 import ReactMarkdown from "react-markdown";
@@ -57,12 +58,11 @@ function remarkUnterminatedReferences() {
   return (tree) => decodeIn(tree, tree);
 }
 
+const PLUGINS = [remarkGfm, remarkUnterminatedReferences];
+
 // Markdown that course staff write in the settings, GitHub-flavored as it was
-// with react-markdown 4.
-export function Markdown({ children }) {
-  return (
-    <ReactMarkdown remarkPlugins={[remarkGfm, remarkUnterminatedReferences]}>
-      {children}
-    </ReactMarkdown>
-  );
-}
+// with react-markdown 4. Parsed again only when the text changes, not each
+// time the page is drawn.
+export const Markdown = React.memo(function Markdown({ children }) {
+  return <ReactMarkdown remarkPlugins={PLUGINS}>{children}</ReactMarkdown>;
+});
