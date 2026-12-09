@@ -186,7 +186,7 @@ jobs:
           # - max 10: each instance holds up to 9 database connections (config.py's
           #   pool: one per thread, plus one), so 90 at most, within
           #   production-cdss-web-apps-1's max_connections (200, shared with
-          #   sections, which also takes up to 90, and seating). While a deploy shifts
+          #   sections, which takes up to 80, and seating). While a deploy shifts
           #   traffic, the old revision's instances overlap the new one's, so avoid
           #   deploying during office hours.
           # Removing a flag here doesn't reset it: set the new value (say

@@ -63,7 +63,7 @@ The workflow's `flags` set production's scaling. Change them there, not in the C
 
 - **Min instances 1:** one instance stays warm, so nobody waits for a cold start.
 - **Concurrency 8:** the image runs one gunicorn worker with 8 threads, so an instance handles 8 requests at a time. More would queue inside the instance instead of making Cloud Run start another one.
-- **Max instances 10:** each instance holds up to 9 database connections, so the queue uses at most 90: one per thread for its request, plus one for a request that briefly opens a second (the schema check, session cleanup). `config.py` caps the pool at that (`pool_size` is `GUNICORN_THREADS`, `max_overflow` 1), so more threads or `WEB_CONCURRENCY` workers raise it. `production-cdss-web-apps-1` allows 200 (`max_connections`), shared with sections (up to 90) and seating. While a deploy shifts traffic, the old revision's instances keep their connections, so a deploy during a rush can briefly need twice as many. Avoid releasing during office hours.
+- **Max instances 10:** each instance holds up to 9 database connections, so the queue uses at most 90: one per thread for its request, plus one for a request that briefly opens a second (the schema check, session cleanup). `config.py` caps the pool at that (`pool_size` is `GUNICORN_THREADS`, `max_overflow` 1), so more threads or `WEB_CONCURRENCY` workers raise it. `production-cdss-web-apps-1` allows 200 (`max_connections`), shared with sections (up to 80) and seating. While a deploy shifts traffic, the old revision's instances keep their connections, so a deploy during a rush can briefly need twice as many. Avoid releasing during office hours.
 
 ## Running tests
 
