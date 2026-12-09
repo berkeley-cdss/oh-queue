@@ -554,10 +554,12 @@ def init_config():
     """Give the course any setting it doesn't have yet, with its default: a new
     course gets them all, and one copied from the old queue gets the newer ones."""
     have = {key for (key,) in db.session.query(ConfigEntry.key).filter_by(course=get_course())}
-    for key, value, public in CONFIG_DEFAULTS:
-        if key not in have:
+    missing = [(key, value, public) for key, value, public in CONFIG_DEFAULTS if key not in have]
+    # Every page load asks, so it only writes when a setting is missing.
+    if missing:
+        for key, value, public in missing:
             db.session.add(ConfigEntry(key=key, value=value, public=public, course=get_course()))
-    db.session.commit()
+        db.session.commit()
 
 
 # We run a React app, so serve index.html on all of a course's pages.

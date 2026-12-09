@@ -3,8 +3,9 @@ the course's queue until someone fixes it."""
 
 import pytest
 
-from oh_queue.models import ConfigEntry
-from oh_queue.views import CONFIG_KEYS, MAX_JUGGLING_DELAY
+from oh_queue import views
+from oh_queue.models import ConfigEntry, db
+from oh_queue.views import CONFIG_DEFAULTS, CONFIG_KEYS, MAX_JUGGLING_DELAY
 from tests.conftest import COURSE, log_in
 
 
@@ -213,3 +214,35 @@ def test_a_course_missing_a_setting_gets_its_default(app, staff):
     assert setting(app, "enable_shuffle") == "false"
     assert not warning(api(staff, "update_config", {"key": "enable_shuffle", "value": "true"}))
     assert setting(app, "enable_shuffle") == "true"
+
+
+def test_a_new_course_gets_every_setting(app, staff):
+    with app.app_context():
+        keys = {entry.key for entry in ConfigEntry.query.filter_by(course="cs61a")}
+    assert keys == {key for key, _, _ in CONFIG_DEFAULTS}
+
+
+def test_a_missing_setting_is_added_back_on_the_next_page_load(app, staff):
+    with app.app_context():
+        ConfigEntry.query.filter_by(course="cs61a", key="juggling_delay").delete()
+        db.session.commit()
+    staff.get(f"{COURSE}/")
+    assert setting(app, "juggling_delay") == "5"
+
+
+def test_a_page_load_writes_no_settings_when_the_course_has_them_all(app, staff, monkeypatch):
+    # Only init_config's own commits: the sign-in session is saved on every request.
+    commits = []
+    init_config = views.init_config
+
+    def counted():
+        commit = db.session.commit
+        db.session.commit = lambda: commits.append(1)
+        try:
+            init_config()
+        finally:
+            db.session.commit = commit
+
+    monkeypatch.setattr(views, "init_config", counted)
+    assert staff.get(f"{COURSE}/").status_code == 200
+    assert commits == []
