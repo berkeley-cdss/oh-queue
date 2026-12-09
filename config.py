@@ -89,6 +89,14 @@ else:
     SQLALCHEMY_DATABASE_URI = required(
         "DATABASE_URL", dev_default="sqlite:///" + os.path.join(basedir, "app.db")
     )
+if not SQLALCHEMY_DATABASE_URI.startswith("sqlite"):
+    # A hard cap on each gunicorn worker's connections, which README.md's
+    # "Production scaling" budget counts on (SQLAlchemy's default allows 15).
+    # Each of the worker's threads (Dockerfile) holds one for its request's
+    # session, and the overflow one covers a request that briefly opens a
+    # second (schema_check, session_cleanup). With none, threads that all
+    # wanted a second would wait for each other until pool_timeout.
+    SQLALCHEMY_ENGINE_OPTIONS.update(pool_size=int(os.getenv("GUNICORN_THREADS") or 8), max_overflow=1)
 SQLALCHEMY_TRACK_MODIFICATIONS = False
 
 # As in seating and sections, development uses the fake Canvas

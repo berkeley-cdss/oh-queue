@@ -112,3 +112,24 @@ def test_cloud_sql_requires(missing):
     code, error = load_config(env)
     assert code != 0
     assert f"Set {missing}." in error
+
+
+def pool_options(env):
+    """config.py's pool size and overflow, as "size overflow"."""
+    script = ("import config; o = config.SQLALCHEMY_ENGINE_OPTIONS; "
+              "print(o.get('pool_size'), o.get('max_overflow'))")
+    result = subprocess.run([sys.executable, "-c", script], cwd=REPO_ROOT,
+                            env={"PATH": os.environ["PATH"], **env}, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip()
+
+
+def test_production_caps_each_workers_connections_at_its_threads_plus_one():
+    assert pool_options(PRODUCTION) == "8 1"
+    assert pool_options({**PRODUCTION, "GUNICORN_THREADS": "4"}) == "4 1"
+    cloud_sql = {**PRODUCTION, "CLOUD_SQL_INSTANCE": "p:r:i", "DB_USER": "u", "DB_NAME": "oh"}
+    assert pool_options(cloud_sql) == "8 1"
+
+
+def test_sqlite_keeps_its_own_pool():
+    assert pool_options({"ENV": "dev"}) == "None None"
