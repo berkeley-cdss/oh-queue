@@ -11,8 +11,21 @@ import { Tab, Tabs } from "./tabs";
 export function ActivityLogLayout({ state }) {
   const [activeTab, setActiveTab] = React.useState(0);
 
-  const [userList, setUserList] = React.useState([]);
-  const [isLoading, setIsLoading] = React.useState(false);
+  // null until the server answers. Asked for once, and again whenever the
+  // connection comes back, since a failed request leaves the page offline
+  // and calls no callback (as on the user page).
+  const [userList, setUserList] = React.useState(null);
+  const online = !state.offline;
+  const answered = userList !== null;
+  const users = userList ?? [];
+  React.useEffect(() => {
+    if (online && !answered) {
+      app.makeRequest("list_users", (list) => {
+        // A refusal, as after a staff role was taken away, lists nobody.
+        setUserList(Array.isArray(list) ? list : []);
+      });
+    }
+  }, [online, answered]);
 
   const [searchText, setSearchText] = React.useState("");
 
@@ -20,14 +33,7 @@ export function ActivityLogLayout({ state }) {
     return <Navigate to={`/user/${state.currentUser.id}`} replace />;
   }
 
-  if (app && !isLoading && userList.length === 0) {
-    setIsLoading(true);
-    app.makeRequest("list_users", (users) => {
-      setUserList(users);
-    });
-  }
-
-  const foundUsers = userList.filter(({ name, email }) =>
+  const foundUsers = users.filter(({ name, email }) =>
     (name + email).toLowerCase().includes(searchText.toLowerCase()),
   );
 
@@ -86,13 +92,13 @@ export function ActivityLogLayout({ state }) {
               <Tab label="Staff">
                 <UserList
                   key="staff"
-                  users={userList.filter(({ isStaff }) => isStaff)}
+                  users={users.filter(({ isStaff }) => isStaff)}
                 />
               </Tab>
               <Tab label="Students">
                 <UserList
                   key="students"
-                  users={userList.filter(({ isStaff }) => !isStaff)}
+                  users={users.filter(({ isStaff }) => !isStaff)}
                 />
               </Tab>
             </Tabs>

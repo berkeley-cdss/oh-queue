@@ -125,6 +125,19 @@ def test_user_page_asks_again_after_a_failed_request(site, app):
     assert site.requests("get_user") == 2
 
 
+def test_activity_log_asks_again_after_a_failed_request(site):
+    """The first request for the list of users fails, as if the network were
+    down, and the page asks again once it's back online, so the search finds
+    people without the page being opened again."""
+    site.log_in(STAFF)
+    site.watch_requests(fail={"list_users": 1})
+    site.visit(COURSE + "/activity_log")
+    # The page's next poll (every second here) brings it back online. The
+    # list shows staff first, with their email (the navbar has only names).
+    site.wait(lambda: STAFF.email in site.text(), timeout=POLL_WAIT)
+    assert site.requests("list_users") == 2
+
+
 def test_group_page(site, app):
     group_id = add_group(app)
     site.log_in(STAFF)
