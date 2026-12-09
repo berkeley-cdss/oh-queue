@@ -507,9 +507,9 @@ def emit_state(attrs, entity=None):
         since = utcnow() - datetime.timedelta(seconds=30)
         online = Heartbeat.recent(get_course(), since)
         out = dict(students=online.filter(~staff_in(get_course())).count())
-        # Who's helping someone, and staff with the queue open: names only, in
-        # one query each, rather than every active ticket and then each one's
-        # helper.
+        # Who's helping someone, and staff with the queue open: names only,
+        # together in one UNION query, rather than every active ticket and then
+        # each one's helper.
         helping = (
             db.session.query(User.email, User.name)
             .join(Ticket, Ticket.helper_id == User.id)
