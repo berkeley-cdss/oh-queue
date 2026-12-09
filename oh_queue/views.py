@@ -507,18 +507,17 @@ def emit_state(attrs, entity=None):
         since = utcnow() - datetime.timedelta(seconds=30)
         online = Heartbeat.recent(get_course(), since)
         out = dict(students=online.filter(~staff_in(get_course())).count())
-        active_staff = {
-            (t.helper.email, t.helper.name)
-            for t in Ticket.query.filter(
-                Ticket.status.in_(active_statuses),
-                Ticket.helper_id.isnot(None),
-                Ticket.course == get_course(),
-            ).all()
-        }
-        active_staff |= {
-            (user.email, user.name)
-            for user in online.filter(staff_in(get_course())).all()
-        }
+        # Who's helping someone, and staff with the queue open: names only,
+        # together in one UNION query, rather than every active ticket and then
+        # each one's helper.
+        helping = (
+            db.session.query(User.email, User.name)
+            .join(Ticket, Ticket.helper_id == User.id)
+            .filter(Ticket.status.in_(active_statuses), Ticket.course == get_course())
+            .distinct()
+        )
+        online_staff = online.filter(staff_in(get_course())).with_entities(User.email, User.name)
+        active_staff = {(email, name) for email, name in helping.union(online_staff)}
         out["staff"] = len(active_staff)
         # Only staff see who's online.
         if current_user.is_authenticated and current_user.is_staff:
