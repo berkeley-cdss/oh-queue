@@ -554,9 +554,9 @@ def test_indexes_ticket_events_by_ticket(app_context):
         stamp(revision="6a1d9e3b5c27")
         downgrade(revision="3c8e5f1a7d42")
         indexes = {i["name"] for i in sa.inspect(db.engine).get_indexes("ticket_event")}
-        assert "ix_ticket_event_ticket_id_event_type" not in indexes
+        assert "ix_ticket_event_ticket_id_event_type_id" not in indexes
         upgrade(revision="6a1d9e3b5c27")
         indexes = {i["name"]: i["column_names"] for i in sa.inspect(db.engine).get_indexes("ticket_event")}
-        assert indexes["ix_ticket_event_ticket_id_event_type"] == ["ticket_id", "event_type"]
+        assert indexes["ix_ticket_event_ticket_id_event_type_id"] == ["ticket_id", "event_type", "id"]
     finally:
         sql("DROP TABLE IF EXISTS alembic_version")

@@ -2,6 +2,10 @@
 the table gets a row for every action, so that lookup scanned more of it
 over time
 
+The index ends with id, since the lookup takes each ticket's last resolve
+event by ID: it reads only the index. On Postgres it's built concurrently,
+so ticket actions, which each add a row, don't wait for the build.
+
 Revision ID: 6a1d9e3b5c27
 Revises: 3c8e5f1a7d42
 Create Date: 2026-12-08 00:00:00.000000
@@ -15,14 +19,21 @@ down_revision = "3c8e5f1a7d42"
 branch_labels = None
 depends_on = None
 
+NAME = "ix_ticket_event_ticket_id_event_type_id"
+
 
 def upgrade():
-    op.create_index(
-        "ix_ticket_event_ticket_id_event_type",
-        "ticket_event",
-        ["ticket_id", "event_type"],
-    )
+    # CREATE INDEX CONCURRENTLY can't run in a transaction. If it fails, it
+    # leaves an invalid index behind: drop it before running this again.
+    with op.get_context().autocommit_block():
+        op.create_index(
+            NAME,
+            "ticket_event",
+            ["ticket_id", "event_type", "id"],
+            postgresql_concurrently=True,
+        )
 
 
 def downgrade():
-    op.drop_index("ix_ticket_event_ticket_id_event_type", table_name="ticket_event")
+    with op.get_context().autocommit_block():
+        op.drop_index(NAME, table_name="ticket_event", postgresql_concurrently=True)
