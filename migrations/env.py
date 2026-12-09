@@ -3,7 +3,7 @@ import time
 
 from alembic import context
 from flask import current_app
-from sqlalchemy import text
+from sqlalchemy import event, text
 from logging.config import fileConfig
 import logging
 
@@ -23,6 +23,26 @@ logger = logging.getLogger("alembic.env")
 # Run, with IAM auth through the Cloud SQL connector rather than a URL).
 def get_engine():
     return current_app.extensions["migrate"].db.engine
+
+
+def connect():
+    """A connection to migrate with, which can be switched to AUTOCOMMIT."""
+    connection = get_engine().connect()
+    event.listen(connection, "set_connection_execution_options", end_driver_transaction)
+    return connection
+
+
+def end_driver_transaction(connection, opts):
+    """pg8000, which the app uses on Cloud Run, starts a transaction on the
+    server for any query, even one SQLAlchemy runs outside a transaction, such
+    as the isolation level that alembic's autocommit_block asks for before it
+    switches to AUTOCOMMIT. Switching doesn't end that transaction, so the
+    block's statements would run in it, and CREATE or DROP INDEX CONCURRENTLY
+    refuses to. This ends it, just before the switch. Only when SQLAlchemy has
+    no transaction open, so it holds nothing but those queries' reads. With no
+    transaction on the server, the drivers' rollback does nothing."""
+    if opts.get("isolation_level") == "AUTOCOMMIT" and not connection.in_transaction():
+        connection.connection.dbapi_connection.rollback()
 
 
 # For offline mode, which only needs the URL
@@ -86,7 +106,7 @@ def run_migrations_online():
     conf_args.setdefault("render_as_batch", True)
     conf_args.setdefault("process_revision_directives", process_revision_directives)
 
-    connection = get_engine().connect()
+    connection = connect()
     context.configure(
         connection=connection,
         target_metadata=target_metadata,
@@ -115,7 +135,7 @@ def migration_lock(connection):
     if connection.dialect.name != "postgresql":
         yield
         return
-    lock = get_engine().connect().execution_options(isolation_level="AUTOCOMMIT")
+    lock = connect().execution_options(isolation_level="AUTOCOMMIT")
     try:
         while not lock.execute(text("SELECT pg_try_advisory_lock(724502)")).scalar():
             time.sleep(1)
