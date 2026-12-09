@@ -40,6 +40,10 @@ def site(app, live):
     live.driver.delete_all_cookies()
     live.console_errors()
     yield live
+    # Leave the test's page before the database starts over: it would keep
+    # polling, and a poll answered from the empty database fails, which the
+    # next test would find in the console.
+    live.driver.get("about:blank")
     live.remove_scripts()
 
 
