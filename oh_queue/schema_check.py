@@ -80,12 +80,17 @@ def check_schema_before_requests(app: flask.Flask, migrations_dir: str):
                 cached["expires_at"] = now + CACHE_SECONDS
             except Exception:
                 # Can't tell: let requests run and report their own errors, and
-                # try again shortly rather than on every request. The failed
-                # query may have aborted the request's transaction, so end it.
+                # try again shortly rather than on every request.
                 current_app.logger.exception("Couldn't compare the database schema with the migrations")
-                db.session.rollback()
                 cached["problem"] = None
                 cached["expires_at"] = now + FAILURE_SECONDS
+                # The failed query may have aborted the request's transaction
+                # (as Postgres does), so end it. On a lost connection the
+                # rollback can fail too: the request then reports its own error.
+                try:
+                    db.session.rollback()
+                except Exception:
+                    current_app.logger.exception("Couldn't roll back after the schema check failed")
         return cached["problem"]
 
     # A URL value preprocessor on the app, not a before_request hook: Flask runs

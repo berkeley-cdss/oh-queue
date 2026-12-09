@@ -142,12 +142,28 @@ def test_failed_check_is_retried_after_a_while(checked_app, monkeypatch):
         assert check.call_count == 2
 
 
-def test_check_that_fails_partway_leaves_the_request_working(checked_app):
-    # The check queries on the request's own connection, so a failure there
-    # must not leave the request's transaction unusable for the view.
+LOST = sa.exc.OperationalError("SELECT", {}, Exception("connection lost"))
+
+
+def test_check_that_fails_partway_ends_the_requests_transaction(checked_app):
+    # The check queries on the request's own connection, and on Postgres a
+    # failed query aborts the transaction: the view's queries would all fail
+    # until it's rolled back. (SQLite doesn't abort it, so watch the rollback.)
     stamp(checked_app, HEAD)
     client = checked_app.test_client()
-    lost = sa.exc.OperationalError("SELECT", {}, Exception("connection lost"))
-    with patch.object(schema_check.MigrationContext, "get_current_heads", side_effect=lost):
+    with (patch.object(schema_check.MigrationContext, "get_current_heads", side_effect=LOST),
+          patch.object(db.session, "rollback", wraps=db.session.rollback) as rollback):
         assert client.get("/").status_code == 200
+    rollback.assert_called()
     assert checked_app.extensions["schema_check"]["problem"] is None
+
+
+def test_failed_rollback_still_waits_before_checking_again(checked_app):
+    stamp(checked_app, HEAD)
+    client = checked_app.test_client()
+    with (patch.object(schema_check.MigrationContext, "get_current_heads", side_effect=LOST) as check,
+          patch.object(db.session, "rollback", side_effect=LOST)):
+        assert client.get("/health").status_code == 200
+        assert client.get("/health").status_code == 200
+    assert check.call_count == 1
+    assert checked_app.extensions["schema_check"]["expires_at"] is not None
