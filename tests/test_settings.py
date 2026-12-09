@@ -232,17 +232,16 @@ def test_a_missing_setting_is_added_back_on_the_next_page_load(app, staff):
 
 def test_a_page_load_writes_no_settings_when_the_course_has_them_all(app, staff, monkeypatch):
     # Only init_config's own commits: the sign-in session is saved on every request.
-    commits = []
+    calls, commits = [], []
     init_config = views.init_config
 
     def counted():
-        commit = db.session.commit
-        db.session.commit = lambda: commits.append(1)
-        try:
+        calls.append(1)
+        with monkeypatch.context() as patch:
+            patch.setattr(db.session, "commit", lambda: commits.append(1))
             init_config()
-        finally:
-            db.session.commit = commit
 
     monkeypatch.setattr(views, "init_config", counted)
     assert staff.get(f"{COURSE}/").status_code == 200
+    assert calls == [1]
     assert commits == []
