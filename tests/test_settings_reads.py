@@ -47,3 +47,15 @@ def test_a_closed_queue_still_refuses_tickets(app, people):  # noqa: F811
     api(people["staff"], "update_config", {"key": "is_queue_open", "value": "false"})
     refused = api(people["alice"], "create", {**people["ids"], "question": "1", "description": ""})
     assert "The queue is closed" in str(refused)
+
+
+def test_each_request_reads_the_settings_again_in_a_shared_app_context(app, people):  # noqa: F811
+    # A request in an app context that's already open, as in a test or a
+    # shell, shares its g: the settings aren't kept from one request to the next.
+    from oh_queue.models import ConfigEntry, db
+
+    with app.app_context():
+        assert connect(people["staff"])["config"]["welcome"] != "Changed"
+        ConfigEntry.query.filter_by(course="cs61a", key="welcome").one().value = "Changed"
+        db.session.commit()
+        assert connect(people["staff"])["config"]["welcome"] == "Changed"

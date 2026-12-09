@@ -568,6 +568,9 @@ def index(*args, **kwargs):
 @app.before_request
 def initialize_response_buffer():
     g.response_buffer = []
+    # Read again by each request (course_settings): g outlives a request when
+    # it runs in an app context that was already open, as in a test or a shell.
+    g.pop("course_settings", None)
 
 
 class RequestData(dict):
