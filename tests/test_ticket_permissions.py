@@ -491,6 +491,54 @@ def test_help_all_commits_once_and_sends_each_ticket_with_its_helper(app, people
     assert all(status_of(app, ticket) == TicketStatus.assigned for ticket in tickets)
 
 
+@pytest.mark.parametrize("action", ["assign", "resolve"])
+def test_bulk_actions_read_as_much_for_many_tickets_as_for_one(app, people, action):
+    """The tickets stay locked until the action commits, so it reloads and
+    sends them all in one pass rather than reading again for each. Only the
+    reads while they're locked: what's next after resolving depends on the queue."""
+    from sqlalchemy import event
+
+    alone = ticket_of(people, "bob")
+    tickets = [ticket_of(people, student) for student in ("alice", "carol", "dave")]
+    if action == "resolve":
+        api(people["staff"], "assign", [alone, *tickets])
+    reads = []
+    committed = []
+
+    def record(conn, cursor, statement, *args):
+        if not committed and statement.lstrip().upper().startswith("SELECT"):
+            reads.append(statement)
+
+    def commit(conn):
+        committed.append(conn)
+
+    def run(ticket_ids):
+        reads.clear()
+        committed.clear()
+        body = {"ticket_ids": ticket_ids} if action == "resolve" else ticket_ids
+        result = people["staff"].post(f"{COURSE}/api/{action}", json=body).get_json()
+        return result, len(reads)
+
+    with app.app_context():
+        engine = db.engine
+    event.listen(engine, "before_cursor_execute", record)
+    event.listen(engine, "commit", commit)
+    try:
+        _, for_one = run([alone])
+        if action == "assign":
+            api(people["staff"], "resolve", {"ticket_ids": [alone]})
+        result, for_three = run(tickets)
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+        event.remove(engine, "commit", commit)
+    assert for_three == for_one
+    sent = [payload["ticket"] for kind, payload in result["updates"] if kind == "event"]
+    assert [ticket["id"] for ticket in sent] == tickets
+    assert all(ticket["helper"]["name"] == "TA Person" for ticket in sent)
+    if action == "resolve":
+        assert all(ticket["resolver"]["name"] == "TA Person" for ticket in sent)
+
+
 def test_help_all_wont_reopen_a_closed_ticket(app, people):
     """A page that hasn't caught up may still list a ticket the student deleted."""
     open_ticket, closed = ticket_of(people, "alice"), ticket_of(people, "dave")
@@ -531,6 +579,31 @@ def test_continue_helping_a_ticket_you_put_on_hold(app, people):
         helped = db.session.get(Ticket, ticket)
         assert helped.status == TicketStatus.assigned
         assert helped.helper.name == "TA Person"
+
+
+def test_a_second_juggle_click_changes_nothing_and_reads_no_settings(app, people):
+    """A double click finds the ticket already on hold: it's left as it is,
+    without looking up how long holds last."""
+    from oh_queue.models import ConfigEntry, TicketEvent
+
+    def history(held):
+        events = TicketEvent.query.filter_by(ticket_id=held.id).count()
+        return held.status, held.hold_time, held.rerequest_threshold, events
+
+    ticket = ticket_of(people, "alice")
+    api(people["staff"], "assign", [ticket])
+    api(people["staff"], "juggle", {"ticket_ids": [ticket]})
+    with app.app_context():
+        held = db.session.get(Ticket, ticket)
+        before = history(held)
+        ConfigEntry.query.filter_by(key="juggling_delay").delete()
+        db.session.commit()
+
+    response = people["staff"].post(f"{COURSE}/api/juggle", json={"ticket_ids": [ticket]})
+
+    assert response.status_code == 200
+    with app.app_context():
+        assert history(db.session.get(Ticket, ticket)) == before
 
 
 def test_revive_still_puts_a_closed_ticket_back_on_the_queue(app, people):
