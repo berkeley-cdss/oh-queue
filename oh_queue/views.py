@@ -1798,9 +1798,10 @@ def party_enabled():
 
 
 def course_settings():
-    """The course's settings, key to (value, public), read once per request:
-    one request can check several. Only update_config changes them, and it
-    reads them again under its lock."""
+    """The course's settings, key to (value, public), read once per request
+    (each request has its own g): one request can check several. Only
+    update_config changes them, and it reads them again under its lock;
+    init_config adds them, before a page load reads any."""
     cached = g.get("course_settings")
     if cached is None or cached[0] != get_course():
         remember_settings(ConfigEntry.query.filter_by(course=get_course()))
@@ -1808,9 +1809,13 @@ def course_settings():
     return cached[1]
 
 
-def remember_settings(entries):
+def settings_of(entries):
     # Values, not the rows: a commit expires rows, and each would be read again.
-    g.course_settings = (get_course(), {entry.key: (entry.value, entry.public) for entry in entries})
+    return get_course(), {entry.key: (entry.value, entry.public) for entry in entries}
+
+
+def remember_settings(entries):
+    g.course_settings = settings_of(entries)
 
 
 def config_value(key):
@@ -1946,9 +1951,11 @@ def update_config(body=EMPTY_BODY):
         entries[key].value = value
     if config.keys() & {"queue_magic_word_mode", "queue_magic_word_data"}:
         forget_magic_word_failures()
-    # Before the commit, which would expire the rows.
-    remember_settings(entries.values())
+    # Read before the commit, which would expire the rows, and kept once it's
+    # saved, so a failed commit leaves the request with what's in the database.
+    saved = settings_of(entries.values())
     db.session.commit()
+    g.course_settings = saved
 
     emit_state(["config", "locations"])
 
