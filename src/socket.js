@@ -88,23 +88,6 @@ async function post(endpoint, data) {
   });
 }
 
-// An action's updates to apply again over a poll's state (see Socket.poll):
-// its ticket and group events, and the state it changed, but not a list of
-// every ticket. The poll's list is the one to keep: one read for the action
-// left out any ticket created since, and showing it would take those off the
-// page until the next poll.
-function replayable(updates) {
-  return updates.flatMap(([event, payload]) => {
-    if (event !== "state" || !Object.hasOwn(payload, "tickets")) {
-      return [[event, payload]];
-    }
-    const rest = { ...payload };
-    delete rest.tickets;
-    delete rest.ticket_counts;
-    return Object.keys(rest).length > 0 ? [[event, rest]] : [];
-  });
-}
-
 // How often the page asks for the queue's state. The end to end tests set
 // window.ohQueuePollMs before the page loads (tests/e2e/conftest.py), so
 // they wait a second for each poll rather than ten.
@@ -115,18 +98,24 @@ export const POLL_MS = window.ohQueuePollMs || 10000;
 // the tests' polls.
 export const HIDDEN_POLL_MS = 6 * POLL_MS;
 
+// How many polls in a row may be dropped for an action answered while each
+// was out (see Socket.poll): then one is applied anyway, so someone who
+// keeps clicking still gets what the polls bring.
+const MAX_POLLS_DROPPED = 3;
+
 export class Socket {
   // needsPromptUpdates: whether the page must keep polling every POLL_MS
   // while hidden, because an update could notify its person.
   constructor({ needsPromptUpdates = () => true } = {}) {
     this.handlers = new Map();
     this.jobs = [];
-    // While a poll is out, the actions answered meanwhile that changed
-    // something: [when they were saved, their updates] (see poll).
-    this.answeredDuringPoll = null;
-    // When the last poll applied began reading: an action's answer that comes
-    // after it, but was saved before, is older than what the page shows.
-    this.lastReadFrom = null;
+    // The poll out now may have read the state before an action it hasn't
+    // seen was saved: its answer is dropped and it's sent again (see poll).
+    this.pollStale = false;
+    this.pollsDropped = 0;
+    // How many polls' answers have been applied: a request answered after
+    // one was applied since it was sent may be older than what the page shows.
+    this.pollsApplied = 0;
     this.needsPromptUpdates = needsPromptUpdates;
     this.polling = false;
     this.pollTimer = null;
@@ -153,30 +142,33 @@ export class Socket {
   // comes, so a slow answer never has the next poll waiting behind it.
   //
   // Not in the line of actions (emit), so a click never waits for a poll,
-  // which may take up to the timeout. So an action can be answered while a
-  // poll is out, and the server may have read the poll's state before saving
-  // the action: then the action's updates are applied again after the poll's
-  // (but not its list of tickets: see replayable), rather than the poll undo
-  // what the action showed. The server says when,
-  // by the database's clock, which every server instance shares: when a
-  // poll began reading (read_from), and when an action's changes were saved
-  // (saved_at).
+  // which may take up to the timeout. So the two can pass each other, and
+  // what's shown last must not be older than what was shown before it:
+  // - An action that changed something answered while a poll is out: the
+  //   poll may have read the state before the action was saved, so its
+  //   answer is dropped and it's sent again at once.
+  // - An action answered after a poll was applied: the poll may have read
+  //   the state after the action was saved, and since, so the action's
+  //   updates are left out (its callback still runs) and a poll sent at once.
   poll() {
     if (this.polling) {
       return;
     }
     clearTimeout(this.pollTimer);
     this.polling = true;
+    this.pollStale = false;
     this.lastPollAt = Date.now();
-    this.answeredDuringPoll = [];
     this.actuallyEmit(
       "connect",
       { url: window.location.href },
       null,
       true,
-    ).finally(() => {
+    ).then((applied) => {
       this.polling = false;
-      this.answeredDuringPoll = null;
+      if (applied === "dropped") {
+        this.poll();
+        return;
+      }
       const delay =
         document.hidden && !this.needsPromptUpdates()
           ? HIDDEN_POLL_MS
@@ -201,9 +193,9 @@ export class Socket {
   // Sends actions one at a time, in order (polls go on their own: see poll).
   // Returns a promise of whether this one succeeded, settled once it's done
   // (after its callback, if it has one), since a failed request doesn't call
-  // its callback. The callback gets the answer, and { older }: whether it was
-  // saved or read before the last poll applied, so what it says is older than
-  // what the page shows.
+  // its callback. The callback gets the answer, and { superseded }: whether a
+  // poll was applied since the request was sent, so that what it read may be
+  // older than what the page shows.
   emit(...args) {
     return new Promise((resolve) => {
       const processQueue = () => {
@@ -222,41 +214,40 @@ export class Socket {
     });
   }
 
+  // Resolves to whether the request succeeded, or for a poll whose answer was
+  // dropped, "dropped".
   actuallyEmit(event, params = {}, callback = null, isPoll = false) {
     if (callback == null && typeof params === "function") {
       callback = params;
       params = {};
     }
+    const pollsAppliedBefore = this.pollsApplied;
     return post(`${window.basePath}/api/${event}`, params)
-      .then(({ action, updates, read_from, saved_at }) => {
+      .then(({ action, updates }) => {
         this.trigger("connect");
-        // Saved, or for a load (load_ticket, load_group) read, before the
-        // last poll applied began reading, so older than what the page shows.
-        const at = saved_at ?? read_from;
-        const older =
-          !isPoll &&
-          at != null &&
-          this.lastReadFrom != null &&
-          at < this.lastReadFrom;
-        if (!older) {
+        if (isPoll) {
+          if (this.pollStale && this.pollsDropped < MAX_POLLS_DROPPED) {
+            this.pollsDropped++;
+            return "dropped";
+          }
+          this.pollsDropped = 0;
+          this.pollsApplied++;
+        }
+        const superseded = !isPoll && this.pollsApplied !== pollsAppliedBefore;
+        if (!superseded) {
           for (const [event, payload] of updates) {
             this.trigger(event, payload);
           }
         }
-        if (isPoll) {
-          this.lastReadFrom = read_from ?? null;
-          for (const [savedAt, saved] of this.answeredDuringPoll) {
-            if (read_from == null || savedAt == null || savedAt > read_from) {
-              for (const [event, payload] of saved) {
-                this.trigger(event, payload);
-              }
-            }
+        if (!isPoll && updates.length > 0) {
+          if (this.polling) {
+            this.pollStale = true;
+          } else if (superseded) {
+            this.poll();
           }
-        } else if (this.answeredDuringPoll && updates.length > 0) {
-          this.answeredDuringPoll.push([saved_at, replayable(updates)]);
         }
         if (callback != null) {
-          callback(action, { older });
+          callback(action, { superseded });
         }
         return true;
       })

@@ -61,6 +61,10 @@ import {
 // this and a poll (30 seconds) without being drawn.
 const REDRAW_MS = 2 * POLL_MS;
 
+// How many times a ticket or group is asked for when each answer comes after
+// a poll was applied (see loadTicket).
+const MAX_LOADS = 3;
+
 export class App extends React.Component {
   constructor(props) {
     super(props);
@@ -210,23 +214,28 @@ export class App extends React.Component {
     this.refresh();
   }
 
-  loadTicket(id) {
+  // A load answered after a poll was applied may have read the ticket or
+  // group before the poll did (Socket.emit's superseded): it's asked for
+  // again rather than put back what the poll changed. A few times at most.
+  loadTicket(id, tries = 0) {
     loadTicket(this.state, id);
     this.refresh();
-    this.socket.emit("load_ticket", id, (ticket, { older }) => {
-      // Read before the last poll: the poll's copy, if it sent one, is newer.
-      const stale = older && this.state.tickets.has(id);
-      receiveTicket(this.state, id, stale ? null : ticket);
+    this.socket.emit("load_ticket", id, (ticket, { superseded }) => {
+      if (superseded && tries < MAX_LOADS) {
+        this.loadTicket(id, tries + 1);
+        return;
+      }
+      receiveTicket(this.state, id, ticket);
       this.lastStateSent = null;
       this.refresh();
     });
   }
 
-  loadGroup(id) {
+  loadGroup(id, tries = 0) {
     if (isStaff(this.state)) {
-      this.socket.emit("load_group", id, (group, { older }) => {
-        // Read before the last poll: the poll's copy, if it sent one, is newer.
-        if (older && this.state.groups.some((group) => group.id === id)) {
+      this.socket.emit("load_group", id, (group, { superseded }) => {
+        if (superseded && tries < MAX_LOADS) {
+          this.loadGroup(id, tries + 1);
           return;
         }
         receiveGroup(this.state, id, group);

@@ -1,13 +1,13 @@
 """Polls go on their own, not in line with clicks (src/socket.js): a click
-doesn't wait for a poll that's out, and a poll the server read before the
-click was saved still shows what it brings without undoing what the click
-showed."""
+doesn't wait for a poll that's out. A poll answered after a click, which may
+have read the state before the click was saved, is sent again; a click
+answered after a poll, which may be older, leaves the page to a new poll."""
 
 import time
 
 from oh_queue.models import Location, Ticket, TicketStatus, db
 from tests.browser import COURSE, STAFF, STUDENT
-from tests.e2e.test_pages import add_ticket, current_nav_link, set_ticket_status, staff_and_student_signed_in
+from tests.e2e.test_pages import add_ticket, set_ticket_status, staff_and_student_signed_in
 
 
 def slow_poll(seconds, first=False, poll_ms=None):
@@ -67,9 +67,11 @@ def test_a_click_is_answered_while_a_slow_poll_is_out(site, app):
     site.wait(lambda: "Being helped by you" in site.text(), timeout=held - 1)
     assert "Soda 306" not in site.text()
 
-    # The poll's answer comes after the click's: what it brought shows, and the
-    # ticket, which it read before the click, is still as the click left it.
+    # The poll's answer comes after the click's, and it read the ticket before
+    # the click was saved: it's dropped, and a poll sent at once, well before
+    # the next would be, brings the room's name with the ticket as it is now.
     site.wait(lambda: slow_answered(site) == 1, timeout=held + 3)
+    site.wait(lambda: site.requests("connect") == polls + 2, timeout=1)
     site.wait(lambda: "Soda 306" in site.text(), timeout=1)
     assert "Being helped by you" in site.text()
     assert "Queued" not in site.text()
@@ -119,8 +121,8 @@ HOLD_NEXT_ANSWER = """(() => {
 
 def test_a_click_answered_after_a_newer_poll_doesnt_undo_it(site, app):
     """Help is saved, then the ticket resolved, and a poll that read both is
-    answered before Help's own answer: that answer, older than the page, is
-    left out."""
+    answered before Help's own answer: that answer, which may be older than
+    the page, is left out, and a poll sent at once."""
     staff_and_student_signed_in(site)
     ticket_id = add_ticket(app, STUDENT.email)
     site.log_in(STAFF)
@@ -138,60 +140,31 @@ def test_a_click_answered_after_a_newer_poll_doesnt_undo_it(site, app):
     site.wait(lambda: ticket_status(app, ticket_id) == TicketStatus.assigned)
     set_ticket_status(app, ticket_id, TicketStatus.resolved)
     site.wait(lambda: "Queued" not in site.text() and "Resolved" in site.text(), timeout=poll_seconds + 1)
-
-    site.wait(lambda: site.driver.execute_script("return window.heldAnswered") == 1, timeout=held + 2)
-    assert "Being helped by you" not in site.text()
-    assert "Resolved" in site.text()
-    assert site.console_errors() == []
-
-
-def test_a_click_answered_during_a_poll_keeps_the_polls_tickets(site, app):
-    """An action whose answer sends every ticket (saving the online setup) is
-    answered while a poll is out: applied again after the poll, it keeps the
-    poll's tickets rather than its own list, which, read at another moment,
-    may lack one the poll has. Here its list is made empty to show that."""
-    staff_and_student_signed_in(site)
-    add_ticket(app, STUDENT.email)
-    site.log_in(STAFF)
-    site.watch_requests()
-    held, poll_seconds = 3, 10
-    site.scripts.append(site.add_script(slow_poll(held, poll_ms=poll_seconds * 1000) + """(() => {
-        const fetch = window.fetch;
-        window.fetch = async (url, ...rest) => {
-            const response = await fetch(url, ...rest);
-            if (!String(url).endsWith("/api/update_staff_online_setup")) {
-                return response;
+    # From now on, whether the page ever shows Help's answer, even for the
+    # moment before the poll sent after it puts things right.
+    site.driver.execute_script("""
+        window.showedHelp = false;
+        new MutationObserver(() => {
+            if (document.body.innerText.includes("Being helped by you")) {
+                window.showedHelp = true;
             }
-            const answer = await response.json();
-            for (const [event, payload] of answer.updates) {
-                if (event === "state" && payload.tickets) {
-                    payload.tickets = [];
-                }
-            }
-            return new Response(JSON.stringify(answer), { headers: response.headers });
-        };
-    })();"""))
-    site.visit(f"{COURSE}/online_setup")
-    site.settle()
+        }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    """)
 
-    site.driver.execute_script("window.slowPoll()")
     polls = site.requests("connect")
-    site.wait(lambda: site.requests("connect") > polls, timeout=poll_seconds + 3)
-    site.button("Submit").click()
-    site.wait(lambda: site.requests("update_staff_online_setup") == 1)
-    site.wait(lambda: slow_answered(site) == 1, timeout=held + 3)
-
-    # Well before the next poll.
-    site.button("Queue").click()
-    site.wait(lambda: current_nav_link(site) == "Queue")
-    assert "Waiting (1)" in site.text()
+    site.wait(lambda: site.driver.execute_script("return window.heldAnswered") == 1, timeout=held + 2)
+    site.wait(lambda: site.requests("connect") > polls, timeout=1)
+    site.settle()
+    assert not site.driver.execute_script("return window.showedHelp")
+    assert "Resolved" in site.text()
     assert site.console_errors() == []
 
 
 def test_a_ticket_loaded_before_a_newer_poll_doesnt_undo_it(site, app):
     """The ticket page loads its ticket as it opens. The ticket is resolved,
     and a poll that read that is answered before the load: the load's answer,
-    older than the page, doesn't put the ticket back on the queue."""
+    which may be older than the page, is asked for again rather than put the
+    ticket back on the queue."""
     staff_and_student_signed_in(site)
     ticket_id = add_ticket(app, STUDENT.email)
     site.log_in(STAFF)
@@ -211,6 +184,7 @@ def test_a_ticket_loaded_before_a_newer_poll_doesnt_undo_it(site, app):
     assert site.driver.execute_script("return window.heldAnswered") == 0
 
     site.wait(lambda: site.driver.execute_script("return window.heldAnswered") == 1, timeout=held)
+    site.wait(lambda: site.requests("load_ticket") == 2, timeout=1)
     time.sleep(0.5)
     assert "Resolved" in site.text()
     assert "Queued" not in site.text()

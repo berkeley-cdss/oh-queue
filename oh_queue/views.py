@@ -37,7 +37,7 @@ from oh_queue.models import (
     staff_in,
     utcnow,
 )
-from sqlalchemy import desc, text as sa_text
+from sqlalchemy import desc
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload, selectinload
 
@@ -545,13 +545,25 @@ CONFIG_DEFAULTS = [
 def init_config():
     """Give the course any setting it doesn't have yet, with its default: a new
     course gets them all, and one copied from the old queue gets the newer ones."""
-    have = {key for (key,) in db.session.query(ConfigEntry.key).filter_by(course=get_course())}
-    missing = [(key, value, public) for key, value, public in CONFIG_DEFAULTS if key not in have]
-    # Every page load asks, so it only writes when a setting is missing.
-    if missing:
+    # Another page load of the course can add some of them first, and the
+    # rollback drops all of this one's: so look again and add what it didn't
+    # (during a deploy, a page load on the older release knows fewer settings).
+    # Losing twice isn't a race, so that error is raised.
+    for attempt in range(2):
+        have = {key for (key,) in db.session.query(ConfigEntry.key).filter_by(course=get_course())}
+        missing = [(key, value, public) for key, value, public in CONFIG_DEFAULTS if key not in have]
+        # Every page load asks, so it only writes when a setting is missing.
+        if not missing:
+            return
         for key, value, public in missing:
             db.session.add(ConfigEntry(key=key, value=value, public=public, course=get_course()))
-        db.session.commit()
+        try:
+            db.session.commit()
+            return
+        except IntegrityError:
+            db.session.rollback()
+            if attempt:
+                raise
 
 
 # We run a React app, so serve index.html on all of a course's pages.
@@ -616,23 +628,6 @@ REQUEST_READERS = {
 }
 
 
-def database_clock():
-    """Seconds since 1970 by the database's clock, which every server instance
-    shares, unlike their own. SQLite's is this process's."""
-    if db.engine.dialect.name == "postgresql":
-        return float(db.session.execute(sa_text("SELECT extract(epoch FROM clock_timestamp())")).scalar())
-    return time.time()
-
-
-def mark_read_from():
-    """For a request that reads state for the page (a poll, or loading one
-    ticket or group): the time, by database_clock, just before it reads. Under
-    READ COMMITTED, what it reads includes every change committed before then,
-    so the page can leave out what was read before what it already shows
-    (src/socket.js)."""
-    g.read_from = database_clock()
-
-
 def api(endpoint):
     def decorator(f):
         # The first: requires_ticket_access and requires_group_access add a second.
@@ -643,21 +638,12 @@ def api(endpoint):
         @functools.wraps(f)
         def handler():
             body = request.json
-            g.read_from = None
             if parameter is None or (body == {} and optional):
                 # The app sends {} for a request with nothing in it.
                 resp = f()
             else:
                 resp = f(read(body))
-            # For the page to tell what's older than what it shows
-            # (src/socket.js): when a read began (mark_read_from), or when an
-            # action's changes were saved (endpoints commit before they return).
-            answer = {"action": resp, "updates": g.response_buffer}
-            if g.read_from is not None:
-                answer["read_from"] = g.read_from
-            elif g.response_buffer:
-                answer["saved_at"] = database_clock()
-            return jsonify(answer)
+            return jsonify({"action": resp, "updates": g.response_buffer})
 
         bp.add_url_rule(
             "/api/{}".format(endpoint), f.__name__, handler, methods=["POST"]
@@ -983,9 +969,6 @@ def connect(data=None):
     else:
         entity = None
 
-    # After the heartbeat's and close_abandoned_groups' commits, so it's when
-    # the state below began to be read.
-    mark_read_from()
     emit_state(
         [
             "tickets",
@@ -1666,7 +1649,6 @@ def unshuffle_tickets(ticket_ids):
 def load_ticket(ticket_id):
     if not ticket_id:
         return socket_error("Invalid ticket ID")
-    mark_read_from()
     ticket = Ticket.query.filter_by(course=get_course(), id=ticket_id).one_or_none()
     if ticket:
         return ticket_json(ticket)
@@ -2410,7 +2392,6 @@ def create_group(form):
 def load_group(group_id):
     if not group_id:
         return socket_error("Invalid group ID")
-    mark_read_from()
     group = Group.query.filter_by(id=group_id, course=get_course()).one_or_none()
     if group:
         return group_json(group)
