@@ -442,6 +442,9 @@ class TicketEvent(db.Model):
     """Represents an event that changes a ticket during its lifecycle."""
 
     __tablename__ = "ticket_event"
+    # For who resolved a ticket (views.ticket_resolvers): the table gets a row
+    # for every action on every ticket, so it's looked up by ticket, not scanned.
+    __table_args__ = (db.Index("ix_ticket_event_ticket_id_event_type", "ticket_id", "event_type"),)
     id = db.Column(db.Integer, primary_key=True)
     time = db.Column(db.DateTime, default=utcnow)
     event_type = db.Column(EnumType(TicketEventType), nullable=False)

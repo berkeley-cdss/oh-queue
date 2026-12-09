@@ -122,7 +122,7 @@ def test_it_is_the_only_head(app_context):
     from alembic.script import ScriptDirectory
 
     config = app_context.extensions["migrate"].migrate.get_config()
-    assert ScriptDirectory.from_config(config).get_heads() == ["3c8e5f1a7d42"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["6a1d9e3b5c27"]
 
 
 APPOINTMENT_KEYS = [
@@ -545,5 +545,18 @@ def test_adds_magic_word_failure(app_context):
         assert "magic_word_failure" in tables()
         indexes = {i["name"] for i in sa.inspect(db.engine).get_indexes("magic_word_failure")}
         assert indexes == {"ix_magic_word_failure_course_user_id_time", "ix_magic_word_failure_time"}
+    finally:
+        sql("DROP TABLE IF EXISTS alembic_version")
+
+
+def test_indexes_ticket_events_by_ticket(app_context):
+    try:
+        stamp(revision="6a1d9e3b5c27")
+        downgrade(revision="3c8e5f1a7d42")
+        indexes = {i["name"] for i in sa.inspect(db.engine).get_indexes("ticket_event")}
+        assert "ix_ticket_event_ticket_id_event_type" not in indexes
+        upgrade(revision="6a1d9e3b5c27")
+        indexes = {i["name"]: i["column_names"] for i in sa.inspect(db.engine).get_indexes("ticket_event")}
+        assert indexes["ix_ticket_event_ticket_id_event_type"] == ["ticket_id", "event_type"]
     finally:
         sql("DROP TABLE IF EXISTS alembic_version")
