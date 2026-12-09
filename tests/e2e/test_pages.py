@@ -72,10 +72,14 @@ def test_student_pages(site, path, text):
 
 
 def test_student_activity_log(site):
-    """Students see their own activity, not everyone's."""
+    """Students see their own activity, not everyone's, and the page doesn't ask
+    for the list of users, which the server would refuse with a message."""
     site.log_in(STUDENT)
+    site.watch_requests()
     site.visit(COURSE + "/activity_log")
     site.wait(lambda: "/user/" in site.driver.current_url and STUDENT.email in site.text())
+    assert site.requests("list_users") == 0
+    assert "permission" not in site.text()
     assert site.console_errors() == []
 
 
@@ -123,6 +127,19 @@ def test_user_page_asks_again_after_a_failed_request(site, app):
     # the page's next poll (every second here) brings it back online
     site.wait(lambda: STAFF.email in site.text(), timeout=POLL_WAIT)
     assert site.requests("get_user") == 2
+
+
+def test_activity_log_asks_again_after_a_failed_request(site):
+    """The first request for the list of users fails, as if the network were
+    down, and the page asks again once it's back online, so the search finds
+    people without the page being opened again."""
+    site.log_in(STAFF)
+    site.watch_requests(fail={"list_users": 1})
+    site.visit(COURSE + "/activity_log")
+    # The page's next poll (every second here) brings it back online. The
+    # list shows staff first, with their email (the navbar has only names).
+    site.wait(lambda: STAFF.email in site.text(), timeout=POLL_WAIT)
+    assert site.requests("list_users") == 2
 
 
 def test_group_page(site, app):
