@@ -72,10 +72,14 @@ def test_student_pages(site, path, text):
 
 
 def test_student_activity_log(site):
-    """Students see their own activity, not everyone's."""
+    """Students see their own activity, not everyone's, and the page doesn't ask
+    for the list of users, which the server would refuse with a message."""
     site.log_in(STUDENT)
+    site.watch_requests()
     site.visit(COURSE + "/activity_log")
     site.wait(lambda: "/user/" in site.driver.current_url and STUDENT.email in site.text())
+    assert site.requests("list_users") == 0
+    assert "permission" not in site.text()
     assert site.console_errors() == []
 
 

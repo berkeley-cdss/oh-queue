@@ -11,21 +11,28 @@ import { Tab, Tabs } from "./tabs";
 export function ActivityLogLayout({ state }) {
   const [activeTab, setActiveTab] = React.useState(0);
 
-  // null until the server answers. Asked for once, and again whenever the
-  // connection comes back, since a failed request leaves the page offline
-  // and calls no callback (as on the user page).
+  // null until the server answers with the list. Asked for once, and again
+  // whenever the connection comes back, since a failed request leaves the page
+  // offline and calls no callback (as on the user page). Only for staff: the
+  // server refuses anyone else, and the refusal would show on the page they're
+  // sent to below.
   const [userList, setUserList] = React.useState(null);
   const online = !state.offline;
+  const isStaff = Boolean(state.currentUser && state.currentUser.isStaff);
   const answered = userList !== null;
   const users = userList ?? [];
   React.useEffect(() => {
-    if (online && !answered) {
+    if (online && isStaff && !answered) {
       app.makeRequest("list_users", (list) => {
-        // A refusal, as after a staff role was taken away, lists nobody.
-        setUserList(Array.isArray(list) ? list : []);
+        // A refusal (its messages, not a list) leaves the page asking again
+        // once something changes, as when an expired sign-in signs out and the
+        // person signs in again, rather than showing nobody for good.
+        if (Array.isArray(list)) {
+          setUserList(list);
+        }
       });
     }
-  }, [online, answered]);
+  }, [online, isStaff, answered]);
 
   const [searchText, setSearchText] = React.useState("");
 
