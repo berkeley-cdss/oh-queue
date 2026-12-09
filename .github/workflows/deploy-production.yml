@@ -87,7 +87,8 @@ jobs:
             echo "::error::Can't tell which commit production's revision $ready runs (commit-sha label: '${deployed:-none}'), so can't check that the database has $GITHUB_REF_NAME's migrations. Deploy by pushing a tag."
             exit 1
           fi
-          added=$(git diff --name-only --diff-filter=A "$deployed" "$GITHUB_SHA" -- migrations/versions/)
+          # --no-renames: a new migration that looks like a deleted one is still new.
+          added=$(git diff --no-renames --name-only --diff-filter=A "$deployed" "$GITHUB_SHA" -- migrations/versions/)
           if [ -n "$added" ]; then
             echo "::error::$GITHUB_REF_NAME has migrations that production's database doesn't (it runs $deployed): $(echo $added). A manual run doesn't run migrations, so every page would return 503. Re-run this tag's own push run instead, which does."
             exit 1
@@ -130,8 +131,11 @@ jobs:
               exit 1
             fi
             # A tag on a just-merged commit can arrive before staging's build
-            # finishes, so wait up to 15 minutes for its image.
-            for attempt in $(seq 1 30); do
+            # finishes, so wait up to 15 minutes for its image. A manual run is
+            # of an older tag, which staging has built or never will: look once.
+            attempts=30
+            [ "$GITHUB_EVENT_NAME" = push ] || attempts=1
+            for attempt in $(seq 1 "$attempts"); do
               status=0
               digest=$(lookup "$STAGING_IMAGE:$GITHUB_SHA") || status=$?
               [ "$status" = 0 ] && break
@@ -139,11 +143,15 @@ jobs:
                 echo "::error::Couldn't look up $STAGING_IMAGE:$GITHUB_SHA (error above)."
                 exit 1
               fi
-              if [ "$attempt" -lt 30 ]; then
+              if [ "$attempt" -lt "$attempts" ]; then
                 echo "No staging image for $GITHUB_SHA yet; waiting."
                 sleep 30
               fi
             done
+            if [ "$status" != 0 ] && [ "$GITHUB_EVENT_NAME" != push ]; then
+              echo "::error::Neither production nor staging has an image of $GITHUB_REF_NAME ($GITHUB_SHA): it was never deployed, and staging has deleted its image. Roll back to a tag that production deployed."
+              exit 1
+            fi
             if [ "$status" != 0 ]; then
               echo "::error::Staging has no image of $GITHUB_SHA. Tag a commit on main that staging has built."
               exit 1

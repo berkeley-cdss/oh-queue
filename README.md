@@ -53,6 +53,8 @@ To roll back, run the workflow from an older tag ("Run workflow", then choose th
 
 **Don't roll back by re-running an older tag's push run.** For the same reason, that re-run counts as a push, so the older code runs `flask db upgrade` on a database with migrations it doesn't know. Alembic fails ("Can't locate revision"), the new revision never starts, and production stays where it was. Roll back with "Run workflow" instead.
 
+A rollback runs the workflow as it was in the tag you choose, not as it is on `main`. Since that file sets the service's whole configuration, rolling back also restores that tag's scaling flags, environment variables and secrets, and an older tag may lack checks added since (such as the migration check above). Tags from before the workflow existed can't be run at all. After a rollback, compare the tag's workflow with `main`'s, and fix anything production still needs in a new release.
+
 Production uses the `oh` database on `production-cdss-web-apps-1`, which sections and seating share, as `oh-app@production-cdss-web-apps.iam`. That account can create tables in the database's `public` schema, and owns the tables it creates through migrations.
 
 ### Production scaling
