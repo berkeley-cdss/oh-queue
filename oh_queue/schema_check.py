@@ -34,8 +34,10 @@ def schema_problem(migrations_dir: str) -> str | None:
     code's migrations, or None if they can be served."""
     script = ScriptDirectory(migrations_dir)
     code_heads = set(script.get_heads())
-    with db.engine.connect() as connection:
-        db_heads = set(MigrationContext.configure(connection).get_current_heads())
+    # On the request's own connection, which Flask-Session's load of the session
+    # has usually checked out already: a connection of its own would be a second
+    # one from the pool for every request that runs the check (see config.py).
+    db_heads = set(MigrationContext.configure(db.session.connection()).get_current_heads())
     if db_heads == code_heads:
         return None
 
@@ -82,6 +84,13 @@ def check_schema_before_requests(app: flask.Flask, migrations_dir: str):
                 current_app.logger.exception("Couldn't compare the database schema with the migrations")
                 cached["problem"] = None
                 cached["expires_at"] = now + FAILURE_SECONDS
+                # The failed query may have aborted the request's transaction
+                # (as Postgres does), so end it. On a lost connection the
+                # rollback can fail too: the request then reports its own error.
+                try:
+                    db.session.rollback()
+                except Exception:
+                    current_app.logger.exception("Couldn't roll back after the schema check failed")
         return cached["problem"]
 
     # A URL value preprocessor on the app, not a before_request hook: Flask runs

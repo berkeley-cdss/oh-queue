@@ -19,8 +19,9 @@ PRODUCTION = {
 
 def load_config(env, *values):
     """Import config.py in a new interpreter with only ``env`` set; return
-    (exit code, the requested values or the error)."""
-    script = "import config; print(repr([getattr(config, name) for name in %r]))" % (values,)
+    (exit code, the requested values or the error). A value is a name in
+    config.py or an expression of them."""
+    script = "import config; print(repr([eval(value, vars(config)) for value in %r]))" % (values,)
     result = subprocess.run(
         [sys.executable, "-c", script],
         cwd=REPO_ROOT,
@@ -72,7 +73,7 @@ def test_production_starts_with_everything_set():
 
 def test_courses_come_from_offerings_not_settings():
     code, values = load_config(PRODUCTION, "COURSE_KEY")
-    assert code != 0 and "has no attribute 'COURSE_KEY'" in values
+    assert code != 0 and "name 'COURSE_KEY' is not defined" in values
 
 
 @pytest.mark.parametrize("missing", ["SECRET_KEY", "DATABASE_URL"])
@@ -112,3 +113,26 @@ def test_cloud_sql_requires(missing):
     code, error = load_config(env)
     assert code != 0
     assert f"Set {missing}." in error
+
+
+def pool_options(env):
+    """config.py's pool size and overflow."""
+    return load_config(env, "SQLALCHEMY_ENGINE_OPTIONS.get('pool_size')",
+                       "SQLALCHEMY_ENGINE_OPTIONS.get('max_overflow')")
+
+
+def test_production_caps_each_workers_connections_at_its_threads_plus_one():
+    assert pool_options(PRODUCTION) == (0, "[8, 1]")
+    assert pool_options({**PRODUCTION, "GUNICORN_THREADS": "4"}) == (0, "[4, 1]")
+    cloud_sql = {**PRODUCTION, "CLOUD_SQL_INSTANCE": "p:r:i", "DB_USER": "u", "DB_NAME": "oh"}
+    assert pool_options(cloud_sql) == (0, "[8, 1]")
+
+
+def test_no_threads_is_refused_rather_than_uncapped():
+    code, error = load_config({**PRODUCTION, "GUNICORN_THREADS": "0"})
+    assert code != 0
+    assert "GUNICORN_THREADS must be 1 or more" in error
+
+
+def test_sqlite_keeps_its_own_pool():
+    assert pool_options({"ENV": "dev"}) == (0, "[None, None]")
