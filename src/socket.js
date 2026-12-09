@@ -88,12 +88,15 @@ async function post(endpoint, data) {
   });
 }
 
-// How often the page asks for the queue's state.
-export const POLL_MS = 10000;
+// How often the page asks for the queue's state. The end to end tests set
+// window.ohQueuePollMs before the page loads (tests/e2e/conftest.py), so
+// they wait a second for each poll rather than ten.
+export const POLL_MS = window.ohQueuePollMs || 10000;
 // How often a hidden page asks, when nothing would notify its person
 // (needsPromptUpdates): each poll has the server rebuild the whole queue, and
-// tabs are often left open in the background all day.
-export const HIDDEN_POLL_MS = 60000;
+// tabs are often left open in the background all day. A minute, or six of
+// the tests' polls.
+export const HIDDEN_POLL_MS = 6 * POLL_MS;
 
 export class Socket {
   // needsPromptUpdates: whether the page must keep polling every POLL_MS

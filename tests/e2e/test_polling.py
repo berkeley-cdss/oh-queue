@@ -1,15 +1,23 @@
 """How often the page asks for the queue's state (src/socket.js): every ten
 seconds, or every minute while its tab is hidden and nothing could notify its
-person, and at once when the tab is shown again."""
+person, and at once when the tab is shown again. Scaled down here, as in the
+other end to end tests (tests/e2e/conftest.py), but less: a poll every two
+seconds and a hidden one every twelve leave room to check none comes early."""
 
 import time
 
 from tests.browser import COURSE, STAFF, STUDENT
 from tests.e2e.test_pages import add_ticket, staff_and_student_signed_in
 
-# From the next page opened: window.setHidden(hidden) hides or shows the tab as
-# the browser would, and window.slowPolls counts the polls put off for a minute.
+POLL_SECONDS = 2
+HIDDEN_POLL_SECONDS = 6 * POLL_SECONDS  # as in src/socket.js
+
+# From the next page opened, after the session's script setting the interval
+# (tests/e2e/conftest.py), so this one wins: window.setHidden(hidden) hides or
+# shows the tab as the browser would, and window.slowPolls counts the polls
+# put off for a hidden tab's longer interval.
 FAKE_HIDDEN_TAB = """(() => {
+    window.ohQueuePollMs = POLL_MS;
     let hidden = false;
     Object.defineProperty(document, "hidden", { get: () => hidden });
     Object.defineProperty(document, "visibilityState", { get: () => (hidden ? "hidden" : "visible") });
@@ -24,13 +32,13 @@ FAKE_HIDDEN_TAB = """(() => {
         // The socket's next poll, not another timer with the same delay.
         if (String(callback).includes(".poll()")) {
             window.pollsSet++;
-            if (delay === 60000) {
+            if (delay === HIDDEN_POLL_MS) {
                 window.slowPolls++;
             }
         }
         return setTimeout(callback, delay, ...rest);
     };
-})();"""
+})();""".replace("HIDDEN_POLL_MS", str(HIDDEN_POLL_SECONDS * 1000)).replace("POLL_MS", str(POLL_SECONDS * 1000))
 
 
 def open_hidden(site, path=COURSE + "/"):
@@ -41,7 +49,7 @@ def open_hidden(site, path=COURSE + "/"):
     site.settle()
     site.driver.execute_script("window.setHidden(true)")
     polls = site.requests("connect")
-    site.wait(lambda: site.requests("connect") > polls, timeout=15)
+    site.wait(lambda: site.requests("connect") > polls, timeout=POLL_SECONDS + 3)
     next_poll_set(site)
 
 
@@ -59,9 +67,9 @@ def test_a_hidden_tab_with_nothing_to_notify_polls_every_minute(site, app):
     staff_and_student_signed_in(site)
     open_hidden(site)
     assert slow_polls(site) == 1
-    # Not again within the ten seconds it used to wait.
+    # Not again within the interval it used to wait, and then some.
     polls = site.requests("connect")
-    time.sleep(12)
+    time.sleep(2 * POLL_SECONDS)
     assert site.requests("connect") == polls
     assert site.console_errors() == []
 
@@ -70,13 +78,14 @@ def test_a_tab_shown_again_catches_up_at_once(site, app):
     staff_and_student_signed_in(site)
     open_hidden(site)
     polls = site.requests("connect")
-    time.sleep(10)
+    # Longer than a visible tab waits, not as long as a hidden one.
+    time.sleep(2 * POLL_SECONDS)
     site.driver.execute_script("window.setHidden(false)")
-    site.wait(lambda: site.requests("connect") > polls, timeout=3)
+    site.wait(lambda: site.requests("connect") > polls, timeout=POLL_SECONDS)
     site.settle()
-    # And then every ten seconds again.
+    # And then at the usual interval again.
     polls = site.requests("connect")
-    site.wait(lambda: site.requests("connect") > polls, timeout=13)
+    site.wait(lambda: site.requests("connect") > polls, timeout=POLL_SECONDS + 3)
     assert slow_polls(site) == 1
     assert site.console_errors() == []
 
@@ -87,9 +96,9 @@ def test_a_tab_shown_again_soon_polls_ten_seconds_after_the_last(site, app):
     open_hidden(site)
     polls = site.requests("connect")
     site.driver.execute_script("window.setHidden(false)")
-    time.sleep(2)
+    time.sleep(POLL_SECONDS / 4)
     assert site.requests("connect") == polls
-    site.wait(lambda: site.requests("connect") > polls, timeout=12)
+    site.wait(lambda: site.requests("connect") > polls, timeout=POLL_SECONDS + 3)
     assert site.console_errors() == []
 
 
@@ -100,7 +109,7 @@ def test_a_student_waiting_for_help_keeps_polling_while_hidden(site, app):
     open_hidden(site)
     assert slow_polls(site) == 0
     polls = site.requests("connect")
-    site.wait(lambda: site.requests("connect") > polls, timeout=15)
+    site.wait(lambda: site.requests("connect") > polls, timeout=POLL_SECONDS + 3)
     assert slow_polls(site) == 0
 
 
