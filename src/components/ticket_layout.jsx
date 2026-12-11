@@ -175,6 +175,7 @@ export function TicketLayout({ loadTicket, state }) {
               <ChatBox
                 key={`${id}-${canChat}`}
                 canChat={canChat}
+                closed={!isActive(ticket)}
                 currentUser={state.currentUser}
                 mode={group ? "group" : "ticket"}
                 messages={group ? group.messages : ticket.messages}

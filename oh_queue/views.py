@@ -2036,6 +2036,11 @@ def send_chat_message(data):
         chat = Ticket.query.filter_by(course=get_course(), id=event_id).one_or_none()
         if not has_ticket_access(chat):
             return socket_unauthorized()
+        # A closed ticket's chat is a record of the help given, like the rest
+        # of it: a page left open on it can't add to it.
+        if chat.status not in active_statuses:
+            return socket_error("This ticket is closed, so its chat can't take new messages.",
+                                category="warning", ticket_id=chat.id)
     else:
         chat = Group.query.filter_by(course=get_course(), id=event_id).one_or_none()
         if not has_group_access(chat):
