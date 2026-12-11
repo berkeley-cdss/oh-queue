@@ -786,6 +786,8 @@ def test_joining_a_group_asks_for_the_magic_word(site, app):
     site.wait(lambda: "Magic word" not in site.text())
     site.button("Join Group").click()
     field = site.wait(lambda: site.driver.find_element(By.CSS_SELECTOR, ".swal2-input"))
+    # Not a password field, which browsers offer to save as a login.
+    assert field.get_attribute("type") == "text"
     field.send_keys("oski")
     site.button("Join").click()
     site.button("Leave Group")

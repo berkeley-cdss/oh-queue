@@ -99,6 +99,21 @@ export function openLink(link) {
   window.open(link, "_blank", "noopener,noreferrer");
 }
 
+// A magic word field's attributes, so that browsers and password managers
+// don't offer to save or fill it, and phones don't capitalize or correct it:
+// the server matches the word exactly.
+export const MAGIC_WORD_ATTRIBUTES = {
+  "aria-label": "Magic word",
+  autocomplete: "off",
+  autocapitalize: "off",
+  autocorrect: "off",
+  spellcheck: "false",
+  "data-1p-ignore": "",
+  "data-lpignore": "true",
+  "data-bwignore": "",
+  "data-form-type": "other",
+};
+
 // Joins a group, first asking for the magic word if the course has one: the
 // queue needs it to join a group, as to make a ticket or a group.
 export function joinGroup(state, groupID) {
@@ -112,8 +127,10 @@ export function joinGroup(state, groupID) {
   }
   Swal.fire({
     titleText: "Magic word",
-    input: "password",
-    inputAttributes: { "aria-label": "Magic word", autocomplete: "off" },
+    // Text, not password: the word is shown to the whole room, and browsers
+    // offer to save a password field's value as the student's login.
+    input: "text",
+    inputAttributes: MAGIC_WORD_ATTRIBUTES,
     showCancelButton: true,
     confirmButtonText: "Join",
     inputValidator: (value) => (value ? null : "Type the magic word."),
