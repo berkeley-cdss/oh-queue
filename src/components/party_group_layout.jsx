@@ -193,7 +193,7 @@ export function PartyGroupLayout({ state, loadGroup }) {
     <div>
       <Navbar state={state} mode="party" />
       <main>
-        <div className="container">
+        <div className="container pb-5">
           <Messages messages={state.messages} />
           <div className="text-center">
             <h2 className="ticket-view-name">
