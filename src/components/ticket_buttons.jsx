@@ -176,24 +176,28 @@ export class TicketButtons extends React.Component {
         );
       }
 
-      bottomButtons.push(makeButton("Resolve", "default", this.resolve));
-      if (staff) {
-        if (isTicketHelper(state, ticket)) {
-          topButtons.push(
-            makeButton(
-              "Resolve and Next in Room",
-              "primary",
-              this.resolveAndLocalNext,
-            ),
-          );
-          topButtons.push(
-            makeButton("Resolve and Next", "primary", this.resolveAndNext),
-          );
-          topButtons.push(
-            makeButton("Come Back Later", "warning", this.comeBackLater),
-          );
-          bottomButtons.push(makeButton("Requeue", "default", this.unassign));
-        } else {
+      const resolveButton = makeButton("Resolve", "default", this.resolve);
+      if (staff && isTicketHelper(state, ticket)) {
+        // The helper's three ways to resolve sit together; Requeue and
+        // Come Back Later, which hand the ticket on, go below the line.
+        topButtons.push(resolveButton);
+        topButtons.push(
+          makeButton(
+            "Resolve and Next in Room",
+            "primary",
+            this.resolveAndLocalNext,
+          ),
+        );
+        topButtons.push(
+          makeButton("Resolve and Next", "primary", this.resolveAndNext),
+        );
+        bottomButtons.push(makeButton("Requeue", "default", this.unassign));
+        bottomButtons.push(
+          makeButton("Come Back Later", "warning", this.comeBackLater),
+        );
+      } else {
+        bottomButtons.push(resolveButton);
+        if (staff) {
           topButtons.push(makeButton("Reassign", "warning", this.reassign));
           topButtons.push(makeButton("Next Ticket", "default", this.next));
         }
