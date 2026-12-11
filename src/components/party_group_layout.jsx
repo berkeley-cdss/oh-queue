@@ -19,14 +19,23 @@ import {
   groupIsMine,
   isGroupMissing,
   isStaff,
+  isTicketHelper,
   ticketQuestion,
   ticketStatus,
   ticketTimeAgo,
 } from "../state";
 import { MAX_TEXT_LENGTH } from "../limits";
 
-export function PartyGroupLayout({ state, loadGroup }) {
-  const groupID = +useParams().id;
+// A group's page: at /groups/:id, or, given groupID and ticketPage, as the
+// page of the group's ticket.
+export function PartyGroupLayout({
+  state,
+  loadGroup,
+  groupID: givenID,
+  ticketPage,
+}) {
+  const params = useParams();
+  const groupID = givenID ?? +params.id;
   const group = getGroup(state, groupID);
 
   // The description being edited, reset whenever the group's saved one changes.
@@ -70,6 +79,10 @@ export function PartyGroupLayout({ state, loadGroup }) {
   const location = state.locations[group.location_id];
   const ticketActive =
     ticket && !["resolved", "deleted"].includes(ticket.status);
+  // On the ticket's own page, a resolved or deleted ticket still shows, so
+  // staff can revive it or go on to the next one.
+  const showTicket = ticketActive || (ticketPage && ticket);
+  const helping = !!ticket && isTicketHelper(state, ticket);
 
   const inGroup = groupIsMine(state, group);
   // Groups stay open when staff turn party mode off, but can't ask for help.
@@ -156,9 +169,20 @@ export function PartyGroupLayout({ state, loadGroup }) {
   );
 
   let onlineButtons = null;
-  if (location.online && group.group_status === "active" && inGroup) {
-    const callLink = firstWebLink(location.link, group.call_url);
-    const docLink = firstWebLink(group.doc_url);
+  // The group's call and document, for its members and the staff member
+  // helping it; failing those, the helper's own.
+  if (
+    location.online &&
+    group.group_status === "active" &&
+    (inGroup || helping)
+  ) {
+    const helper = ticketActive && ticket.helper;
+    const callLink = firstWebLink(
+      location.link,
+      group.call_url,
+      helper && helper.call_url,
+    );
+    const docLink = firstWebLink(group.doc_url, helper && helper.doc_url);
     const callButton = callLink && (
       <PartyGroupLayoutButton
         color="success"
@@ -191,10 +215,16 @@ export function PartyGroupLayout({ state, loadGroup }) {
 
   return (
     <div>
-      <Navbar state={state} mode="party" />
+      <Navbar state={state} mode={ticketPage ? "queue" : "party"} />
       <main>
         <div className="container pb-5">
           <Messages messages={state.messages} />
+          {staff && ticket && ticket.status === "assigned" && !helping && (
+            <div className="alert alert-warning text-center">
+              This group is being helped by{" "}
+              <strong>{ticket.helper.name}</strong>.
+            </div>
+          )}
           <div className="text-center">
             <h2 className="ticket-view-name">
               {state.assignments[group.assignment_id].name}{" "}
@@ -255,11 +285,11 @@ export function PartyGroupLayout({ state, loadGroup }) {
             </div>
           )}
           <div className="card-holder">
-            {ticketActive && (
+            {showTicket && (
               <div>
                 <div className="card border-primary">
                   <h2 className="card-header text-bg-primary h6">
-                    Your Ticket
+                    {inGroup ? "Your Ticket" : "Group's Ticket"}
                   </h2>
                   <div className="card-body">
                     <p className="ticket-view-text text-center">

@@ -150,6 +150,103 @@ def test_group_page(site, app):
     assert site.console_errors() == []
 
 
+def group_ticket_seen_by_staff(site, app, description="Stuck on the base case"):
+    """A group with a pending ticket, the student in it, and this description; staff
+    signed in. The ticket's and the group's ids."""
+    staff_and_student_signed_in(site)
+    ticket_id, group_id = group_with_a_ticket(app, STUDENT.email)
+    with app.app_context():
+        db.session.get(Group, group_id).description = description
+        db.session.commit()
+    site.log_in(STAFF)
+    return ticket_id, group_id
+
+
+def test_group_ticket_page_is_the_group_page(site, app):
+    """A group's ticket, opened from the queue, shows the group's page, with its members
+    and description, through helping it to resolving it."""
+    ticket_id, group_id = group_ticket_seen_by_staff(site, app)
+    site.visit(f"{COURSE}/tickets/{ticket_id}")
+    site.wait(lambda: "Stuck on the base case" in site.text())
+    text = site.text()
+    assert "Ticket Maker" in text and STUDENT.name in text
+    assert "Group's Ticket" in text and "Join Group" in text
+    assert "associated with a group" not in text
+    site.button("Help").click()
+    site.wait(lambda: "Being helped by you" in site.text())
+    assert "Stuck on the base case" in site.text()
+    assert "is being helped by" not in site.text()
+    # Resolved, it stays, so it can be revived or the next one helped...
+    site.button("Resolve").click()
+    site.wait(lambda: "Resolved by you" in site.text())
+    assert site.button("Revive") and site.button("Next Ticket")
+    with app.app_context():
+        assert db.session.get(Ticket, ticket_id).status.name == "resolved"
+    # ...but the group's own page, from the party tab, leaves it out.
+    site.visit(f"{COURSE}/groups/{group_id}")
+    site.wait(lambda: "Stuck on the base case" in site.text())
+    assert "Resolved by you" not in site.text()
+    assert site.console_errors() == []
+
+
+def test_group_ticket_page_says_who_is_helping(site, app):
+    """Staff opening a group's ticket someone else is helping are told who."""
+    site.log_in(ADMIN)
+    site.visit(COURSE + "/")
+    ticket_id, _ = group_ticket_seen_by_staff(site, app)
+    with app.app_context():
+        ticket = db.session.get(Ticket, ticket_id)
+        ticket.status = TicketStatus.assigned
+        ticket.helper = User.query.filter_by(email=ADMIN.email).one()
+        db.session.commit()
+    site.visit(f"{COURSE}/tickets/{ticket_id}")
+    site.wait(lambda: f"This group is being helped by {ADMIN.name}." in site.text())
+    assert "Stuck on the base case" in site.text()
+    assert site.button("Reassign")
+    assert site.console_errors() == []
+
+
+def test_group_ticket_page_offers_the_helpers_call(site, app):
+    """In an online room, the staff member helping a group with no call of its own
+    joins theirs from the group's ticket; the group's members get it too."""
+    ticket_id, _ = group_ticket_seen_by_staff(site, app)
+    with app.app_context():
+        location = Location.query.filter_by(name="Cory 247").one()
+        location.online = True
+        staff = User.query.filter_by(email=STAFF.email).one()
+        staff.call_url = "https://example.edu/staff-call"
+        ticket = db.session.get(Ticket, ticket_id)
+        ticket.status = TicketStatus.assigned
+        ticket.helper = staff
+        db.session.commit()
+    site.visit(f"{COURSE}/tickets/{ticket_id}")
+    site.wait(lambda: "Being helped by you" in site.text())
+    assert site.button("Join Call")
+    site.log_in(STUDENT)
+    site.visit(f"{COURSE}/tickets/{ticket_id}")
+    site.wait(lambda: "Your Ticket" in site.text())
+    assert site.button("Join Call") and site.button("Leave Group")
+    assert site.console_errors() == []
+
+
+def test_a_groups_earlier_ticket_page_is_a_ticket(site, app):
+    """A group's resolved ticket, once it has asked for help again, shows as a
+    ticket, not as the group, which has a ticket of its own."""
+    old_ticket_id, group_id = group_ticket_seen_by_staff(site, app)
+    set_ticket_status(app, old_ticket_id, TicketStatus.resolved)
+    new_ticket_id = add_ticket(app, "maker@example.edu")
+    with app.app_context():
+        db.session.get(Group, group_id).ticket_id = new_ticket_id
+        db.session.commit()
+    site.visit(f"{COURSE}/tickets/{old_ticket_id}")
+    site.wait(lambda: "Ticket Maker" in site.text())
+    assert "Stuck on the base case" not in site.text()
+    assert site.button("Revive")
+    site.visit(f"{COURSE}/tickets/{new_ticket_id}")
+    site.wait(lambda: "Stuck on the base case" in site.text())
+    assert site.console_errors() == []
+
+
 def test_request_and_resolve_ticket(site, app):
     # The student asks for help with Hog question 3 in Cory 247...
     site.log_in(STUDENT)
