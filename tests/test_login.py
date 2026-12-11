@@ -6,7 +6,10 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+import requests
 from authlib.integrations.base_client import OAuthError
+from canvasapi.exceptions import CanvasException
+from requests.adapters import HTTPAdapter
 from flask_login.utils import encode_cookie
 
 from oh_queue import canvas_service
@@ -237,6 +240,31 @@ def test_canvas_errors_are_escaped(client):
     assert response.status_code == 403
     assert b"<script>" not in response.data
     assert b"&lt;script&gt;" in response.data
+
+
+@pytest.mark.parametrize("error", [requests.ReadTimeout("read timed out"), requests.ConnectionError("refused"),
+                                   CanvasException("Internal Server Error")])
+def test_canvas_failing_at_sign_in_says_so(client, error):
+    with patch(AUTHORIZE, return_value={"user": {"id": 42}, "access_token": "token"}), \
+         patch.object(canvas_service, "get_profile", side_effect=error):
+        response = client.get("/authorized/?code=abc&state=xyz")
+    assert response.status_code == 502
+    assert b"Try again in a few minutes" in response.data
+    assert current_user(client) is None
+
+
+def test_every_canvas_request_has_a_timeout(app_context):
+    """canvasapi sets no timeout, so a hung Canvas would hold the request's
+    thread for the server's whole timeout."""
+    timeouts = []
+
+    def send(adapter, request, **kwargs):
+        timeouts.append(kwargs.get("timeout"))
+        raise requests.ConnectTimeout("Canvas didn't answer")
+
+    with patch.object(HTTPAdapter, "send", send), pytest.raises(requests.ConnectTimeout):
+        canvas_service.get_profile(42, "token")
+    assert timeouts == [canvas_service.REQUEST_TIMEOUT]
 
 
 def test_logout(client):
