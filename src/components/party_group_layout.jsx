@@ -170,13 +170,18 @@ export function PartyGroupLayout({
 
   let onlineButtons = null;
   // The group's call and document, for its members. While staff help the
-  // group, its ticket's card has the call and document they meet in instead,
-  // as the ticket's page always had.
+  // group in its room, its ticket's card has the same ones, which the server
+  // keeps the ticket's: one Join Call. A ticket moved to another room has its
+  // own, so the group's stay too.
+  const ticketHasGroupsLinks =
+    ticket &&
+    ticket.status === "assigned" &&
+    ticket.location_id === group.location_id;
   if (
     location.online &&
     group.group_status === "active" &&
     inGroup &&
-    !(ticket && ticket.status === "assigned")
+    !ticketHasGroupsLinks
   ) {
     const callLink = firstWebLink(location.link, group.call_url);
     const docLink = firstWebLink(group.doc_url);
@@ -294,7 +299,12 @@ export function PartyGroupLayout({
                       {ticketStatus(state, ticket)}{" "}
                     </p>
                     <hr />
-                    <TicketButtons embedded state={state} ticket={ticket} />
+                    <TicketButtons
+                      embedded
+                      links={inGroup || staff}
+                      state={state}
+                      ticket={ticket}
+                    />
                   </div>
                 </div>
               </div>

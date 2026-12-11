@@ -264,6 +264,49 @@ def test_group_ticket_page_offers_one_call(site, app):
     assert site.console_errors() == []
 
 
+def test_group_page_keeps_its_call_when_its_ticket_moves(site, app):
+    """A group's ticket moved to another room has a call of its own there: while it's
+    helped, the members still have the group's call too."""
+    ticket_id, group_id = group_ticket_seen_by_staff(site, app)
+    with app.app_context():
+        Location.query.filter_by(name="Cory 247").one().online = True
+        soda = Location(name="Soda 271", course="cs61a", visible=True, online=True, link="")
+        db.session.add(soda)
+        db.session.flush()
+        db.session.get(Group, group_id).call_url = "https://example.edu/group-call"
+        ticket = db.session.get(Ticket, ticket_id)
+        ticket.location_id = soda.id
+        ticket.call_url = "https://example.edu/ticket-call"
+        ticket.status = TicketStatus.assigned
+        ticket.helper = User.query.filter_by(email=STAFF.email).one()
+        db.session.commit()
+    site.log_in(STUDENT)
+    site.visit(f"{COURSE}/groups/{group_id}")
+    site.wait(lambda: "Your Ticket" in site.text())
+    assert len(join_call_buttons(site)) == 2
+    assert site.console_errors() == []
+
+
+def test_group_page_keeps_the_help_call_from_others(site, app):
+    """A student outside a group, on its page, isn't offered the call where staff
+    are helping it, even in a room with a link of its own."""
+    staff_and_student_signed_in(site)
+    ticket_id, group_id = group_with_a_ticket(app)
+    with app.app_context():
+        location = Location.query.filter_by(name="Cory 247").one()
+        location.online = True
+        location.link = "https://example.edu/room-call"
+        ticket = db.session.get(Ticket, ticket_id)
+        ticket.status = TicketStatus.assigned
+        ticket.helper = User.query.filter_by(email=STAFF.email).one()
+        db.session.commit()
+    site.visit(f"{COURSE}/groups/{group_id}")
+    site.wait(lambda: "Group's Ticket" in site.text())
+    assert "Join Group" in site.text()
+    assert not join_call_buttons(site)
+    assert site.console_errors() == []
+
+
 def test_a_groups_earlier_ticket_page_is_a_ticket(site, app):
     """A group's resolved ticket, once it has asked for help again, shows as a
     ticket, not as the group, which has a ticket of its own."""
