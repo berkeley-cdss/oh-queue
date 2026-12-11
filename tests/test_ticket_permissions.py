@@ -392,6 +392,18 @@ def test_only_a_rerequested_ticket_can_be_cancelled(app, people, status):
     assert status_of(app, ticket) == status
 
 
+@pytest.mark.parametrize("sender", ["alice", "staff"])
+@pytest.mark.parametrize("status", [TicketStatus.resolved, TicketStatus.deleted])
+def test_a_closed_tickets_chat_takes_no_new_messages(app, people, sender, status):
+    ticket, _ = solo_ticket(app, people)
+    api(people["alice"], "send_chat_message", {"mode": "ticket", "id": ticket, "content": "before"})
+    set_status(app, ticket, status)
+    response = api(people[sender], "send_chat_message", {"mode": "ticket", "id": ticket, "content": "after"})
+    assert "closed" in str(response["messages"])
+    with app.app_context():
+        assert [m.body for m in ChatMessage.query.filter_by(ticket_id=ticket)] == ["before"]
+
+
 @pytest.mark.parametrize("mode", ["ticket", "group"])
 def test_chatting_on_something_missing_is_refused_not_an_error(people, mode):
     response = api(people["alice"], "send_chat_message", {"mode": mode, "id": 999, "content": "hi"})
