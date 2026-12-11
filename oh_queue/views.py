@@ -1653,12 +1653,17 @@ def unshuffle_tickets(ticket_ids):
 
 
 @api("load_ticket")
-@is_staff
+@logged_in
 def load_ticket(ticket_id):
+    """A ticket the page doesn't have, such as an old one opened from a ticket
+    history: off the queue, so no poll sends it until the page's URL names it
+    (tickets_state). Only to whoever connect would send it to, and otherwise
+    the same answer as a ticket that doesn't exist, so no one learns which
+    ids are someone else's."""
     if not ticket_id:
         return socket_error("Invalid ticket ID")
     ticket = Ticket.query.filter_by(course=get_course(), id=ticket_id).one_or_none()
-    if ticket:
+    if ticket and can_view_ticket(ticket):
         return ticket_json(ticket)
 
 
@@ -2036,6 +2041,11 @@ def send_chat_message(data):
         chat = Ticket.query.filter_by(course=get_course(), id=event_id).one_or_none()
         if not has_ticket_access(chat):
             return socket_unauthorized()
+        # A closed ticket's chat is a record of the help given, like the rest
+        # of it: a page left open on it can't add to it.
+        if chat.status not in active_statuses:
+            return socket_error("This ticket is closed, so its chat can't take new messages.",
+                                category="warning", ticket_id=chat.id)
     else:
         chat = Group.query.filter_by(course=get_course(), id=event_id).one_or_none()
         if not has_group_access(chat):

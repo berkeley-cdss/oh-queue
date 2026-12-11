@@ -171,6 +171,10 @@ export function TicketLayout({ loadTicket, state }) {
             <div className="col-12 col-md-6 offset-md-3">
               <hr />
               <ChatBox
+                // A resolved or deleted ticket's chat closes with it. A group's
+                // ticket shows the group's page, whose chat stays open while
+                // the group does.
+                closed={!isActive(ticket)}
                 currentUser={state.currentUser}
                 mode="ticket"
                 messages={ticket.messages}
