@@ -72,6 +72,9 @@ export function UserLayout({ state }) {
       />
     ));
 
+  const me = state.currentUser;
+  const fromActivityLog = !!me && me.isStaff && me.id !== userID;
+
   return (
     <div>
       <Navbar state={state} mode="ticket_history" />
@@ -84,11 +87,16 @@ export function UserLayout({ state }) {
               <Pronouns of={userData.user} />
             </h2>
             <p>{userData.user.email}</p>
-            <div className="activity-buttons">
-              <Link to="/activity_log" className="btn btn-warning">
-                Back to list
-              </Link>
-            </div>
+            {/* Staff reach other people's histories from the Activity Log.
+                A student has no Activity Log to go back to, and one's own
+                history comes from the navbar, not the list. */}
+            {fromActivityLog && (
+              <div className="activity-buttons">
+                <Link to="/activity_log" className="btn btn-warning">
+                  Back to list
+                </Link>
+              </div>
+            )}
           </div>
         </div>
         <div className="container">
