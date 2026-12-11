@@ -1053,3 +1053,28 @@ def test_late_refusal_shows_on_the_page_open_when_it_comes(site, app):
     site.wait(lambda: site.driver.find_elements(By.CSS_SELECTOR, "textarea.description-box"))
     assert "That description is too long" not in site.text()
     assert site.console_errors() == []
+
+
+def test_a_hold_is_listed_once_for_staff(site, app):
+    """A hold released to anyone, or one of your own, waits in Waiting for you to pick
+    up; On Hold lists only what other staff are holding."""
+    staff_and_student_signed_in(site)
+    with app.app_context():
+        other = User(email="other-ta@example.edu", name="Other TA")
+        other.set_role("cs61a", is_staff=True)
+        db.session.add_all([other, student_in_cs61a("mine@example.edu", "Mine"),
+                            student_in_cs61a("theirs@example.edu", "Theirs")])
+        db.session.commit()
+        staff_id = User.query.filter_by(email=STAFF.email).one().id
+        other_id = other.id
+    released = add_ticket(app, STUDENT.email)
+    mine = add_ticket(app, "mine@example.edu", helper_id=staff_id)
+    theirs = add_ticket(app, "theirs@example.edu", helper_id=other_id)
+    set_ticket_status(app, released, TicketStatus.juggled)
+    set_ticket_status(app, mine, TicketStatus.juggled)
+    set_ticket_status(app, theirs, TicketStatus.rerequested)
+
+    site.log_in(STAFF)
+    site.visit(COURSE + "/")
+    site.wait(lambda: "Waiting (2)" in site.text() and "On Hold (1)" in site.text())
+    assert site.console_errors() == []

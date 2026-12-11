@@ -48,12 +48,18 @@ export let Queue = ({ state }) => {
       ),
     );
   let assignedTickets = getTickets(state, "assigned");
-  let heldTickets = getTickets(state, "rerequested").concat(
+  const allHeldTickets = getTickets(state, "rerequested").concat(
     ...getTickets(state, "juggled"),
   );
   if (!staff) {
-    assignedTickets.push(...heldTickets);
+    assignedTickets.push(...allHeldTickets);
   }
+  // On Hold is what other staff are holding. A hold that's yours, or one
+  // released to anyone, is already in Waiting for you to pick up, so it isn't
+  // listed twice.
+  const heldTickets = allHeldTickets.filter(
+    (ticket) => ticket.helper && !isTicketHelper(state, ticket),
+  );
   let shouldHighlightAssigned = staff && getHelpingTicket(state);
   // Signed-out visitors get counts, not tickets: they see how long the queue is.
   let signedOut = !state.currentUser;
