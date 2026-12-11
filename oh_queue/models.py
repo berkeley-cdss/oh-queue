@@ -333,7 +333,7 @@ class Assignment(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     created = db.Column(db.DateTime, default=utcnow)
     name = db.Column(db.String(255), nullable=False)
-    visible = db.Column(db.Boolean, default=False)
+    visible = db.Column(db.Boolean, default=True)
 
     course = db.Column(db.String(255), nullable=False, index=True)
 
