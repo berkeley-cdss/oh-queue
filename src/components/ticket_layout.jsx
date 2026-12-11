@@ -86,7 +86,7 @@ export function TicketLayout({ loadTicket, state }) {
     <div>
       <Navbar state={state} mode="queue" />
       <main>
-        <div className="container">
+        <div className="container pb-5">
           <Messages messages={state.messages} />
           {isStaff(state) &&
             ticket.status === "assigned" &&

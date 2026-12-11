@@ -127,7 +127,9 @@ export function ChatBox({ canChat = true, currentUser, id, mode, messages }) {
   return (
     <section className="card chat-box" aria-labelledby={`chat-${mode}-${id}`}>
       <h2 className="card-header h6" id={`chat-${mode}-${id}`}>
-        Chat
+        {currentUser.isStaff
+          ? "Chat (students: 200 message limit)"
+          : "Chat (200 message limit)"}
       </h2>
       <div className="card-body">
         <div className="chat-history" ref={historyRef} role="log">
