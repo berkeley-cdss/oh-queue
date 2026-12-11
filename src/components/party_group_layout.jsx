@@ -170,13 +170,14 @@ export function PartyGroupLayout({
 
   let onlineButtons = null;
   // The group's call and document, for its members and the staff member
-  // helping it; failing those, the helper's own.
+  // helping it; failing those, the helper's own, while they're helping it,
+  // not while they've put it on hold and may be helping someone else.
+  const helper = ticket && ticket.status === "assigned" && ticket.helper;
   if (
     location.online &&
     group.group_status === "active" &&
-    (inGroup || helping)
+    (inGroup || (helper && helping))
   ) {
-    const helper = ticketActive && ticket.helper;
     const callLink = firstWebLink(
       location.link,
       group.call_url,

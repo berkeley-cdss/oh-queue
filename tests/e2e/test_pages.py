@@ -226,6 +226,12 @@ def test_group_ticket_page_offers_the_helpers_call(site, app):
     site.visit(f"{COURSE}/tickets/{ticket_id}")
     site.wait(lambda: "Your Ticket" in site.text())
     assert site.button("Join Call") and site.button("Leave Group")
+    # On hold, the ticket keeps its helper, who may be helping someone else in their
+    # call: the members aren't sent to it. The page's next poll brings the change.
+    set_ticket_status(app, ticket_id, TicketStatus.juggled)
+    site.wait(lambda: not site.driver.find_elements(By.XPATH, '//button[normalize-space()="Join Call"]'),
+              timeout=POLL_WAIT)
+    assert "Leave Group" in site.text()
     assert site.console_errors() == []
 
 
@@ -244,6 +250,26 @@ def test_a_groups_earlier_ticket_page_is_a_ticket(site, app):
     assert site.button("Revive")
     site.visit(f"{COURSE}/tickets/{new_ticket_id}")
     site.wait(lambda: "Stuck on the base case" in site.text())
+    assert site.console_errors() == []
+
+
+def test_group_ticket_page_once_the_group_asks_again(site, app):
+    """A member asks for help again from the page of their group's resolved ticket:
+    the page stays that ticket's, rather than showing the group's new one under the
+    old one's address, with buttons that act on it."""
+    old_ticket_id, _ = group_ticket_seen_by_staff(site, app)
+    set_ticket_status(app, old_ticket_id, TicketStatus.resolved)
+    with app.app_context():
+        ConfigEntry.query.filter_by(course="cs61a", key="is_queue_open").one().value = "true"
+        db.session.commit()
+    site.log_in(STUDENT)
+    site.visit(f"{COURSE}/tickets/{old_ticket_id}")
+    site.button("Ask for Help (as a group)").click()
+    site.wait(lambda: "Stuck on the base case" not in site.text())
+    with app.app_context():
+        assert Ticket.query.filter_by(status=TicketStatus.pending).count() == 1
+    assert "Ticket Maker" in site.text()
+    assert not site.driver.find_elements(By.XPATH, '//button[normalize-space()="Delete"]')
     assert site.console_errors() == []
 
 

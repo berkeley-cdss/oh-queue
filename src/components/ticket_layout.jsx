@@ -79,10 +79,12 @@ export function TicketLayout({ loadTicket, state }) {
   // A group's ticket, while the group is open, is shown as the group's page,
   // the same one its members and staff see from the party tab: its members,
   // description and ticket together, rather than the ticket's own description,
-  // which says only that it's a group's. Once the group has closed, it's
-  // shown as a ticket, with the ticket's own chat.
+  // which says only that it's a group's. Once the group has closed, or has
+  // asked for help again, it's shown as a ticket, with the ticket's own chat:
+  // the page may still have this ticket as the group's, from before the group
+  // asked again, but the group's page would show its new ticket.
   const group = getGroup(state, ticket.group_id);
-  if (group && groupIsActive(group)) {
+  if (group && groupIsActive(group) && group.ticket_id === ticket.id) {
     return <PartyGroupLayout state={state} groupID={group.id} ticketPage />;
   }
   // A resolved or deleted ticket is kept as it was: the server refuses changes.
