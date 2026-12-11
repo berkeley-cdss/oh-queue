@@ -100,7 +100,7 @@ export let GroupActions = ({ state, status, tickets }) => {
         onClick={() => {
           if (
             !confirm(
-              `Are you sure you want to release all ${heldTickets.length} of EVERYONE'S requests?`,
+              `Are you sure you want to release all ${heldTickets.length} of other staff's requests?`,
             )
           )
             return;
@@ -112,25 +112,6 @@ export let GroupActions = ({ state, status, tickets }) => {
       >
         Release all holds
       </button>,
-      !!myHeldTickets.length && (
-        <button
-          key="release-my-holds"
-          onClick={() => {
-            if (
-              !confirm(
-                `Are you sure you want to release all ${myHeldTickets.length} of your requests?`,
-              )
-            )
-              return;
-            app.makeRequest("release_holds", {
-              ticket_ids: myHeldTickets.map((t) => t.id),
-            });
-          }}
-          className="btn btn-warning"
-        >
-          Release my holds
-        </button>
-      ),
     ];
   }
 
