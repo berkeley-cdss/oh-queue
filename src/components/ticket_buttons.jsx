@@ -164,13 +164,13 @@ export class TicketButtons extends React.Component {
         ticket.call_url,
         ticket.helper.call_url,
       );
-      if (!embedded && callLink) {
+      if (callLink) {
         onlineButtons.push(
           makeButton("Join Call", "success", () => openLink(callLink)),
         );
       }
       const docLink = firstWebLink(ticket.doc_url, ticket.helper.doc_url);
-      if (!embedded && docLink) {
+      if (docLink) {
         onlineButtons.push(
           makeButton("Open Shared Document", "info", () => openLink(docLink)),
         );

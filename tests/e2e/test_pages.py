@@ -206,13 +206,18 @@ def test_group_ticket_page_says_who_is_helping(site, app):
     assert site.console_errors() == []
 
 
-def test_group_ticket_page_offers_the_helpers_call(site, app):
-    """In an online room, the staff member helping a group with no call of its own
-    joins theirs from the group's ticket; the group's members get it too."""
-    ticket_id, _ = group_ticket_seen_by_staff(site, app)
+def join_call_buttons(site):
+    return site.driver.find_elements(By.XPATH, '//button[normalize-space()="Join Call"]')
+
+
+@pytest.mark.parametrize("online", [True, False])
+def test_group_ticket_page_offers_the_helpers_call(site, app, online):
+    """The staff member helping a group with no call of its own joins theirs from the
+    group's ticket, in any room, as from any ticket; the group's members get it too,
+    on the ticket's page and the group's."""
+    ticket_id, group_id = group_ticket_seen_by_staff(site, app)
     with app.app_context():
-        location = Location.query.filter_by(name="Cory 247").one()
-        location.online = True
+        Location.query.filter_by(name="Cory 247").one().online = online
         staff = User.query.filter_by(email=STAFF.email).one()
         staff.call_url = "https://example.edu/staff-call"
         ticket = db.session.get(Ticket, ticket_id)
@@ -221,17 +226,41 @@ def test_group_ticket_page_offers_the_helpers_call(site, app):
         db.session.commit()
     site.visit(f"{COURSE}/tickets/{ticket_id}")
     site.wait(lambda: "Being helped by you" in site.text())
-    assert site.button("Join Call")
+    assert len(join_call_buttons(site)) == 1
     site.log_in(STUDENT)
-    site.visit(f"{COURSE}/tickets/{ticket_id}")
-    site.wait(lambda: "Your Ticket" in site.text())
-    assert site.button("Join Call") and site.button("Leave Group")
+    for page in (f"tickets/{ticket_id}", f"groups/{group_id}"):
+        site.visit(f"{COURSE}/{page}")
+        site.wait(lambda: "Your Ticket" in site.text())
+        assert len(join_call_buttons(site)) == 1 and site.button("Leave Group")
     # On hold, the ticket keeps its helper, who may be helping someone else in their
     # call: the members aren't sent to it. The page's next poll brings the change.
     set_ticket_status(app, ticket_id, TicketStatus.juggled)
-    site.wait(lambda: not site.driver.find_elements(By.XPATH, '//button[normalize-space()="Join Call"]'),
-              timeout=POLL_WAIT)
+    site.wait(lambda: not join_call_buttons(site), timeout=POLL_WAIT)
     assert "Leave Group" in site.text()
+    assert site.console_errors() == []
+
+
+def test_group_ticket_page_offers_one_call(site, app):
+    """A group with a call of its own, being helped in an online room: its members are
+    offered the one call, not the group's and the ticket's both."""
+    ticket_id, group_id = group_ticket_seen_by_staff(site, app)
+    with app.app_context():
+        Location.query.filter_by(name="Cory 247").one().online = True
+        group = db.session.get(Group, group_id)
+        group.call_url = "https://example.edu/group-call"
+        ticket = db.session.get(Ticket, ticket_id)
+        ticket.call_url = group.call_url
+        ticket.status = TicketStatus.assigned
+        ticket.helper = User.query.filter_by(email=STAFF.email).one()
+        db.session.commit()
+    site.log_in(STUDENT)
+    site.visit(f"{COURSE}/tickets/{ticket_id}")
+    site.wait(lambda: "Your Ticket" in site.text())
+    assert len(join_call_buttons(site)) == 1
+    # Waiting for help, they still have the group's own.
+    set_ticket_status(app, ticket_id, TicketStatus.pending)
+    site.wait(lambda: "Queued" in site.text(), timeout=POLL_WAIT)
+    assert len(join_call_buttons(site)) == 1
     assert site.console_errors() == []
 
 
@@ -270,6 +299,27 @@ def test_group_ticket_page_once_the_group_asks_again(site, app):
         assert Ticket.query.filter_by(status=TicketStatus.pending).count() == 1
     assert "Ticket Maker" in site.text()
     assert not site.driver.find_elements(By.XPATH, '//button[normalize-space()="Delete"]')
+    assert site.console_errors() == []
+
+
+def test_chat_draft_stays_with_its_ticket(site, app):
+    """A message half typed on one ticket's page isn't left in the box on the next
+    ticket's, where sending it would post it to another student."""
+    staff_and_student_signed_in(site)
+    first = add_ticket(app, STUDENT.email)
+    help_ticket(app, first)
+    with app.app_context():
+        db.session.add(student_in_cs61a("next@example.edu", "Next Student"))
+        db.session.commit()
+    second = add_ticket(app, "next@example.edu")
+    site.log_in(STAFF)
+    site.visit(f"{COURSE}/tickets/{first}")
+    site.wait(lambda: "Being helped by you" in site.text())
+    chat_input(site).send_keys("Half a thought")
+    site.button("Resolve and Next").click()
+    site.wait(lambda: site.driver.current_url.rstrip("/").endswith(f"/tickets/{second}"))
+    box = site.wait(lambda: site.driver.find_elements(By.CSS_SELECTOR, ".chat-box input[aria-label=Message]"))[0]
+    assert box.get_attribute("value") == ""
     assert site.console_errors() == []
 
 

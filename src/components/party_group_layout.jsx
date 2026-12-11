@@ -169,21 +169,17 @@ export function PartyGroupLayout({
   );
 
   let onlineButtons = null;
-  // The group's call and document, for its members and the staff member
-  // helping it; failing those, the helper's own, while they're helping it,
-  // not while they've put it on hold and may be helping someone else.
-  const helper = ticket && ticket.status === "assigned" && ticket.helper;
+  // The group's call and document, for its members. While staff help the
+  // group, its ticket's card has the call and document they meet in instead,
+  // as the ticket's page always had.
   if (
     location.online &&
     group.group_status === "active" &&
-    (inGroup || (helper && helping))
+    inGroup &&
+    !(ticket && ticket.status === "assigned")
   ) {
-    const callLink = firstWebLink(
-      location.link,
-      group.call_url,
-      helper && helper.call_url,
-    );
-    const docLink = firstWebLink(group.doc_url, helper && helper.doc_url);
+    const callLink = firstWebLink(location.link, group.call_url);
+    const docLink = firstWebLink(group.doc_url);
     const callButton = callLink && (
       <PartyGroupLayoutButton
         color="success"
