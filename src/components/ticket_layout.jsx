@@ -175,7 +175,9 @@ export function TicketLayout({ loadTicket, state }) {
               <ChatBox
                 key={`${id}-${canChat}`}
                 canChat={canChat}
-                closed={!isActive(ticket)}
+                // The ticket's own chat closes with it; a group's stays open
+                // while the group does, as on the group's page.
+                closed={!group && !isActive(ticket)}
                 currentUser={state.currentUser}
                 mode={group ? "group" : "ticket"}
                 messages={group ? group.messages : ticket.messages}
