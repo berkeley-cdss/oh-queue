@@ -1,4 +1,4 @@
-Authlib==1.9.10
+Authlib==1.9.11
 canvasapi==3.7.0
 cloud-sql-python-connector[pg8000]==1.24.1
 Flask==3.1.3
