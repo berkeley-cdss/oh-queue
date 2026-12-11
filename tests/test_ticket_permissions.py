@@ -139,6 +139,57 @@ def test_the_creator_leaving_takes_the_ticket_off_the_queue(app, people):
     assert status_of(app, ticket) == TicketStatus.deleted
 
 
+# Who gets a resolved ticket from load_ticket, which the ticket page asks for
+# when it's off the queue, as one opened from a ticket history is.
+LOADS_RESOLVED = {"staff", "owner", "group_member"}
+
+
+@pytest.mark.parametrize("make_ticket", [solo_ticket, group_ticket], ids=["own", "group"])
+@pytest.mark.parametrize("role", ROLES)
+def test_who_may_load_a_resolved_ticket(app, people, make_ticket, role):
+    ticket, cast = make_ticket(app, people)
+    api(people["staff"], "assign", [ticket])
+    api(people["staff"], "resolve", {"ticket_ids": [ticket]})
+    loaded = api(people[cast[role]], "load_ticket", ticket)
+    allowed = role in LOADS_RESOLVED
+    if make_ticket is solo_ticket and role == "group_member":
+        allowed = False  # Carol is just another student here.
+    if allowed:
+        assert loaded["id"] == ticket
+        assert loaded["user"]["email"] == f"{cast['owner']}@example.edu"
+    elif role == "visitor":
+        assert refused(loaded)
+    else:
+        # As for a ticket that doesn't exist, so it says nothing of whose it is.
+        assert loaded is None
+        assert api(people[cast[role]], "load_ticket", 10**6) is None
+
+
+def test_a_groups_creator_still_loads_its_resolved_ticket_once_the_group_is_gone(app, people):
+    """What a ticket history links to: Bob's, though he's no longer in its
+    group. Carol, who wasn't its creator, sees it only while she's a member."""
+    ticket, _ = group_ticket(app, people)
+    with app.app_context():
+        group_id = Group.query.one().id
+    api(people["staff"], "assign", [ticket])
+    api(people["staff"], "resolve", {"ticket_ids": [ticket]})
+    api(people["bob"], "leave_group", group_id)
+    api(people["carol"], "leave_group", group_id)
+    assert status_of(app, ticket) == TicketStatus.resolved
+    assert api(people["bob"], "load_ticket", ticket)["id"] == ticket
+    assert api(people["carol"], "load_ticket", ticket) is None
+
+
+def test_a_ticket_is_looked_up_by_a_numeric_id(app, people):
+    """The page sends the id from its URL; Postgres refuses it as text."""
+    from tests.conftest import parameters_sent
+
+    ticket, _ = solo_ticket(app, people)
+    with parameters_sent(app, "ticket") as sent:
+        api(people["alice"], "load_ticket", str(ticket))
+    assert ticket in sent and str(ticket) not in sent
+
+
 def tickets_of(app, email):
     from oh_queue.models import User
 
