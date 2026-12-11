@@ -120,7 +120,9 @@ class Offering(db.Model):
     @classmethod
     def for_canvas_id(cls, canvas_id):
         """The offering for a Canvas course, or None. IDs too big for the
-        column can't be one, and Postgres refuses to compare them with it."""
+        column can't be one, and Postgres refuses to compare them with it. As
+        a number: Postgres refuses to compare the column with text too."""
+        canvas_id = int(canvas_id)
         return cls.query.filter_by(canvas_id=canvas_id).one_or_none() if can_be_offering(canvas_id) else None
 
     @property

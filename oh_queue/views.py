@@ -1223,7 +1223,9 @@ def create(form):
     too_long = text_error(form, TICKET_TEXT)
     if too_long:
         return too_long
-    assignment_id = form.get("assignment_id")
+    # As a number, as create_group reads it: the form sends it as text, which
+    # Postgres won't compare with the id column.
+    assignment_id = as_id(form.get("assignment_id"))
     location_id = form.get("location_id")
     question = form.get("question")
     description = form.get("description") or config_value("default_description")

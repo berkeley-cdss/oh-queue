@@ -4,7 +4,7 @@ doesn't have gets a 4xx or a warning, never a 500."""
 import pytest
 
 from oh_queue.models import Assignment, Group, GroupStatus, Location, Offering, Ticket, TicketStatus, User, db
-from tests.conftest import COURSE, log_in
+from tests.conftest import COURSE, log_in, parameters_sent
 
 ENDPOINTS = [
     "connect", "refresh_magic_word", "create", "next", "delete", "resolve", "juggle", "assign",
@@ -216,6 +216,55 @@ def test_ids_too_big_for_a_column_are_refused(app, people, name, payload):
         assert post(people["staff"], name, payload).status_code < 500
     finally:
         app.config["PROPAGATE_EXCEPTIONS"] = None
+
+
+@pytest.fixture()
+def lookups(app):
+    """What each query of the assignment or location table sent the database."""
+    with parameters_sent(app, "assignment", "location") as sent:
+        yield sent
+
+
+def assert_looked_up_as_numbers(sent, *ids):
+    for row_id in ids:
+        assert row_id in sent
+        assert str(row_id) not in sent
+
+
+def as_text(ids):
+    return {field: str(row_id) for field, row_id in ids.items()}
+
+
+@pytest.mark.parametrize("name, model", [("create", Ticket), ("create_group", Group)])
+def test_a_new_ticket_or_groups_ids_sent_as_text_are_looked_up_as_numbers(app, people, lookups, name, model):
+    """As the page's form sends them: production failed every new ticket."""
+    ids = people["ids"]
+    response = post(people["alice"], name, {**as_text(ids), "question": "1", "description": "d"})
+    assert warning(response) == ""
+    assert_looked_up_as_numbers(lookups, ids["assignment_id"], ids["location_id"])
+    with app.app_context():
+        item = model.query.one()
+        assert (item.assignment_id, item.location_id) == (ids["assignment_id"], ids["location_id"])
+
+
+@pytest.mark.parametrize("name, create, model", [
+    ("update_ticket", "create", Ticket),
+    ("update_group", "create_group", Group),
+])
+def test_a_ticket_or_group_moved_by_ids_sent_as_text_looks_them_up_as_numbers(
+        app, people, lookups, name, create, model):
+    post(people["alice"], create, {**people["ids"], "question": "1", "description": "d"})
+    with app.app_context():
+        other = Assignment(name="Cats", visible=True, course="cs61a")
+        db.session.add(other)
+        db.session.commit()
+        item_id, other_id = model.query.one().id, other.id
+    lookups.clear()
+    response = post(people["staff"], name, {"id": str(item_id), **as_text({"assignment_id": other_id})})
+    assert warning(response) == ""
+    assert_looked_up_as_numbers(lookups, other_id)
+    with app.app_context():
+        assert db.session.get(model, item_id).assignment_id == other_id
 
 
 def test_a_group_can_be_joined_by_an_id_sent_as_text(app, people):
