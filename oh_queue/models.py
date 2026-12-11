@@ -347,7 +347,7 @@ class Location(db.Model):
     name = db.Column(db.String(255), nullable=False)
     online = db.Column(db.Boolean, nullable=False)
     link = db.Column(db.String(255), nullable=False)
-    visible = db.Column(db.Boolean, default=True)
+    visible = db.Column(db.Boolean, default=False)
 
     course = db.Column(db.String(255), nullable=False, index=True)
 

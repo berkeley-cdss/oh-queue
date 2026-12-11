@@ -3,7 +3,13 @@ import React from "react";
 import { app } from "../app_instance";
 import { MAX_TEXT_LENGTH } from "../limits";
 
-export function AdminItemsManager({ children, columns, itemType, items }) {
+export function AdminItemsManager({
+  children,
+  columns,
+  itemType,
+  items,
+  note,
+}) {
   const [input, setInput] = React.useState("");
   const [isLoading, setIsLoading] = React.useState(false);
 
@@ -97,6 +103,7 @@ export function AdminItemsManager({ children, columns, itemType, items }) {
           </tr>
         </tbody>
       </table>
+      {note && <p className="form-text text-muted">{note}</p>}
     </div>
   );
 }
