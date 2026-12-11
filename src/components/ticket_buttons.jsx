@@ -176,7 +176,11 @@ export class TicketButtons extends React.Component {
         );
       }
 
-      const resolveButton = makeButton("Resolve", "default", this.resolve);
+      const resolveButton = makeButton(
+        "Resolve",
+        "founders-rock",
+        this.resolve,
+      );
       if (staff && isTicketHelper(state, ticket)) {
         // The helper's three ways to resolve sit together; Requeue and
         // Come Back Later, which hand the ticket on, go below the line.
@@ -191,7 +195,9 @@ export class TicketButtons extends React.Component {
         topButtons.push(
           makeButton("Resolve and Next", "primary", this.resolveAndNext),
         );
-        bottomButtons.push(makeButton("Requeue", "default", this.unassign));
+        bottomButtons.push(
+          makeButton("Requeue", "founders-rock", this.unassign),
+        );
         bottomButtons.push(
           makeButton("Come Back Later", "warning", this.comeBackLater),
         );
@@ -235,7 +241,9 @@ export class TicketButtons extends React.Component {
           );
         }
         bottomButtons.push(makeButton("Delete", "danger", this.delete));
-        bottomButtons.push(makeButton("Resolve", "default", this.resolve));
+        bottomButtons.push(
+          makeButton("Resolve", "founders-rock", this.resolve),
+        );
       } else {
         if (isWaiting) {
           const remainingTime = ticketTimeToReRequest(ticket);
@@ -250,7 +258,9 @@ export class TicketButtons extends React.Component {
             makeButton("Re-request help", "warning", this.rerequest),
           );
         }
-        bottomButtons.push(makeButton("Resolve", "default", this.resolve));
+        bottomButtons.push(
+          makeButton("Resolve", "founders-rock", this.resolve),
+        );
       }
     }
     if (ticket.status === "rerequested") {
@@ -267,7 +277,9 @@ export class TicketButtons extends React.Component {
             makeButton("Release hold", "danger", this.releaseToAnyone),
           );
         }
-        bottomButtons.push(makeButton("Resolve", "default", this.resolve));
+        bottomButtons.push(
+          makeButton("Resolve", "founders-rock", this.resolve),
+        );
       } else {
         topButtons.push(
           makeButton("Help re-requested, wait for staff", "warning disabled"),
