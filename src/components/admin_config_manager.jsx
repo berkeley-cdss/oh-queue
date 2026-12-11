@@ -86,6 +86,12 @@ export function AdminConfigManager({ state: { config } }) {
       />
       <ConfigLinkedMarkdownInput
         title="Ticket Prompt"
+        description={
+          "A note shown at the bottom of every ticket, for whoever is looking at it: " +
+          'for example, "Push your latest code before staff arrive," ' +
+          '"Check the debugging guide while you wait," ' +
+          "or a link to the course's office hours rules."
+        }
         placeholder="Have fun with your ticket!"
         config={config}
         configKey="ticket_prompt"

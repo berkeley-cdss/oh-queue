@@ -6,6 +6,7 @@ import { MAX_DESCRIPTION_LENGTH } from "../limits";
 
 export function ConfigLinkedMarkdownInput({
   title,
+  description,
   placeholder,
   config,
   configKey,
@@ -21,6 +22,11 @@ export function ConfigLinkedMarkdownInput({
             <label className="form-label fw-bold" htmlFor={id}>
               {title} (supports Markdown)
             </label>
+            {description && (
+              <p id={`${id}-description`} className="form-text mt-0">
+                {description}
+              </p>
+            )}
             <textarea
               id={id}
               className="form-control"
@@ -29,7 +35,9 @@ export function ConfigLinkedMarkdownInput({
               value={value}
               onChange={onChange}
               maxLength={MAX_DESCRIPTION_LENGTH}
-              aria-describedby={`${id}-count`}
+              aria-describedby={
+                description ? `${id}-description ${id}-count` : `${id}-count`
+              }
             />
             <CharacterCount
               id={`${id}-count`}
