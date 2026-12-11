@@ -156,7 +156,17 @@ def test_the_right_magic_word_works_until_the_limit(app, people):
     assert tickets(app) == 1
 
 
-@pytest.mark.parametrize("missing", [None, ""])
+@pytest.mark.parametrize("magic_word", ["oski ", " oski", "\toski\n"])
+def test_spaces_around_the_magic_word_dont_matter(app, people, magic_word):
+    assert created(create(people, "alice", magic_word))
+
+
+def test_spaces_saved_around_the_magic_word_dont_matter(app, people):
+    api(people["staff"], "update_config", {"keys": ["queue_magic_word_data"], "values": ["oski "]})
+    assert created(create(people, "alice", "oski"))
+
+
+@pytest.mark.parametrize("missing", [None, "", "  "])
 def test_no_magic_word_isnt_counted(app, people, missing):
     for _ in range(MAGIC_WORD_FAILURE_LIMIT + 1):
         assert warning(create(people, "alice", missing)) == views.MISSING_MAGIC_WORD

@@ -1025,7 +1025,9 @@ def check_magic_word(magic_word, mode):
             if get_magic_word(mode, data, time_offset=offset) == magic_word:
                 return True
         return False
-    return get_magic_word(mode, data) == magic_word
+    # Trimmed like the word sent (see magic_word_error), so a space saved by
+    # staff doesn't lock everyone out.
+    return get_magic_word(mode, data).strip() == magic_word
 
 
 # Wrong magic words one person may send in a course before they're refused there for a while, so
@@ -1102,6 +1104,10 @@ def magic_word_error(magic_word):
     """The warning for a wrong magic word, or for someone who has typed too
     many lately, or None if it's right (or the course has none). Needed to
     make a ticket, and in party mode to make or join a group."""
+    # Phone keyboards add a space after a tapped suggestion, and the magic
+    # word field is text, which shows them.
+    if isinstance(magic_word, str):
+        magic_word = magic_word.strip()
     # Read once, so the whole request is judged under one mode.
     mode = magic_word_mode()
     # With no magic word to guess, wrong guesses from before don't matter.

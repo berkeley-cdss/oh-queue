@@ -65,10 +65,19 @@ export function RequestForm(props) {
       <div className="mb-3">
         <input
           className="form-control form-control-lg"
-          type="password"
+          // Text, not password: see MAGIC_WORD_ATTRIBUTES in common.js.
+          type="text"
           id="magic-word"
           name="magic_word"
           aria-label="Magic Word"
+          autoComplete="off"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          data-1p-ignore=""
+          data-lpignore="true"
+          data-bwignore=""
+          data-form-type="other"
           placeholder="Magic Word"
           required
           disabled={disabled}
