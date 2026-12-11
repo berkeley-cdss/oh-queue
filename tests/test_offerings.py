@@ -14,7 +14,7 @@ from oh_queue.models import (
     User,
     db,
 )
-from tests.conftest import COURSE, canvas_sign_in, log_in, role
+from tests.conftest import COURSE, canvas_sign_in, log_in, parameters_sent, role
 
 OTHER = "/offerings/202"
 
@@ -268,3 +268,10 @@ def test_a_hidden_linked_course_comes_back_with_its_key_and_data(client):
     with client.application.app_context():
         assert [(o.canvas_id, o.key, o.hidden) for o in Offering.query] == [(101, "cs61a", False)]
     assert [a["name"] for a in connect(client, COURSE)["assignments"]] == ["Hog"]
+
+
+@pytest.mark.parametrize("canvas_id", [101, "101"])
+def test_an_offering_is_looked_up_by_number_whether_its_id_is_sent_as_one_or_as_text(app, canvas_id):
+    with parameters_sent(app, "offerings") as sent, app.app_context():
+        assert Offering.for_canvas_id(canvas_id).key == "cs61a"
+    assert 101 in sent and "101" not in sent

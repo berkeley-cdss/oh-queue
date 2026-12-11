@@ -2,10 +2,9 @@
 doesn't have gets a 4xx or a warning, never a 500."""
 
 import pytest
-from sqlalchemy import event
 
 from oh_queue.models import Assignment, Group, GroupStatus, Location, Offering, Ticket, TicketStatus, User, db
-from tests.conftest import COURSE, log_in
+from tests.conftest import COURSE, log_in, parameters_sent
 
 ENDPOINTS = [
     "connect", "refresh_magic_word", "create", "next", "delete", "resolve", "juggle", "assign",
@@ -221,23 +220,9 @@ def test_ids_too_big_for_a_column_are_refused(app, people, name, payload):
 
 @pytest.fixture()
 def lookups(app):
-    """The parameters of each query of the assignment or location table, as
-    sent to the database. Postgres refuses to compare text with an id column,
-    failing the request, but SQLite, which the tests use, compares them anyway:
-    so tests of ids sent as text check these rather than only the answer."""
-    sent = []
-
-    def record(conn, cursor, statement, parameters, context, executemany):
-        if statement.lstrip().startswith("SELECT") and (
-            "FROM assignment" in statement or "FROM location" in statement
-        ):
-            sent.extend(parameters)
-
-    with app.app_context():
-        engine = db.engine
-    event.listen(engine, "before_cursor_execute", record)
-    yield sent
-    event.remove(engine, "before_cursor_execute", record)
+    """What each query of the assignment or location table sent the database."""
+    with parameters_sent(app, "assignment", "location") as sent:
+        yield sent
 
 
 def assert_looked_up_as_numbers(sent, *ids):
