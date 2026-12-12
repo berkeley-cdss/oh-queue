@@ -322,6 +322,7 @@ export class TicketButtons extends React.Component {
     return (
       <div className="row">
         <div className="col-12 col-md-6 offset-md-3">
+          <hr />
           <div className="card card-body bg-body-tertiary">{contents}</div>
         </div>
       </div>
