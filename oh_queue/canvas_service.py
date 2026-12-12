@@ -1,7 +1,10 @@
 """The Canvas API calls made when someone signs in."""
 
+import requests
 from canvasapi import Canvas
+from canvasapi.exceptions import CanvasException
 from flask import current_app
+from requests.adapters import HTTPAdapter
 
 from oh_queue.fake_canvas import FakeCanvas
 from oh_queue.models import can_be_offering
@@ -16,6 +19,27 @@ SCOPES = [
 # Enrollment types as the user courses endpoint reports them.
 STAFF_ENROLLMENT_TYPES = {"ta", "teacher"}
 
+# Seconds to wait for each Canvas request, as in seating and sections, so a hung
+# Canvas can't hold a request thread for the server's whole timeout.
+REQUEST_TIMEOUT = 10
+
+
+class _TimeoutAdapter(HTTPAdapter):
+    """Gives each request a timeout: canvasapi sets none and has no setting for one."""
+
+    def __init__(self, timeout):
+        super().__init__()
+        self.timeout = timeout
+
+    def send(self, request, **kwargs):
+        kwargs["timeout"] = kwargs.get("timeout") or self.timeout
+        return super().send(request, **kwargs)
+
+
+def is_canvas_failure(error: Exception) -> bool:
+    """Whether an error is Canvas refusing, failing or not answering in time."""
+    return isinstance(error, (CanvasException, requests.RequestException))
+
 
 def is_mock_canvas() -> bool:
     """Whether to use the fake Canvas (fake_canvas.py) rather than bCourses, as in
@@ -26,7 +50,11 @@ def is_mock_canvas() -> bool:
 def _client(access_token: str) -> Canvas | FakeCanvas:
     if is_mock_canvas():
         return FakeCanvas()
-    return Canvas(current_app.config["CANVAS_SERVER_URL"], access_token)
+    client = Canvas(current_app.config["CANVAS_SERVER_URL"], access_token)
+    session = client._Canvas__requester._session
+    session.mount("https://", _TimeoutAdapter(REQUEST_TIMEOUT))
+    session.mount("http://", _TimeoutAdapter(REQUEST_TIMEOUT))
+    return client
 
 
 def get_profile(user_id, access_token: str) -> dict:

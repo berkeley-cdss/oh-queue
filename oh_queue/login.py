@@ -8,6 +8,7 @@ from flask_login import LoginManager, current_user, login_user, logout_user
 from markupsafe import escape
 
 from oh_queue import canvas_service
+from oh_queue.errors import error_page
 from oh_queue.models import User, db, with_email
 from oh_queue.offering import current_offering, in_offering
 
@@ -122,7 +123,16 @@ def complete_login(token: dict):
 def finish_login(token: dict):
     """Sign in from a Canvas OAuth token response, then go back to the page the
     person came from. The dev login (dev_login.py) uses it too."""
-    complete_login(token)
+    try:
+        complete_login(token)
+    except Exception as error:
+        if not canvas_service.is_canvas_failure(error):
+            raise
+        # Before anything is saved: the Canvas calls come first.
+        current_app.logger.warning("Couldn't get a signing-in user's profile or courses from Canvas: %s", error)
+        return error_page("Couldn't sign you in",
+                          "bCourses signed you in, but the queue couldn't get your profile and courses from it. "
+                          "Try again in a few minutes.", 502)
     return _after_login()
 
 
