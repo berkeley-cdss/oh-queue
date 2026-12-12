@@ -263,6 +263,7 @@ export function PartyGroupLayout({
           </div>
           <div className="row">
             <div className="col-12 col-md-6 offset-md-3">
+              <hr />
               <UpdateAssignmentBox
                 state={state}
                 elem={group}
@@ -277,7 +278,7 @@ export function PartyGroupLayout({
           </div>
           <hr />
           {(onlineButtons || actionButton) && (
-            <div className="row">
+            <div className="row mb-3">
               <div className="col-12 col-md-6 offset-md-3">
                 <div className="card card-body bg-body-tertiary d-grid gap-2">
                   {onlineButtons}
