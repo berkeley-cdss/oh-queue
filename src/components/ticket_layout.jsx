@@ -170,6 +170,8 @@ export function TicketLayout({ loadTicket, state }) {
           <div className="row">
             <div className="col-12 col-md-6 offset-md-3">
               <hr />
+              {/* No key needed: each ticket gets a new page (ByID in app.jsx),
+                  so a draft typed here doesn't carry over to the next one. */}
               <ChatBox
                 // A resolved or deleted ticket's chat closes with it. A group's
                 // ticket shows the group's page, whose chat stays open while
