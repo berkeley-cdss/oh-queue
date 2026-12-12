@@ -124,7 +124,9 @@ export class TicketButtons extends React.Component {
   }
 
   render() {
-    let { embedded, state, ticket } = this.props;
+    // links: whether to offer the call and document of the help, which only
+    // those helping it and those it's for may join.
+    let { embedded, links = true, state, ticket } = this.props;
     let staff = isStaff(state);
 
     function makeButton(text, style, action) {
@@ -164,13 +166,13 @@ export class TicketButtons extends React.Component {
         ticket.call_url,
         ticket.helper.call_url,
       );
-      if (!embedded && callLink) {
+      if (links && callLink) {
         onlineButtons.push(
           makeButton("Join Call", "success", () => openLink(callLink)),
         );
       }
       const docLink = firstWebLink(ticket.doc_url, ticket.helper.doc_url);
-      if (!embedded && docLink) {
+      if (links && docLink) {
         onlineButtons.push(
           makeButton("Open Shared Document", "info", () => openLink(docLink)),
         );

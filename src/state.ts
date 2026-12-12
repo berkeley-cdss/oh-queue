@@ -499,7 +499,7 @@ export function isGroupMissing(state: State, id: number): boolean {
   return state.missingGroups.has(id);
 }
 
-function groupIsActive(group: Group): boolean {
+export function groupIsActive(group: Group): boolean {
   return group.group_status === "active";
 }
 
