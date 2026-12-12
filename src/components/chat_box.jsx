@@ -8,7 +8,16 @@ import { CharacterCount } from "./character_count";
 
 // canChat: whether the person may see and send its messages: a group's chat is
 // only for its members and staff, and others are sent none of its messages.
-export function ChatBox({ canChat = true, currentUser, id, mode, messages }) {
+// closed: a resolved or deleted ticket's chat, whose history is shown with no
+// way to add to it, as the server refuses new messages.
+export function ChatBox({
+  canChat = true,
+  closed = false,
+  currentUser,
+  id,
+  mode,
+  messages,
+}) {
   const [typed, setTyped] = React.useState("");
   const historyRef = React.useRef();
 
@@ -127,46 +136,54 @@ export function ChatBox({ canChat = true, currentUser, id, mode, messages }) {
   return (
     <section className="card chat-box" aria-labelledby={`chat-${mode}-${id}`}>
       <h2 className="card-header h6" id={`chat-${mode}-${id}`}>
-        Chat
+        {closed
+          ? "Chat"
+          : currentUser.isStaff
+            ? "Chat (students: 200 message limit)"
+            : "Chat (200 message limit)"}
       </h2>
       <div className="card-body">
         <div className="chat-history" ref={historyRef} role="log">
           {body}
         </div>
-        <form
-          className="input-group chat-input"
-          onSubmit={(e) => {
-            e.preventDefault();
-            postMessage();
-          }}
-        >
-          <input
-            type="text"
-            className="form-control"
-            aria-label="Message"
-            placeholder={
-              canChat ? "Type a message..." : "Join the group to chat"
-            }
-            disabled={!canChat}
-            maxLength={MAX_TEXT_LENGTH}
-            aria-describedby={`chat-${mode}-${id}-count`}
-            onChange={handleChange}
-            value={typed}
-          />
-          <button
-            className="btn btn-outline-secondary"
-            type="submit"
-            aria-label="Send"
-            disabled={!canChat}
-          >
-            <SendFill aria-hidden="true" />
-          </button>
-        </form>
-        <CharacterCount
-          id={`chat-${mode}-${id}-count`}
-          length={typed.length}
-          max={MAX_TEXT_LENGTH}
-        />
+        {!closed && (
+          <>
+            <form
+              className="input-group chat-input"
+              onSubmit={(e) => {
+                e.preventDefault();
+                postMessage();
+              }}
+            >
+              <input
+                type="text"
+                className="form-control"
+                aria-label="Message"
+                placeholder={
+                  canChat ? "Type a message..." : "Join the group to chat"
+                }
+                disabled={!canChat}
+                maxLength={MAX_TEXT_LENGTH}
+                aria-describedby={`chat-${mode}-${id}-count`}
+                onChange={handleChange}
+                value={typed}
+              />
+              <button
+                className="btn btn-outline-secondary"
+                type="submit"
+                aria-label="Send"
+                disabled={!canChat}
+              >
+                <SendFill aria-hidden="true" />
+              </button>
+            </form>
+            <CharacterCount
+              id={`chat-${mode}-${id}-count`}
+              length={typed.length}
+              max={MAX_TEXT_LENGTH}
+            />
+          </>
+        )}
       </div>
     </section>
   );

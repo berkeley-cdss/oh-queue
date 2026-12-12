@@ -1025,7 +1025,9 @@ def check_magic_word(magic_word, mode):
             if get_magic_word(mode, data, time_offset=offset) == magic_word:
                 return True
         return False
-    return get_magic_word(mode, data) == magic_word
+    # Trimmed like the word sent (see magic_word_error), so a space saved by
+    # staff doesn't lock everyone out.
+    return get_magic_word(mode, data).strip() == magic_word
 
 
 # Wrong magic words one person may send in a course before they're refused there for a while, so
@@ -1102,6 +1104,10 @@ def magic_word_error(magic_word):
     """The warning for a wrong magic word, or for someone who has typed too
     many lately, or None if it's right (or the course has none). Needed to
     make a ticket, and in party mode to make or join a group."""
+    # Phone keyboards add a space after a tapped suggestion, and the magic
+    # word field is text, which shows them.
+    if isinstance(magic_word, str):
+        magic_word = magic_word.strip()
     # Read once, so the whole request is judged under one mode.
     mode = magic_word_mode()
     # With no magic word to guess, wrong guesses from before don't matter.
@@ -1223,7 +1229,9 @@ def create(form):
     too_long = text_error(form, TICKET_TEXT)
     if too_long:
         return too_long
-    assignment_id = form.get("assignment_id")
+    # As a number, as create_group reads it: the form sends it as text, which
+    # Postgres won't compare with the id column.
+    assignment_id = as_id(form.get("assignment_id"))
     location_id = form.get("location_id")
     question = form.get("question")
     description = form.get("description") or config_value("default_description")
@@ -1645,12 +1653,17 @@ def unshuffle_tickets(ticket_ids):
 
 
 @api("load_ticket")
-@is_staff
+@logged_in
 def load_ticket(ticket_id):
+    """A ticket the page doesn't have, such as an old one opened from a ticket
+    history: off the queue, so no poll sends it until the page's URL names it
+    (tickets_state). Only to whoever connect would send it to, and otherwise
+    the same answer as a ticket that doesn't exist, so no one learns which
+    ids are someone else's."""
     if not ticket_id:
         return socket_error("Invalid ticket ID")
     ticket = Ticket.query.filter_by(course=get_course(), id=ticket_id).one_or_none()
-    if ticket:
+    if ticket and can_view_ticket(ticket):
         return ticket_json(ticket)
 
 
@@ -2028,6 +2041,11 @@ def send_chat_message(data):
         chat = Ticket.query.filter_by(course=get_course(), id=event_id).one_or_none()
         if not has_ticket_access(chat):
             return socket_unauthorized()
+        # A closed ticket's chat is a record of the help given, like the rest
+        # of it: a page left open on it can't add to it.
+        if chat.status not in active_statuses:
+            return socket_error("This ticket is closed, so its chat can't take new messages.",
+                                category="warning", ticket_id=chat.id)
     else:
         chat = Group.query.filter_by(course=get_course(), id=event_id).one_or_none()
         if not has_group_access(chat):

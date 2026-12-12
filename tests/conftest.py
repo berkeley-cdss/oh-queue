@@ -6,6 +6,7 @@ gets empty tables, except for one offering: CS 61A, Canvas course 101, stored
 under the key the per-course sites used.
 """
 
+import contextlib
 import os
 import tempfile
 import zlib
@@ -28,6 +29,7 @@ os.environ.update(TEST_ENV)
 
 import pytest  # noqa: E402
 from flask_migrate import Migrate  # noqa: E402
+from sqlalchemy import event  # noqa: E402
 
 from oh_queue import app as flask_app  # noqa: E402
 from oh_queue import canvas_service  # noqa: E402
@@ -65,6 +67,28 @@ def app():
     with flask_app.app_context():
         sqlalchemy_db.session.remove()
         sqlalchemy_db.drop_all()
+
+
+@contextlib.contextmanager
+def parameters_sent(app, *tables):
+    """Collects the parameters of each SELECT from any of ``tables``, as sent
+    to the database. Postgres, in production, refuses to compare text with an
+    integer column (or a number with a text one), failing the request, but
+    SQLite, which the tests use, compares them anyway: so a test of a value
+    sent as the wrong type checks these, not only the answer."""
+    sent = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().startswith("SELECT") and any(f"FROM {table}" in statement for table in tables):
+            sent.extend(parameters)
+
+    with app.app_context():
+        engine = sqlalchemy_db.engine
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield sent
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
 
 
 @pytest.fixture()

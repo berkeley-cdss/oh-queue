@@ -36,6 +36,25 @@
   --bs-btn-border-color: #5c636a;
 }
 
+/* Resolve and Requeue, in the page's link blue (Founders Rock, a shade darker so white
+   text on it has 4.5:1 contrast), so they stand out from the outline buttons beside
+   them without taking Berkeley Blue from the Resolve and Next buttons. */
+.btn-founders-rock {
+  --bs-btn-color: #fff;
+  --bs-btn-bg: var(--link-blue);
+  --bs-btn-border-color: var(--link-blue);
+  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-bg: #2f6a8a;
+  --bs-btn-hover-border-color: #2f6a8a;
+  --bs-btn-focus-shadow-rgb: 57, 121, 155;
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: #295d79;
+  --bs-btn-active-border-color: #295d79;
+  --bs-btn-disabled-color: #fff;
+  --bs-btn-disabled-bg: var(--link-blue);
+  --bs-btn-disabled-border-color: var(--link-blue);
+}
+
 /* Links in an alert take the alert's own darker color, as Bootstrap's .alert-link does,
    since the page's link blue is too light on the alerts' tinted backgrounds. They're
    underlined, so they don't rely on color alone. */

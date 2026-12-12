@@ -124,7 +124,9 @@ export class TicketButtons extends React.Component {
   }
 
   render() {
-    let { embedded, state, ticket } = this.props;
+    // links: whether to offer the call and document of the help, which only
+    // those helping it and those it's for may join.
+    let { embedded, links = true, state, ticket } = this.props;
     let staff = isStaff(state);
 
     function makeButton(text, style, action) {
@@ -164,36 +166,46 @@ export class TicketButtons extends React.Component {
         ticket.call_url,
         ticket.helper.call_url,
       );
-      if (!embedded && callLink) {
+      if (links && callLink) {
         onlineButtons.push(
           makeButton("Join Call", "success", () => openLink(callLink)),
         );
       }
       const docLink = firstWebLink(ticket.doc_url, ticket.helper.doc_url);
-      if (!embedded && docLink) {
+      if (links && docLink) {
         onlineButtons.push(
           makeButton("Open Shared Document", "info", () => openLink(docLink)),
         );
       }
 
-      bottomButtons.push(makeButton("Resolve", "default", this.resolve));
-      if (staff) {
-        if (isTicketHelper(state, ticket)) {
-          topButtons.push(
-            makeButton(
-              "Resolve and Next in Room",
-              "primary",
-              this.resolveAndLocalNext,
-            ),
-          );
-          topButtons.push(
-            makeButton("Resolve and Next", "primary", this.resolveAndNext),
-          );
-          topButtons.push(
-            makeButton("Come Back Later", "warning", this.comeBackLater),
-          );
-          bottomButtons.push(makeButton("Requeue", "default", this.unassign));
-        } else {
+      const resolveButton = makeButton(
+        "Resolve",
+        "founders-rock",
+        this.resolve,
+      );
+      if (staff && isTicketHelper(state, ticket)) {
+        // The helper's three ways to resolve sit together; Requeue and
+        // Come Back Later, which hand the ticket on, go below the line.
+        topButtons.push(resolveButton);
+        topButtons.push(
+          makeButton(
+            "Resolve and Next in Room",
+            "primary",
+            this.resolveAndLocalNext,
+          ),
+        );
+        topButtons.push(
+          makeButton("Resolve and Next", "primary", this.resolveAndNext),
+        );
+        bottomButtons.push(
+          makeButton("Requeue", "founders-rock", this.unassign),
+        );
+        bottomButtons.push(
+          makeButton("Come Back Later", "warning", this.comeBackLater),
+        );
+      } else {
+        bottomButtons.push(resolveButton);
+        if (staff) {
           topButtons.push(makeButton("Reassign", "warning", this.reassign));
           topButtons.push(makeButton("Next Ticket", "default", this.next));
         }
@@ -231,7 +243,9 @@ export class TicketButtons extends React.Component {
           );
         }
         bottomButtons.push(makeButton("Delete", "danger", this.delete));
-        bottomButtons.push(makeButton("Resolve", "default", this.resolve));
+        bottomButtons.push(
+          makeButton("Resolve", "founders-rock", this.resolve),
+        );
       } else {
         if (isWaiting) {
           const remainingTime = ticketTimeToReRequest(ticket);
@@ -246,7 +260,9 @@ export class TicketButtons extends React.Component {
             makeButton("Re-request help", "warning", this.rerequest),
           );
         }
-        bottomButtons.push(makeButton("Resolve", "default", this.resolve));
+        bottomButtons.push(
+          makeButton("Resolve", "founders-rock", this.resolve),
+        );
       }
     }
     if (ticket.status === "rerequested") {
@@ -263,7 +279,9 @@ export class TicketButtons extends React.Component {
             makeButton("Release hold", "danger", this.releaseToAnyone),
           );
         }
-        bottomButtons.push(makeButton("Resolve", "default", this.resolve));
+        bottomButtons.push(
+          makeButton("Resolve", "founders-rock", this.resolve),
+        );
       } else {
         topButtons.push(
           makeButton("Help re-requested, wait for staff", "warning disabled"),

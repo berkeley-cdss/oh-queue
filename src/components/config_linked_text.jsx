@@ -8,6 +8,7 @@ export function ConfigLinkedText({
   lines = 1,
   placeholder,
   title,
+  description,
   label,
   optional,
   maxLength,
@@ -26,6 +27,11 @@ export function ConfigLinkedText({
                 {title}
               </label>
             )}
+            {description && (
+              <p id={`${id}-description`} className="form-text mt-0">
+                {description}
+              </p>
+            )}
             <Input
               id={id}
               type="text"
@@ -37,7 +43,11 @@ export function ConfigLinkedText({
               placeholder={placeholder}
               rows={lines}
               maxLength={maxLength}
-              aria-describedby={maxLength ? `${id}-count` : undefined}
+              aria-describedby={
+                [description && `${id}-description`, maxLength && `${id}-count`]
+                  .filter(Boolean)
+                  .join(" ") || undefined
+              }
             />
             {maxLength && (
               <CharacterCount

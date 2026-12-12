@@ -150,6 +150,222 @@ def test_group_page(site, app):
     assert site.console_errors() == []
 
 
+def group_ticket_seen_by_staff(site, app, description="Stuck on the base case"):
+    """A group with a pending ticket, the student in it, and this description; staff
+    signed in. The ticket's and the group's ids."""
+    staff_and_student_signed_in(site)
+    ticket_id, group_id = group_with_a_ticket(app, STUDENT.email)
+    with app.app_context():
+        db.session.get(Group, group_id).description = description
+        db.session.commit()
+    site.log_in(STAFF)
+    return ticket_id, group_id
+
+
+def test_group_ticket_page_is_the_group_page(site, app):
+    """A group's ticket, opened from the queue, shows the group's page, with its members
+    and description, through helping it to resolving it."""
+    ticket_id, group_id = group_ticket_seen_by_staff(site, app)
+    site.visit(f"{COURSE}/tickets/{ticket_id}")
+    site.wait(lambda: "Stuck on the base case" in site.text())
+    text = site.text()
+    assert "Ticket Maker" in text and STUDENT.name in text
+    assert "Group's Ticket" in text and "Join Group" in text
+    assert "associated with a group" not in text
+    site.button("Help").click()
+    site.wait(lambda: "Being helped by you" in site.text())
+    assert "Stuck on the base case" in site.text()
+    assert "is being helped by" not in site.text()
+    # Resolved, it stays, so it can be revived or the next one helped...
+    site.button("Resolve").click()
+    site.wait(lambda: "Resolved by you" in site.text())
+    assert site.button("Revive") and site.button("Next Ticket")
+    with app.app_context():
+        assert db.session.get(Ticket, ticket_id).status.name == "resolved"
+    # ...but the group's own page, from the party tab, leaves it out.
+    site.visit(f"{COURSE}/groups/{group_id}")
+    site.wait(lambda: "Stuck on the base case" in site.text())
+    assert "Resolved by you" not in site.text()
+    assert site.console_errors() == []
+
+
+def test_group_ticket_page_says_who_is_helping(site, app):
+    """Staff opening a group's ticket someone else is helping are told who."""
+    site.log_in(ADMIN)
+    site.visit(COURSE + "/")
+    ticket_id, _ = group_ticket_seen_by_staff(site, app)
+    with app.app_context():
+        ticket = db.session.get(Ticket, ticket_id)
+        ticket.status = TicketStatus.assigned
+        ticket.helper = User.query.filter_by(email=ADMIN.email).one()
+        db.session.commit()
+    site.visit(f"{COURSE}/tickets/{ticket_id}")
+    site.wait(lambda: f"This group is being helped by {ADMIN.name}." in site.text())
+    assert "Stuck on the base case" in site.text()
+    assert site.button("Reassign")
+    assert site.console_errors() == []
+
+
+def join_call_buttons(site):
+    return site.driver.find_elements(By.XPATH, '//button[normalize-space()="Join Call"]')
+
+
+@pytest.mark.parametrize("online", [True, False])
+def test_group_ticket_page_offers_the_helpers_call(site, app, online):
+    """The staff member helping a group with no call of its own joins theirs from the
+    group's ticket, in any room, as from any ticket; the group's members get it too,
+    on the ticket's page and the group's."""
+    ticket_id, group_id = group_ticket_seen_by_staff(site, app)
+    with app.app_context():
+        Location.query.filter_by(name="Cory 247").one().online = online
+        staff = User.query.filter_by(email=STAFF.email).one()
+        staff.call_url = "https://example.edu/staff-call"
+        ticket = db.session.get(Ticket, ticket_id)
+        ticket.status = TicketStatus.assigned
+        ticket.helper = staff
+        db.session.commit()
+    site.visit(f"{COURSE}/tickets/{ticket_id}")
+    site.wait(lambda: "Being helped by you" in site.text())
+    assert len(join_call_buttons(site)) == 1
+    site.log_in(STUDENT)
+    for page in (f"tickets/{ticket_id}", f"groups/{group_id}"):
+        site.visit(f"{COURSE}/{page}")
+        site.wait(lambda: "Your Ticket" in site.text())
+        assert len(join_call_buttons(site)) == 1 and site.button("Leave Group")
+    # On hold, the ticket keeps its helper, who may be helping someone else in their
+    # call: the members aren't sent to it. The page's next poll brings the change.
+    set_ticket_status(app, ticket_id, TicketStatus.juggled)
+    site.wait(lambda: not join_call_buttons(site), timeout=POLL_WAIT)
+    assert "Leave Group" in site.text()
+    assert site.console_errors() == []
+
+
+def test_group_ticket_page_offers_one_call(site, app):
+    """A group with a call of its own, being helped in an online room: its members are
+    offered the one call, not the group's and the ticket's both."""
+    ticket_id, group_id = group_ticket_seen_by_staff(site, app)
+    with app.app_context():
+        Location.query.filter_by(name="Cory 247").one().online = True
+        group = db.session.get(Group, group_id)
+        group.call_url = "https://example.edu/group-call"
+        ticket = db.session.get(Ticket, ticket_id)
+        ticket.call_url = group.call_url
+        ticket.status = TicketStatus.assigned
+        ticket.helper = User.query.filter_by(email=STAFF.email).one()
+        db.session.commit()
+    site.log_in(STUDENT)
+    site.visit(f"{COURSE}/tickets/{ticket_id}")
+    site.wait(lambda: "Your Ticket" in site.text())
+    assert len(join_call_buttons(site)) == 1
+    # Waiting for help, they still have the group's own.
+    set_ticket_status(app, ticket_id, TicketStatus.pending)
+    site.wait(lambda: "Queued" in site.text(), timeout=POLL_WAIT)
+    assert len(join_call_buttons(site)) == 1
+    assert site.console_errors() == []
+
+
+def test_group_page_keeps_its_call_when_its_ticket_moves(site, app):
+    """A group's ticket moved to another room has a call of its own there: while it's
+    helped, the members still have the group's call too."""
+    ticket_id, group_id = group_ticket_seen_by_staff(site, app)
+    with app.app_context():
+        Location.query.filter_by(name="Cory 247").one().online = True
+        soda = Location(name="Soda 271", course="cs61a", visible=True, online=True, link="")
+        db.session.add(soda)
+        db.session.flush()
+        db.session.get(Group, group_id).call_url = "https://example.edu/group-call"
+        ticket = db.session.get(Ticket, ticket_id)
+        ticket.location_id = soda.id
+        ticket.call_url = "https://example.edu/ticket-call"
+        ticket.status = TicketStatus.assigned
+        ticket.helper = User.query.filter_by(email=STAFF.email).one()
+        db.session.commit()
+    site.log_in(STUDENT)
+    site.visit(f"{COURSE}/groups/{group_id}")
+    site.wait(lambda: "Your Ticket" in site.text())
+    assert len(join_call_buttons(site)) == 2
+    assert site.console_errors() == []
+
+
+def test_group_page_keeps_the_help_call_from_others(site, app):
+    """A student outside a group, on its page, isn't offered the call where staff
+    are helping it, even in a room with a link of its own."""
+    staff_and_student_signed_in(site)
+    ticket_id, group_id = group_with_a_ticket(app)
+    with app.app_context():
+        location = Location.query.filter_by(name="Cory 247").one()
+        location.online = True
+        location.link = "https://example.edu/room-call"
+        ticket = db.session.get(Ticket, ticket_id)
+        ticket.status = TicketStatus.assigned
+        ticket.helper = User.query.filter_by(email=STAFF.email).one()
+        db.session.commit()
+    site.visit(f"{COURSE}/groups/{group_id}")
+    site.wait(lambda: "Group's Ticket" in site.text())
+    assert "Join Group" in site.text()
+    assert not join_call_buttons(site)
+    assert site.console_errors() == []
+
+
+def test_a_groups_earlier_ticket_page_is_a_ticket(site, app):
+    """A group's resolved ticket, once it has asked for help again, shows as a
+    ticket, not as the group, which has a ticket of its own."""
+    old_ticket_id, group_id = group_ticket_seen_by_staff(site, app)
+    set_ticket_status(app, old_ticket_id, TicketStatus.resolved)
+    new_ticket_id = add_ticket(app, "maker@example.edu")
+    with app.app_context():
+        db.session.get(Group, group_id).ticket_id = new_ticket_id
+        db.session.commit()
+    site.visit(f"{COURSE}/tickets/{old_ticket_id}")
+    site.wait(lambda: "Ticket Maker" in site.text())
+    assert "Stuck on the base case" not in site.text()
+    assert site.button("Revive")
+    site.visit(f"{COURSE}/tickets/{new_ticket_id}")
+    site.wait(lambda: "Stuck on the base case" in site.text())
+    assert site.console_errors() == []
+
+
+def test_group_ticket_page_once_the_group_asks_again(site, app):
+    """A member asks for help again from the page of their group's resolved ticket:
+    the page stays that ticket's, rather than showing the group's new one under the
+    old one's address, with buttons that act on it."""
+    old_ticket_id, _ = group_ticket_seen_by_staff(site, app)
+    set_ticket_status(app, old_ticket_id, TicketStatus.resolved)
+    with app.app_context():
+        ConfigEntry.query.filter_by(course="cs61a", key="is_queue_open").one().value = "true"
+        db.session.commit()
+    site.log_in(STUDENT)
+    site.visit(f"{COURSE}/tickets/{old_ticket_id}")
+    site.button("Ask for Help (as a group)").click()
+    site.wait(lambda: "Stuck on the base case" not in site.text())
+    with app.app_context():
+        assert Ticket.query.filter_by(status=TicketStatus.pending).count() == 1
+    assert "Ticket Maker" in site.text()
+    assert not site.driver.find_elements(By.XPATH, '//button[normalize-space()="Delete"]')
+    assert site.console_errors() == []
+
+
+def test_chat_draft_stays_with_its_ticket(site, app):
+    """A message half typed on one ticket's page isn't left in the box on the next
+    ticket's, where sending it would post it to another student."""
+    staff_and_student_signed_in(site)
+    first = add_ticket(app, STUDENT.email)
+    help_ticket(app, first)
+    with app.app_context():
+        db.session.add(student_in_cs61a("next@example.edu", "Next Student"))
+        db.session.commit()
+    second = add_ticket(app, "next@example.edu")
+    site.log_in(STAFF)
+    site.visit(f"{COURSE}/tickets/{first}")
+    site.wait(lambda: "Being helped by you" in site.text())
+    chat_input(site).send_keys("Half a thought")
+    site.button("Resolve and Next").click()
+    site.wait(lambda: site.driver.current_url.rstrip("/").endswith(f"/tickets/{second}"))
+    box = site.wait(lambda: site.driver.find_elements(By.CSS_SELECTOR, ".chat-box input[aria-label=Message]"))[0]
+    assert box.get_attribute("value") == ""
+    assert site.console_errors() == []
+
+
 def test_request_and_resolve_ticket(site, app):
     # The student asks for help with Hog question 3 in Cory 247...
     site.log_in(STUDENT)
@@ -786,6 +1002,8 @@ def test_joining_a_group_asks_for_the_magic_word(site, app):
     site.wait(lambda: "Magic word" not in site.text())
     site.button("Join Group").click()
     field = site.wait(lambda: site.driver.find_element(By.CSS_SELECTOR, ".swal2-input"))
+    # Not a password field, which browsers offer to save as a login.
+    assert field.get_attribute("type") == "text"
     field.send_keys("oski")
     site.button("Join").click()
     site.button("Leave Group")
@@ -1050,4 +1268,29 @@ def test_late_refusal_shows_on_the_page_open_when_it_comes(site, app):
     site.driver.back()
     site.wait(lambda: site.driver.find_elements(By.CSS_SELECTOR, "textarea.description-box"))
     assert "That description is too long" not in site.text()
+    assert site.console_errors() == []
+
+
+def test_a_hold_is_listed_once_for_staff(site, app):
+    """A hold released to anyone, or one of your own, waits in Waiting for you to pick
+    up; On Hold lists only what other staff are holding."""
+    staff_and_student_signed_in(site)
+    with app.app_context():
+        other = User(email="other-ta@example.edu", name="Other TA")
+        other.set_role("cs61a", is_staff=True)
+        db.session.add_all([other, student_in_cs61a("mine@example.edu", "Mine"),
+                            student_in_cs61a("theirs@example.edu", "Theirs")])
+        db.session.commit()
+        staff_id = User.query.filter_by(email=STAFF.email).one().id
+        other_id = other.id
+    released = add_ticket(app, STUDENT.email)
+    mine = add_ticket(app, "mine@example.edu", helper_id=staff_id)
+    theirs = add_ticket(app, "theirs@example.edu", helper_id=other_id)
+    set_ticket_status(app, released, TicketStatus.juggled)
+    set_ticket_status(app, mine, TicketStatus.juggled)
+    set_ticket_status(app, theirs, TicketStatus.rerequested)
+
+    site.log_in(STAFF)
+    site.visit(COURSE + "/")
+    site.wait(lambda: "Waiting (2)" in site.text() and "On Hold (1)" in site.text())
     assert site.console_errors() == []

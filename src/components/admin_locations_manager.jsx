@@ -10,6 +10,7 @@ export function AdminLocationsManager({ state }) {
       itemType="location"
       columns={["ID", "Name", "Zoom Link (optional)", "Online", "Visibility"]}
       items={Object.values(locations).filter(({ name }) => name !== "Online")}
+      note="New locations start out hidden, so you can finish setting them up (adding a Zoom link, marking them online) before students can choose them. Switch Visibility to Visible when a location is ready."
     >
       {(item) => [
         item.id,

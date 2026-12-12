@@ -64,6 +64,11 @@ export function AdminTicketsManager({ state: { config } }) {
       </div>
       <ConfigLinkedText
         title="Description Template"
+        description={
+          "Text that starts out in the description box when a student asks for help, " +
+          'for them to fill in: for example, headings like "Points of confusion:" ' +
+          'and "Things I\'ve tried:".'
+        }
         placeholder={"Points of confusion:\n\n Things I've tried:"}
         config={config}
         configKey="default_description"

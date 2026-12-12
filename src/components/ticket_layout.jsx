@@ -8,13 +8,14 @@ import { Messages } from "./messages";
 import { Navbar } from "./navbar";
 import { Pronouns } from "./pronouns";
 import { NotFound } from "./not_found";
+import { PartyGroupLayout } from "./party_group_layout";
 import { TicketButtons } from "./ticket_buttons";
 import { UpdateAssignmentBox } from "./update_assignment_box";
 import { UpdateLocationBox } from "./update_location_box";
 import {
   getGroup,
   getTicket,
-  groupIsMine,
+  groupIsActive,
   isActive,
   isLoading,
   isStaff,
@@ -75,10 +76,17 @@ export function TicketLayout({ loadTicket, state }) {
   let location = ticketLocation(state, ticket);
   let question = ticketQuestion(state, ticket);
 
+  // A group's ticket, while the group is open, is shown as the group's page,
+  // the same one its members and staff see from the party tab: its members,
+  // description and ticket together, rather than the ticket's own description,
+  // which says only that it's a group's. Once the group has closed, or has
+  // asked for help again, it's shown as a ticket, with the ticket's own chat:
+  // the page may still have this ticket as the group's, from before the group
+  // asked again, but the group's page would show its new ticket.
   const group = getGroup(state, ticket.group_id);
-  // Whether the person may see and send the chat shown: the group's, if it has
-  // one, is only for its members and staff.
-  const canChat = !group || isStaff(state) || groupIsMine(state, group);
+  if (group && groupIsActive(group) && group.ticket_id === ticket.id) {
+    return <PartyGroupLayout state={state} groupID={group.id} ticketPage />;
+  }
   // A resolved or deleted ticket is kept as it was: the server refuses changes.
   const editable = isActive(ticket) && !ticket.group_id;
 
@@ -86,7 +94,7 @@ export function TicketLayout({ loadTicket, state }) {
     <div>
       <Navbar state={state} mode="queue" />
       <main>
-        <div className="container">
+        <div className="container pb-5">
           <Messages messages={state.messages} />
           {isStaff(state) &&
             ticket.status === "assigned" &&
@@ -99,14 +107,7 @@ export function TicketLayout({ loadTicket, state }) {
           <div className="row ticket">
             <div className="col-12">
               <h2 className="ticket-view-name text-center">
-                {group ? (
-                  // A group with no one in it, rather than a blank page.
-                  group.attendees[0] ? (
-                    `${group.attendees[0].user.shortName}'s Group`
-                  ) : (
-                    "Group"
-                  )
-                ) : ticket.status === "pending" && isStaff(state) ? (
+                {ticket.status === "pending" && isStaff(state) ? (
                   "Help to View Name"
                 ) : (
                   <>
@@ -169,16 +170,17 @@ export function TicketLayout({ loadTicket, state }) {
           <div className="row">
             <div className="col-12 col-md-6 offset-md-3">
               <hr />
-              {/* A group's messages are left out for those who can't see its
-                  chat: a new chat box once they can, rather than one that
-                  takes the messages already there for new ones. */}
+              {/* No key needed: each ticket gets a new page (ByID in app.jsx),
+                  so a draft typed here doesn't carry over to the next one. */}
               <ChatBox
-                key={`${id}-${canChat}`}
-                canChat={canChat}
+                // A resolved or deleted ticket's chat closes with it. A group's
+                // ticket shows the group's page, whose chat stays open while
+                // the group does.
+                closed={!isActive(ticket)}
                 currentUser={state.currentUser}
-                mode={group ? "group" : "ticket"}
-                messages={group ? group.messages : ticket.messages}
-                id={group ? group.id : id}
+                mode="ticket"
+                messages={ticket.messages}
+                id={id}
               />
             </div>
           </div>
