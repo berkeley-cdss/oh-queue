@@ -59,6 +59,42 @@ Production uses the `oh` database on `production-cdss-web-apps-1`, which section
 
 The migrations can't build a database from empty: the first one changes tables that already exist. A new database gets its tables from `flask initdb`, which creates them from the models and marks the database as having every migration. Run it once, before the first deploy, as `oh-app` so that it owns the tables, for example with a Cloud Run job using the released image, the service's account and its variables and secrets: `gcloud run jobs create oh-initdb --image=<image> --service-account=oh-app@production-cdss-web-apps.iam.gserviceaccount.com --command=flask --args=initdb ...`, then `gcloud run jobs execute oh-initdb --wait`, then delete the job.
 
+### One-time setup
+
+The workflow can't grant itself access, so these were done once, by hand. Production doesn't deploy, or can't be opened, without any one of them. seating and sections have the same setup under their own names. Redo a step only for a new project, account, secret or service.
+
+1. **GitHub sends the repository's immutable subject.** Google Cloud only lets the deployer be used by `repo:berkeley-cdss@54645544/oh-queue@1348776886:environment:production`, which names the org and repository by ID, so a repository later created under the same name can't use it. GitHub sends that form only once this repository setting is on; otherwise it sends `repo:berkeley-cdss/oh-queue:...`, and the first `gcloud` command fails with `iam.serviceAccounts.getAccessToken` denied.
+
+   ```
+   gh api -X PUT repos/berkeley-cdss/oh-queue/actions/oidc/customization/sub -F use_default=true -F use_immutable_subject=true
+   ```
+2. **Only the `production` environment can sign in as the deployer.**
+
+   ```
+   gcloud iam service-accounts add-iam-policy-binding oh-gh-actions-deployer@production-cdss-web-apps.iam.gserviceaccount.com --project=production-cdss-web-apps --role=roles/iam.workloadIdentityUser --member=principal://iam.googleapis.com/projects/272077945922/locations/global/workloadIdentityPools/github/subject/repo:berkeley-cdss@54645544/oh-queue@1348776886:environment:production
+   ```
+3. **The deployer can deploy the service as `oh-app`.**
+
+   ```
+   gcloud projects add-iam-policy-binding production-cdss-web-apps --member=serviceAccount:oh-gh-actions-deployer@production-cdss-web-apps.iam.gserviceaccount.com --role=roles/run.developer --condition=None
+   gcloud iam service-accounts add-iam-policy-binding oh-app@production-cdss-web-apps.iam.gserviceaccount.com --project=production-cdss-web-apps --member=serviceAccount:oh-gh-actions-deployer@production-cdss-web-apps.iam.gserviceaccount.com --role=roles/iam.serviceAccountUser
+   ```
+4. **`oh-app` can reach the database and read its secrets.** Without a secret, the deploy fails with "Permission denied on secret". Grant each new secret the workflow adds to `secrets` the same way.
+
+   ```
+   for role in roles/cloudsql.client roles/cloudsql.instanceUser; do
+     gcloud projects add-iam-policy-binding production-cdss-web-apps --member=serviceAccount:oh-app@production-cdss-web-apps.iam.gserviceaccount.com --role=$role --condition=None
+   done
+   for secret in oh-canvas-client-id oh-canvas-client-secret oh-secret-key; do
+     gcloud secrets add-iam-policy-binding $secret --project=production-cdss-web-apps --member=serviceAccount:oh-app@production-cdss-web-apps.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor
+   done
+   ```
+5. **Anyone can open the service.** The first deploy creates the `oh` service private, so every visitor gets 403 until this is run, after that deploy:
+
+   ```
+   gcloud run services add-iam-policy-binding oh --region=us-west1 --project=production-cdss-web-apps --member=allUsers --role=roles/run.invoker
+   ```
+
 ### Production scaling
 
 The workflow's `flags` set production's scaling. Change them there, not in the Cloud Run console, because each deploy applies them again. Removing a flag doesn't reset it, because Cloud Run keeps settings a deploy doesn't mention. To undo one, set its new value (say `--min-instances=0`).
