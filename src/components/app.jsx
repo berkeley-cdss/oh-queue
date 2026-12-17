@@ -330,7 +330,14 @@ export class App extends React.Component {
                     <h1 className="visually-hidden">
                       {window.courseName} Queue
                     </h1>
-                    <PresenceIndicator state={state} />
+                    {/* With presence turned off, the server sends the
+                        counts only to staff. */}
+                    <PresenceIndicator
+                      state={state}
+                      hideWaitTime={
+                        !state.config.show_presence && !isStaff(state)
+                      }
+                    />
                   </main>
                 }
               />

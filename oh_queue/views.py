@@ -469,7 +469,10 @@ def emit_state(attrs, entity=None):
         state["groups"] = [group_json(group) for group in groups]
     if "current_user" in attrs:
         state.update(current_user_state())
-    if "presence" in attrs:
+    is_staff = current_user.is_authenticated and current_user.is_staff
+    # With presence turned off, only staff get the counts: the page hides them
+    # from everyone else, so they aren't sent either.
+    if "presence" in attrs and (is_staff or presence_shown()):
         since = utcnow() - datetime.timedelta(seconds=30)
         online = Heartbeat.recent(get_course(), since)
         out = dict(students=online.filter(~staff_in(get_course())).count())
@@ -486,7 +489,7 @@ def emit_state(attrs, entity=None):
         active_staff = {(email, name) for email, name in helping.union(online_staff)}
         out["staff"] = len(active_staff)
         # Only staff see who's online.
-        if current_user.is_authenticated and current_user.is_staff:
+        if is_staff:
             # In order: a set's differs between server processes, and the page
             # tells an unchanged poll by its answer being the same.
             out["staff_list"] = sorted(active_staff)
@@ -575,9 +578,23 @@ def request_object(body):
     return RequestData(body)
 
 
+# The most ticket ids one request may name. A student's own tickets are one or
+# two; staff act on at most the whole queue at once. Both stay well under the
+# 32,767 parameters pg8000 can send in one query.
+MAX_STUDENT_TICKET_IDS = 100
+MAX_STAFF_TICKET_IDS = 5000
+
+
 def request_ids(body):
-    """A list of row ids, read as as_id reads them."""
-    ids = [as_id(value) for value in body] if isinstance(body, list) else [None]
+    """A list of row ids, read as as_id reads them, no longer than the current
+    user may send."""
+    if not isinstance(body, list):
+        abort(400, "Send a list of ids.")
+    is_staff = current_user.is_authenticated and current_user.is_staff
+    limit = MAX_STAFF_TICKET_IDS if is_staff else MAX_STUDENT_TICKET_IDS
+    if len(body) > limit:
+        abort(400, f"Send at most {limit} ids at once.")
+    ids = [as_id(value) for value in body]
     if None in ids:
         abort(400, "Send a list of ids.")
     return ids
@@ -611,11 +628,14 @@ def api(endpoint):
         @functools.wraps(f)
         def handler():
             body = request.json
-            if parameter is None or (body == {} and optional):
-                # The app sends {} for a request with nothing in it.
-                resp = f()
-            else:
-                resp = f(read(body))
+            try:
+                if parameter is None or (body == {} and optional):
+                    # The app sends {} for a request with nothing in it.
+                    resp = f()
+                else:
+                    resp = f(read(body))
+            except TicketsRefused:
+                resp = socket_unauthorized()
             return jsonify({"action": resp, "updates": g.response_buffer})
 
         bp.add_url_rule(
@@ -1263,6 +1283,24 @@ def create(form):
     return socket_redirect(ticket_id=ticket.id)
 
 
+class TicketsRefused(Exception):
+    """Raised by get_tickets for a student's request naming someone else's
+    ticket; the api decorator answers it as a refusal."""
+
+
+def owned_by_current_user():
+    """owns_ticket as SQL: a ticket with a group is its present members',
+    and one without is its creator's."""
+    in_group = db.exists().where(Group.ticket_id == Ticket.id)
+    member = db.exists().where(
+        Group.ticket_id == Ticket.id,
+        GroupAttendance.group_id == Group.id,
+        GroupAttendance.user_id == current_user.id,
+        GroupAttendance.group_attendance_status == GroupAttendanceStatus.present,
+    )
+    return db.or_(db.and_(~in_group, Ticket.user_id == current_user.id), member)
+
+
 def get_tickets(ticket_ids):
     """The tickets, locked until the request commits, so what an action checks
     and decides from them is still true when it writes: no one else can take,
@@ -1270,9 +1308,17 @@ def get_tickets(ticket_ids):
     tickets take them in the same order rather than each waiting on the other.
     Only the tickets' rows, so a relationship joined onto them can't make
     Postgres refuse the lock (it can't lock the nullable side of an outer
-    join). A request's ids that aren't a list of ids are a 400."""
+    join). A request's ids that aren't a list of ids are a 400.
+
+    A student's request is refused (TicketsRefused) without locking anything
+    if it names a ticket that isn't theirs, so it can't hold up other people's
+    tickets. The check reads only ids, so nothing it saw is reused after the
+    lock: endpoints check owns_ticket again on what the lock read."""
+    tickets = Ticket.query.filter(Ticket.id.in_(request_ids(ticket_ids)), Ticket.course == get_course())
+    if not current_user.is_staff and tickets.filter(~owned_by_current_user()).with_entities(Ticket.id).first():
+        raise TicketsRefused()
     return (
-        Ticket.query.filter(Ticket.id.in_(request_ids(ticket_ids)), Ticket.course == get_course())
+        tickets
         .order_by(Ticket.id)
         .with_for_update(of=Ticket)
         .populate_existing()
@@ -1804,6 +1850,14 @@ def remember_settings(entries):
 
 def config_value(key):
     return course_settings()[key][0]
+
+
+def presence_shown():
+    """Whether the course shows presence to students. A course nobody has
+    loaded a page of has no settings saved yet (init_config adds them), but a
+    poll can still reach it: it gets the default."""
+    default = next(value for key, value, _ in CONFIG_DEFAULTS if key == "show_presence")
+    return course_settings().get("show_presence", (default, True))[0] == "true"
 
 
 def unknown_setting_error(keys):
