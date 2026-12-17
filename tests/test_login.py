@@ -459,3 +459,20 @@ def test_sign_in_keeps_only_the_page_to_go_back_to(client):
     with client.session_transaction() as session:
         assert "kept" not in session
     assert current_user(client)["name"] == "Ta"
+
+
+def test_two_tabs_signing_in_at_once_both_sign_in(client):
+    """Each tab's sign-in has its own OAuth state in the session: the first to
+    finish mustn't drop the second's."""
+    states = []
+    for _ in range(2):
+        location = urlparse(client.get(f"/login/?next={COURSE}/").headers["Location"])
+        states.append(parse_qs(location.query)["state"][0])
+    token = {"user": {"id": 42}, "access_token": "token", "token_type": "Bearer"}
+    for state in states:
+        with patch("authlib.integrations.flask_client.FlaskOAuth2App.fetch_access_token", return_value=token), \
+             patch.object(canvas_service, "get_profile", return_value={"primary_email": "ta@example.edu"}), \
+             patch.object(canvas_service, "get_user_courses", return_value={"101": role(is_staff=True)}):
+            response = client.get(f"/authorized/?code=abc&state={state}")
+        assert response.status_code == 302, response.get_data(as_text=True)
+    assert current_user(client)["isStaff"]

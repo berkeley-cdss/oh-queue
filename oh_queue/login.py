@@ -13,6 +13,9 @@ from oh_queue.models import User, db, with_email
 from oh_queue.offering import current_offering, in_offering
 
 AFTER_LOGIN_KEY = "after_login"
+# Where Authlib keeps each sign-in that's under way until bCourses sends the
+# person back: its OAuth state, not who anyone is.
+OAUTH_STATE_PREFIX = "_state_canvas_"
 # When the user last signed in through Canvas, in the session, as in sections.
 SIGNED_IN_AT_KEY = "signed_in_at"
 # Roles come from Canvas only at sign-in, so a sign-in older than this is
@@ -66,15 +69,16 @@ def _new_session_id():
 
 def _start_new_session():
     """Sign out whoever this browser was signed in as, and empty the session
-    under a new ID, keeping only the page to go back to after signing in. At
-    the start of sign-in, as in sections, so a sign-in that fails doesn't leave
-    the browser signed in as someone else."""
-    after_login = session.get(AFTER_LOGIN_KEY)
+    under a new ID, keeping only the page to go back to after signing in and
+    any other sign-in still under way (in another tab), which would otherwise
+    fail with a mismatched state. At the start of sign-in, as in sections, so
+    a sign-in that fails doesn't leave the browser signed in as someone else."""
+    kept = {key: value for key, value in session.items()
+            if key == AFTER_LOGIN_KEY or key.startswith(OAUTH_STATE_PREFIX)}
     # While the session still has its data: regenerate leaves an empty one alone.
     _new_session_id()
     session.clear()
-    if after_login is not None:
-        session[AFTER_LOGIN_KEY] = after_login
+    session.update(kept)
     # After clearing, so it can still mark a remember cookie from before for deletion.
     logout_user()
 
