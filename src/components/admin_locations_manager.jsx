@@ -39,14 +39,22 @@ export function AdminLocationsManager({ state }) {
           label={`${item.name} online`}
           item={item}
         />,
-        <AdminItemsBooleanField
-          itemType="location"
-          propType="asks_call_link"
-          label={`Who sets ${item.name}'s call link`}
-          item={item}
-          onText="Students"
-          offText="TAs"
-        />,
+        // Only online locations ask for a call link.
+        item.online ? (
+          <AdminItemsBooleanField
+            itemType="location"
+            propType="asks_call_link"
+            label={`Who sets ${item.name}'s call link`}
+            item={item}
+            onText="Students"
+            offText="TAs"
+          />
+        ) : (
+          <>
+            <span aria-hidden="true">—</span>
+            <span className="visually-hidden">Not online</span>
+          </>
+        ),
         <AdminItemsBooleanField
           itemType="location"
           propType="visible"

@@ -671,6 +671,34 @@ def test_admin_saves_settings(site, app):
     assert site.console_errors() == []
 
 
+def location_switches(site):
+    """The Locations page's switches, by their labels' names."""
+    switches = {}
+    for switch in site.driver.find_elements(By.CSS_SELECTOR, "input[role=switch]"):
+        label = site.driver.find_element(By.CSS_SELECTOR, f"label[for='{switch.get_attribute('id')}']")
+        switches[label.get_attribute("textContent")] = switch
+    return switches
+
+
+def test_only_online_locations_say_who_sets_the_call_link(site, app):
+    site.log_in(STAFF)
+    site.visit(COURSE + "/admin/locations")
+    site.wait(lambda: any(name.startswith("Cory 247 online") for name in location_switches(site)))
+    assert not any(name.startswith("Who sets") for name in location_switches(site))
+    assert "Not online" in site.driver.find_element(By.TAG_NAME, "table").get_attribute("textContent")
+
+    next(switch for name, switch in location_switches(site).items() if name.startswith("Cory 247 online")).click()
+    site.wait(lambda: any(name.startswith("Who sets Cory 247's call link") for name in location_switches(site)))
+    next(switch for name, switch in location_switches(site).items() if name.startswith("Who sets")).click()
+
+    def asks_call_link():
+        with app.app_context():
+            return Location.query.filter_by(name="Cory 247").one().asks_call_link
+
+    site.wait(lambda: asks_call_link() is False)
+    assert site.console_errors() == []
+
+
 def ticket_description(app, ticket_id):
     """From a new session each time, so it isn't a copy the session already loaded."""
     with app.app_context():
