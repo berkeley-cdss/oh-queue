@@ -50,3 +50,12 @@ def test_more_helpers_take_no_more_queries(app, people):  # noqa: F811
     presence, three = staff_poll(app, people)
     assert presence["staff"] == 4
     assert three == one
+
+
+def test_presence_turned_off_is_sent_only_to_staff(app, people):  # noqa: F811
+    assert "presence" in connect(people["alice"])
+    assert "presence" in connect(people["visitor"])
+    api(people["staff"], "update_config", {"key": "show_presence", "value": "false"})
+    assert "presence" not in connect(people["alice"])
+    assert "presence" not in connect(people["visitor"])
+    assert connect(people["staff"])["presence"]["staff"] == 1
