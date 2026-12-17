@@ -5,7 +5,7 @@ import Alert from "react-bootstrap/Alert";
 import Collapse from "react-bootstrap/Collapse";
 import { app } from "../app_instance";
 import { MagicWordDisplay } from "./magic_word_display";
-import { isStaff, ticketCount } from "../state";
+import { asksCallLink, isStaff, ticketCount } from "../state";
 
 export let PresenceIndicator = ({ state, hideWaitTime, hideWelcome }) => {
   let presence = state.presence;
@@ -144,7 +144,7 @@ function helpersSetLinks(state) {
     (location) => location.visible && location.online,
   );
   return (
-    online.some((location) => !location.link && !location.asks_call_link) ||
+    online.some((location) => !location.link && !asksCallLink(location)) ||
     (online.length > 0 && state.config.students_set_online_doc === "false")
   );
 }

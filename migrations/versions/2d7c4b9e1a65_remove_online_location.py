@@ -15,9 +15,16 @@ migration can delete them.
 The course's Online location is its first location named exactly Online, as
 the queue found it on Postgres, or else its first named Online ignoring case
 and trailing spaces, as the queue found it on MySQL. (On Postgres, finding
-none, the queue made one named exactly Online, which is the one in use.) Staff
-could name others Online before the name was refused, and the queue hid them
-from everyone: they're hidden, and now appear on the Locations page.
+none, the queue made one named exactly Online, which is the one in use.) It's
+named exactly Online, so the release before this one finds it while this one
+deploys rather than making another.
+
+Staff could name others Online before the name was refused, and the queue hid
+them from everyone, as it compared names: they're hidden, and now appear on
+the Locations page. Where the course has a location named exactly Online,
+only others named exactly so were hidden, as on Postgres; where it doesn't,
+its data is from MySQL, which hid every other location named Online ignoring
+case and trailing spaces.
 
 Revision ID: 2d7c4b9e1a65
 Revises: 163e9ffd3979
@@ -53,12 +60,18 @@ def setting_is_on(key):
 def upgrade():
     with op.batch_alter_table("location") as batch:
         batch.add_column(sa.Column("asks_call_link", sa.Boolean(), nullable=False, server_default=sa.true()))
+    # Before Online is renamed, which would change what the queue hid.
     op.execute(f"""
-        UPDATE location SET asks_call_link = {setting_is_on("students_set_online_link")},
+        UPDATE location SET visible = false
+        WHERE {NAMED_ONLINE} AND id NOT IN ({ONLINE_LOCATIONS}) AND (name = 'Online' OR NOT EXISTS (
+            SELECT 1 FROM location exact WHERE exact.course = location.course AND exact.name = 'Online'
+        ))
+    """)
+    op.execute(f"""
+        UPDATE location SET name = 'Online', asks_call_link = {setting_is_on("students_set_online_link")},
         visible = {setting_is_on("online_active")}
         WHERE id IN ({ONLINE_LOCATIONS})
     """)
-    op.execute(f"UPDATE location SET visible = false WHERE {NAMED_ONLINE} AND id NOT IN ({ONLINE_LOCATIONS})")
 
 
 def downgrade():
