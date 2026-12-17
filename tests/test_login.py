@@ -421,3 +421,41 @@ def test_a_remember_cookie_from_before_is_deleted_the_first_time_its_refused(app
         client.set_cookie("remember_token", encode_cookie(user.get_id()))
     assert current_user(client) is None
     assert client.get_cookie("remember_token") is None
+
+
+def refused_sign_in(client):
+    """A sign-in refused because its email belongs to another bCourses account."""
+    with patch(AUTHORIZE, return_value={"user": {"id": 99}, "access_token": "token"}), \
+         patch.object(canvas_service, "get_profile", return_value={"primary_email": "ta@example.edu"}), \
+         patch.object(canvas_service, "get_user_courses", return_value={}):
+        return client.get("/authorized/?code=abc&state=xyz")
+
+
+def canvas_failed_sign_in(client):
+    with patch(AUTHORIZE, return_value={"user": {"id": 42}, "access_token": "token"}), \
+         patch.object(canvas_service, "get_profile", side_effect=requests.ReadTimeout("read timed out")):
+        return client.get("/authorized/?code=abc&state=xyz")
+
+
+@pytest.mark.parametrize("fail, status", [(refused_sign_in, 403), (canvas_failed_sign_in, 502)])
+def test_a_failed_sign_in_signs_out_whoever_was_signed_in(client, fail, status):
+    log_in(client, "ta@example.edu")
+    before = session_id(client)
+    assert current_user(client)["name"] == "Staff"
+    assert fail(client).status_code == status
+    assert current_user(client) is None
+    # Nor can the old session ID sign them back in.
+    client.set_cookie("session", before)
+    assert current_user(client) is None
+
+
+def test_sign_in_keeps_only_the_page_to_go_back_to(client):
+    log_in(client)
+    with client.session_transaction() as session:
+        session["kept"] = True
+    client.get(f"/login/?next={COURSE}/admin")
+    response = canvas_sign_in(client, "ta@example.edu", {"101": role(is_staff=True)})
+    assert response.headers["Location"].endswith(f"{COURSE}/admin")
+    with client.session_transaction() as session:
+        assert "kept" not in session
+    assert current_user(client)["name"] == "Ta"

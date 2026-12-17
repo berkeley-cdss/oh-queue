@@ -64,6 +64,21 @@ def _new_session_id():
     current_app.session_interface.regenerate(session)
 
 
+def _start_new_session():
+    """Sign out whoever this browser was signed in as, and empty the session
+    under a new ID, keeping only the page to go back to after signing in. At
+    the start of sign-in, as in sections, so a sign-in that fails doesn't leave
+    the browser signed in as someone else."""
+    after_login = session.get(AFTER_LOGIN_KEY)
+    # While the session still has its data: regenerate leaves an empty one alone.
+    _new_session_id()
+    session.clear()
+    if after_login is not None:
+        session[AFTER_LOGIN_KEY] = after_login
+    # After clearing, so it can still mark a remember cookie from before for deletion.
+    logout_user()
+
+
 def _after_login():
     return redirect(session.pop(AFTER_LOGIN_KEY, None) or url_for("offerings"))
 
@@ -97,7 +112,6 @@ def sign_in(canvas_id: str, email: str, name: str, courses: dict, is_global_admi
     user.canvas_synced_at = int(time.time())
     user.is_global_admin = is_global_admin
     db.session.commit()
-    _new_session_id()
     # No remember cookie: it holds no time, so it would sign the user back in
     # with roles from their last sign-in for as long as the browser keeps it.
     login_user(user)
@@ -123,12 +137,14 @@ def complete_login(token: dict):
 def finish_login(token: dict):
     """Sign in from a Canvas OAuth token response, then go back to the page the
     person came from. The dev login (dev_login.py) uses it too."""
+    _start_new_session()
     try:
         complete_login(token)
     except Exception as error:
         if not canvas_service.is_canvas_failure(error):
             raise
-        # Before anything is saved: the Canvas calls come first.
+        # Before anything is saved: the Canvas calls come first. Whoever was
+        # signed in before is signed out, though.
         current_app.logger.warning("Couldn't get a signing-in user's profile or courses from Canvas: %s", error)
         return error_page("Couldn't sign you in",
                           "bCourses signed you in, but the queue couldn't get your profile and courses from it. "
