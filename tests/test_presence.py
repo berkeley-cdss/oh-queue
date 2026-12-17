@@ -1,7 +1,7 @@
 """Who's on staff in the presence count: helpers with an active ticket and staff
 with the queue open, read in a fixed number of queries however many there are."""
 
-from oh_queue.models import Ticket, TicketStatus, User, db
+from oh_queue.models import ConfigEntry, Ticket, TicketStatus, User, db
 from tests.test_chat_loading import connect, statements
 from tests.test_ticket_permissions import api, people  # noqa: F401 (a fixture)
 
@@ -59,3 +59,12 @@ def test_presence_turned_off_is_sent_only_to_staff(app, people):  # noqa: F811
     assert "presence" not in connect(people["alice"])
     assert "presence" not in connect(people["visitor"])
     assert connect(people["staff"])["presence"]["staff"] == 1
+
+
+def test_a_course_with_no_settings_saved_yet_shows_presence(app, people):  # noqa: F811
+    """Settings are saved when someone loads the course's page; a poll can come first."""
+    with app.app_context():
+        ConfigEntry.query.delete()
+        db.session.commit()
+    assert "presence" in connect(people["alice"])
+    assert "presence" in connect(people["visitor"])
