@@ -598,15 +598,17 @@ def test_makes_the_online_location_an_ordinary_one(app_context):
             for key, value in [("online_active", active), ("students_set_online_link", students)]:
                 sql("INSERT INTO config_entries (key, value, public, course) VALUES (:key, :value, true, :course)",
                     key=key, value=value, course=course)
+        # The second Online in cs61a was made by staff, and hidden by the queue.
         for course, name, online, visible in [("cs61a", "Online", True, False), ("data8", "Online", True, True),
-                                              ("cs61a", "Zoom", True, True), ("cs61a", "Cory", False, True)]:
+                                              ("cs61a", "Zoom", True, True), ("cs61a", "Cory", False, True),
+                                              ("cs61a", "Online", False, False)]:
             sql("INSERT INTO location (name, online, link, visible, course) VALUES (:name, :online, '', :visible, :course)",
                 name=name, online=online, visible=visible, course=course)
         upgrade(revision="2d7c4b9e1a65")
         rows = sql("SELECT course, name, visible, asks_call_link FROM location ORDER BY id")
         assert [tuple(row) for row in rows] == [
             ("cs61a", "Online", True, True), ("data8", "Online", False, False),
-            ("cs61a", "Zoom", True, True), ("cs61a", "Cory", True, True)]
+            ("cs61a", "Zoom", True, True), ("cs61a", "Cory", True, True), ("cs61a", "Online", False, True)]
         assert sql("SELECT key FROM config_entries WHERE key IN ('online_active', 'students_set_online_link')") == []
         # New locations ask for a call link.
         db.session.add(Location(name="Soda", online=True, link="", course="cs61a"))
