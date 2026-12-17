@@ -587,39 +587,51 @@ def test_keeps_one_config_entry_per_course_and_key(app_context):
 def test_makes_the_online_location_an_ordinary_one(app_context):
     from oh_queue.models import Location
 
+    def settings():
+        return sql("SELECT course, key, value FROM config_entries ORDER BY course, key")
+
     try:
         stamp(revision="2d7c4b9e1a65")
         downgrade(revision="163e9ffd3979")
         assert "asks_call_link" not in columns("location")
         # cs61a: the online queue on, with students giving the call link.
-        # data8: off, with helpers giving it. cs10: no Online location.
+        # data8: off, with helpers giving it, and its Online location named
+        # as MySQL matched it. cs10: no Online location.
         for course, active, students in [("cs61a", "true", "true"), ("data8", "false", "false"),
                                          ("cs10", "true", "false")]:
             for key, value in [("online_active", active), ("students_set_online_link", students)]:
                 sql("INSERT INTO config_entries (key, value, public, course) VALUES (:key, :value, true, :course)",
                     key=key, value=value, course=course)
+        before = settings()
         # The second Online in cs61a was made by staff, and hidden by the queue.
-        for course, name, online, visible in [("cs61a", "Online", True, False), ("data8", "Online", True, True),
+        for course, name, online, visible in [("cs61a", "Online", True, False), ("data8", "online ", True, True),
                                               ("cs61a", "Zoom", True, True), ("cs61a", "Cory", False, True),
-                                              ("cs61a", "Online", False, False)]:
+                                              ("cs61a", "Online", False, True)]:
             sql("INSERT INTO location (name, online, link, visible, course) VALUES (:name, :online, '', :visible, :course)",
                 name=name, online=online, visible=visible, course=course)
         upgrade(revision="2d7c4b9e1a65")
         rows = sql("SELECT course, name, visible, asks_call_link FROM location ORDER BY id")
         assert [tuple(row) for row in rows] == [
-            ("cs61a", "Online", True, True), ("data8", "Online", False, False),
+            ("cs61a", "Online", True, True), ("data8", "online ", False, False),
             ("cs61a", "Zoom", True, True), ("cs61a", "Cory", True, True), ("cs61a", "Online", False, True)]
-        assert sql("SELECT key FROM config_entries WHERE key IN ('online_active', 'students_set_online_link')") == []
+        # Kept for the release before, which reads them while this one deploys.
+        assert settings() == before
         # New locations ask for a call link.
         db.session.add(Location(name="Soda", online=True, link="", course="cs61a"))
         db.session.commit()
         assert sql("SELECT asks_call_link FROM location WHERE name = 'Soda'") == [(True,)]
         db.session.query(Location).filter_by(name="Soda").delete()
         db.session.commit()
+        # Changed since: cs61a's helpers give the call link, and data8's online
+        # queue is back on, with its settings added back after the upgrade.
+        sql("UPDATE location SET asks_call_link = false WHERE course = 'cs61a' AND name = 'Online' AND online")
+        sql("UPDATE location SET visible = true WHERE course = 'data8'")
+        sql("DELETE FROM config_entries WHERE course = 'data8'")
         downgrade(revision="163e9ffd3979")
         assert "asks_call_link" not in columns("location")
-        assert sql("SELECT course, key, value FROM config_entries ORDER BY course, key") == [
-            ("cs61a", "online_active", "true"), ("cs61a", "students_set_online_link", "true"),
-            ("data8", "online_active", "false"), ("data8", "students_set_online_link", "false")]
+        assert settings() == [
+            ("cs10", "online_active", "true"), ("cs10", "students_set_online_link", "false"),
+            ("cs61a", "online_active", "true"), ("cs61a", "students_set_online_link", "false"),
+            ("data8", "online_active", "true"), ("data8", "students_set_online_link", "false")]
     finally:
         sql("DROP TABLE IF EXISTS alembic_version")
