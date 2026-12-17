@@ -476,3 +476,51 @@ def test_two_tabs_signing_in_at_once_both_sign_in(client):
             response = client.get(f"/authorized/?code=abc&state={state}")
         assert response.status_code == 302, response.get_data(as_text=True)
     assert current_user(client)["isStaff"]
+
+
+def cancelled_sign_in(client, state):
+    """bCourses sending the person back after they chose Cancel."""
+    return client.get(f"/authorized/?error=access_denied&error_description=cancelled&state={state}")
+
+
+def test_cancelling_a_sign_in_signs_out_whoever_was_signed_in(client):
+    log_in(client, "ta@example.edu")
+    location = urlparse(client.get(f"/login/?next={COURSE}/").headers["Location"])
+    state = parse_qs(location.query)["state"][0]
+    assert cancelled_sign_in(client, state).status_code == 403
+    assert current_user(client) is None
+
+
+@pytest.mark.parametrize("state", ["", "made-up"])
+def test_a_link_to_a_cancelled_sign_in_signs_no_one_out(client, state):
+    """Anyone can link to the page bCourses sends people back to: without a
+    sign-in this browser started, it changes nothing."""
+    log_in(client, "ta@example.edu")
+    client.get(f"/login/?next={COURSE}/")
+    assert cancelled_sign_in(client, state).status_code == 403
+    assert current_user(client)["name"] == "Staff"
+
+
+def test_a_request_finishing_after_sign_in_doesnt_bring_the_old_session_back(app, client):
+    """An open page's check-in that read the session before a sign-in (or
+    logout) deleted it mustn't save it again under its old ID."""
+    log_in(client, "ta@example.edu")
+    old = session_id(client)
+    interface = app.session_interface
+    with app.test_request_context(COURSE + "/", headers={"Cookie": f"session={old}"}) as context:
+        # The check-in reads the session...
+        in_flight = interface.open_session(app, context.request)
+        assert in_flight.get("_user_id")
+        # ...then the sign-in in another tab deletes it...
+        client.get("/login/")
+        canvas_failed_sign_in(client)
+        # ...then the check-in finishes, saving the session as it does each request.
+        interface.save_session(app, in_flight, app.response_class())
+    client.set_cookie("session", old)
+    assert current_user(client) is None
+
+
+def test_sessions_are_still_saved_and_kept(client):
+    log_in(client, "ta@example.edu")
+    for _ in range(2):
+        assert current_user(client)["name"] == "Staff"

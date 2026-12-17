@@ -89,7 +89,10 @@ def _after_login():
 
 def sign_in(canvas_id: str, email: str, name: str, courses: dict, is_global_admin: bool,
             pronouns: str | None = None):
-    """Create or update the User for a Canvas user, and sign them in."""
+    """Create or update the User for a Canvas user, and sign them in. The
+    caller starts a new session first (_start_new_session, as finish_login
+    does): this doesn't give the session a new ID, so signing in to one kept
+    from before would let whoever knew its ID use it."""
     # Canvas ids are stable; emails can change, so they're only used to claim
     # someone moved from the per-course sites who hasn't signed in since.
     user = User.query.filter_by(canvas_id=canvas_id).one_or_none()
@@ -123,7 +126,8 @@ def sign_in(canvas_id: str, email: str, name: str, courses: dict, is_global_admi
 
 
 def complete_login(token: dict):
-    """Create or update the signed-in User from a Canvas OAuth token response."""
+    """Create or update the signed-in User from a Canvas OAuth token response.
+    The caller starts a new session first, as for sign_in."""
     canvas_user_id = str(token["user"]["id"])
     access_token = token["access_token"]
     profile = canvas_service.get_profile(canvas_user_id, access_token)
@@ -228,6 +232,14 @@ def create_login_client(app: flask.Flask):
         try:
             token = canvas.authorize_access_token()
         except OAuthError as e:
+            # bCourses sent the person back without signing them in (they
+            # cancelled, say): sign out whoever was signed in, as a sign-in that
+            # fails later does. Only if this browser started that sign-in, which
+            # its state says: anyone can link here, and a link mustn't sign
+            # people out.
+            state = request.args.get("state")
+            if state and session.pop(OAUTH_STATE_PREFIX + state, None) is not None:
+                _start_new_session()
             # The error comes from query parameters anyone can put in a link: escape it.
             return f"Access denied: {escape(e.description or e.error or 'unknown error')}", 403
         return finish_login(token)
