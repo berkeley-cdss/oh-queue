@@ -636,3 +636,33 @@ def test_a_session_deleted_while_its_saved_isnt_inserted_again(app, client):
     assert deleted and inserted == []
     client.set_cookie("session", old)
     assert current_user(client) is None
+
+
+@pytest.mark.parametrize("profile, status", [
+    (requests.ReadTimeout("read timed out"), 502),
+    ({"primary_email": "other@example.edu"}, 403),
+])
+def test_a_later_failure_in_one_tab_keeps_another_tabs_finished_sign_in(client, profile, status):
+    """As when it's cancelled: a sign-in that fails after its token keeps one
+    finished in another tab after it started."""
+    canvas_sign_in(client, "other@example.edu", {}, canvas_user_id=7)
+    states = []
+    for _ in range(2):
+        location = urlparse(client.get(f"/login/?next={COURSE}/").headers["Location"])
+        states.append(parse_qs(location.query)["state"][0])
+    token = {"user": {"id": 42}, "access_token": "token", "token_type": "Bearer"}
+    with patch("authlib.integrations.flask_client.FlaskOAuth2App.fetch_access_token", return_value=token), \
+         patch.object(canvas_service, "get_profile", return_value={"primary_email": "ta@example.edu"}), \
+         patch.object(canvas_service, "get_user_courses", return_value={"101": role(is_staff=True)}):
+        assert client.get(f"/authorized/?code=abc&state={states[1]}").status_code == 302
+    before = session_id(client)
+    get_profile = {"side_effect": profile} if isinstance(profile, Exception) else {"return_value": profile}
+    # Someone else, whose email belongs to another bCourses account.
+    token = {**token, "user": {"id": 43}}
+    with patch("authlib.integrations.flask_client.FlaskOAuth2App.fetch_access_token", return_value=token), \
+         patch.object(canvas_service, "get_profile", **get_profile), \
+         patch.object(canvas_service, "get_user_courses", return_value={}):
+        assert client.get(f"/authorized/?code=abc&state={states[0]}").status_code == status
+    assert current_user(client)["isStaff"]
+    # Under a new ID all the same.
+    assert session_id(client) != before

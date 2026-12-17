@@ -161,13 +161,21 @@ def _complete_login(canvas_user_id: str, access_token: str):
             pronouns=profile.get("pronouns"))
 
 
-def finish_login(token: dict):
+def finish_login(token: dict, keep_newer_sign_in: bool = False):
     """Sign in from a Canvas OAuth token response, then go back to the page the
-    person came from. The dev login (dev_login.py) uses it too."""
+    person came from. The dev login (dev_login.py) uses it too.
+
+    ``keep_newer_sign_in``: another tab finished signing in after this sign-in
+    started. If this one fails, that one stays signed in (under the session's
+    new ID), as when this one is cancelled."""
+    kept = dict(session) if keep_newer_sign_in else None
     _start_new_session()
     try:
         complete_login(token)
     except Exception as error:
+        if kept is not None:
+            session.clear()
+            session.update(kept)
         if not canvas_service.is_canvas_failure(error):
             raise
         # Before anything is saved: the Canvas calls come first. Whoever was
@@ -255,7 +263,8 @@ def create_login_client(app: flask.Flask):
         # for the token.
         state_key = OAUTH_STATE_PREFIX + (request.args.get("state") or "")
         state = session.get(state_key)
-        started_here = isinstance(state, dict) and not _signed_in_since(state)
+        newer_sign_in = isinstance(state, dict) and _signed_in_since(state)
+        started_here = isinstance(state, dict) and not newer_sign_in
         try:
             token = canvas.authorize_access_token()
         except (OAuthError, requests.RequestException) as error:
@@ -273,7 +282,7 @@ def create_login_client(app: flask.Flask):
                                   "bCourses didn't answer the queue. Try again in a few minutes.", 502)
             # The error comes from query parameters anyone can put in a link: escape it.
             return f"Access denied: {escape(error.description or error.error or 'unknown error')}", 403
-        return finish_login(token)
+        return finish_login(token, keep_newer_sign_in=newer_sign_in)
 
     # A POST, so a link or image on another site can't sign people out.
     @app.route("/logout/", methods=["POST"])
