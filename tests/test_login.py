@@ -587,3 +587,18 @@ def test_the_fake_canvas_has_no_tokens_to_revoke(app_context):
     with patch.dict(app_context.config, MOCK_CANVAS=True), patch.object(canvas_service.requests, "delete") as delete:
         revoke_token("dev_access_token")
     delete.assert_not_called()
+
+
+def test_cancelling_one_tabs_sign_in_keeps_another_tabs_finished_sign_in(client):
+    states = []
+    for _ in range(2):
+        location = urlparse(client.get(f"/login/?next={COURSE}/").headers["Location"])
+        states.append(parse_qs(location.query)["state"][0])
+    token = {"user": {"id": 42}, "access_token": "token", "token_type": "Bearer"}
+    with patch("authlib.integrations.flask_client.FlaskOAuth2App.fetch_access_token", return_value=token), \
+         patch.object(canvas_service, "get_profile", return_value={"primary_email": "ta@example.edu"}), \
+         patch.object(canvas_service, "get_user_courses", return_value={"101": role(is_staff=True)}):
+        assert client.get(f"/authorized/?code=abc&state={states[0]}").status_code == 302
+    # The second tab, still on bCourses, is cancelled.
+    assert cancelled_sign_in(client, states[1]).status_code == 403
+    assert current_user(client)["isStaff"]

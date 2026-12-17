@@ -2,7 +2,7 @@ import time
 
 import flask
 import requests
-from authlib.integrations.base_client import OAuthError
+from authlib.integrations.base_client import FrameworkIntegration, OAuthError
 from authlib.integrations.flask_client import OAuth
 from flask import abort, current_app, redirect, request, session, url_for
 from flask_login import LoginManager, current_user, login_user, logout_user
@@ -82,6 +82,14 @@ def _start_new_session():
     session.update(kept)
     # After clearing, so it can still mark a remember cookie from before for deletion.
     logout_user()
+
+
+def _signed_in_since(state: dict) -> bool:
+    """Whether this session signed in after Authlib saved a sign-in's state,
+    which holds only when it expires."""
+    started_at = state.get("exp", 0) - FrameworkIntegration.expires_in
+    signed_in_at = session.get(SIGNED_IN_AT_KEY)
+    return isinstance(signed_in_at, (int, float)) and signed_in_at >= started_at
 
 
 def _after_login():
@@ -240,11 +248,14 @@ def create_login_client(app: flask.Flask):
 
     @app.route("/authorized/")
     def authorized():
-        # Whether this browser started the sign-in bCourses sent the person
-        # back from: its state is in the session. Read first, as Authlib
-        # drops it before asking Canvas for the token.
+        # Whether to sign out whoever is signed in if this sign-in fails: only
+        # if this browser started it (its state is in the session) and no
+        # sign-in has finished since (in another tab, which keeps this tab's
+        # state). Read first, as Authlib drops the state before asking Canvas
+        # for the token.
         state_key = OAUTH_STATE_PREFIX + (request.args.get("state") or "")
-        started_here = state_key in session
+        state = session.get(state_key)
+        started_here = isinstance(state, dict) and not _signed_in_since(state)
         try:
             token = canvas.authorize_access_token()
         except (OAuthError, requests.RequestException) as error:
