@@ -213,6 +213,7 @@ jobs:
             --min-instances=1
             --max-instances=10
             --concurrency=8
+            --ingress=internal-and-cloud-load-balancing
           # This file is the whole configuration: a variable or secret removed
           # here is removed from the service, not kept from an earlier deploy.
           env_vars_update_strategy: overwrite
@@ -229,6 +230,11 @@ jobs:
           #   (README.md).
           # - CLOUD_SQL_INSTANCE, DB_USER, DB_NAME: Cloud SQL IAM database auth as
           #   the service's own account; no password.
+          # - TRUSTED_PROXY_HOPS: the load balancer adds one X-Forwarded-For entry
+          #   after the client's, so failed API key attempts are counted per client
+          #   (oh_queue/api_keys.py). Only right while --ingress (above) lets
+          #   nothing but the load balancer reach the service (README.md, "Load
+          #   balancer").
           env_vars: |
             ENV=prod
             RUN_MIGRATIONS=${{ github.event_name == 'push' }}
@@ -237,6 +243,7 @@ jobs:
             CLOUD_SQL_INSTANCE=production-cdss-web-apps:us-west1:production-cdss-web-apps-1
             DB_USER=oh-app@production-cdss-web-apps.iam
             DB_NAME=oh
+            TRUSTED_PROXY_HOPS=1
           secrets: |
             CANVAS_CLIENT_ID=oh-canvas-client-id:latest
             CANVAS_CLIENT_SECRET=oh-canvas-client-secret:latest
