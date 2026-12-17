@@ -57,6 +57,20 @@ def _client(access_token: str) -> Canvas | FakeCanvas:
     return client
 
 
+def revoke_token(access_token: str):
+    """Ask Canvas to revoke an access token, so it stops working before it
+    expires (in about an hour), as sections does. Best effort: a Canvas error
+    here mustn't replace the sign-in's own result."""
+    if is_mock_canvas():
+        return
+    try:
+        response = requests.delete(current_app.config["CANVAS_SERVER_URL"] + "login/oauth2/token",
+                                   headers={"Authorization": f"Bearer {access_token}"}, timeout=REQUEST_TIMEOUT)
+        response.raise_for_status()
+    except requests.RequestException as error:
+        current_app.logger.warning("Couldn't revoke a Canvas access token: %s", error)
+
+
 def get_profile(user_id, access_token: str) -> dict:
     """Canvas profile with ``primary_email``, ``name``, ``short_name`` and, if the
     person shares them, ``pronouns``."""

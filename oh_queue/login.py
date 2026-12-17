@@ -105,9 +105,19 @@ def sign_in(canvas_id: str, email: str, name: str, courses: dict, is_global_admi
 
 
 def complete_login(token: dict):
-    """Create or update the signed-in User from a Canvas OAuth token response."""
-    canvas_user_id = str(token["user"]["id"])
+    """Create or update the signed-in User from a Canvas OAuth token response.
+
+    Revokes the response's access token afterwards, whether or not sign-in
+    succeeds: the queue only uses it here, and Canvas would otherwise keep it
+    valid until it expires."""
     access_token = token["access_token"]
+    try:
+        _complete_login(str(token["user"]["id"]), access_token)
+    finally:
+        canvas_service.revoke_token(access_token)
+
+
+def _complete_login(canvas_user_id: str, access_token: str):
     profile = canvas_service.get_profile(canvas_user_id, access_token)
     email = profile.get("primary_email") or profile.get("login_id")
     if not email:
