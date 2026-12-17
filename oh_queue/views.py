@@ -469,7 +469,10 @@ def emit_state(attrs, entity=None):
         state["groups"] = [group_json(group) for group in groups]
     if "current_user" in attrs:
         state.update(current_user_state())
-    if "presence" in attrs:
+    is_staff = current_user.is_authenticated and current_user.is_staff
+    # With presence turned off, only staff get the counts: the page hides them
+    # from everyone else, so they aren't sent either.
+    if "presence" in attrs and (is_staff or presence_shown()):
         since = utcnow() - datetime.timedelta(seconds=30)
         online = Heartbeat.recent(get_course(), since)
         out = dict(students=online.filter(~staff_in(get_course())).count())
@@ -486,7 +489,7 @@ def emit_state(attrs, entity=None):
         active_staff = {(email, name) for email, name in helping.union(online_staff)}
         out["staff"] = len(active_staff)
         # Only staff see who's online.
-        if current_user.is_authenticated and current_user.is_staff:
+        if is_staff:
             # In order: a set's differs between server processes, and the page
             # tells an unchanged poll by its answer being the same.
             out["staff_list"] = sorted(active_staff)
@@ -1804,6 +1807,14 @@ def remember_settings(entries):
 
 def config_value(key):
     return course_settings()[key][0]
+
+
+def presence_shown():
+    """Whether the course shows presence to students. A course nobody has
+    loaded a page of has no settings saved yet (init_config adds them), but a
+    poll can still reach it: it gets the default."""
+    default = next(value for key, value, _ in CONFIG_DEFAULTS if key == "show_presence")
+    return course_settings().get("show_presence", (default, True))[0] == "true"
 
 
 def unknown_setting_error(keys):
