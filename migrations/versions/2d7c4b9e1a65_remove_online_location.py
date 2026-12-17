@@ -24,7 +24,9 @@ them from everyone, as it compared names: they're hidden, and now appear on
 the Locations page. Where the course has a location named exactly Online,
 only others named exactly so were hidden, as on Postgres; where it doesn't,
 its data is from MySQL, which hid every other location named Online ignoring
-case and trailing spaces.
+case and trailing spaces. Those named exactly Online are renamed Online
+(duplicate), since the release before this one would find any of them, in no
+particular order, as Online.
 
 Revision ID: 2d7c4b9e1a65
 Revises: 163e9ffd3979
@@ -67,6 +69,7 @@ def upgrade():
             SELECT 1 FROM location exact WHERE exact.course = location.course AND exact.name = 'Online'
         ))
     """)
+    op.execute(f"UPDATE location SET name = 'Online (duplicate)' WHERE name = 'Online' AND id NOT IN ({ONLINE_LOCATIONS})")
     op.execute(f"""
         UPDATE location SET name = 'Online', asks_call_link = {setting_is_on("students_set_online_link")},
         visible = {setting_is_on("online_active")}

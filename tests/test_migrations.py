@@ -618,7 +618,7 @@ def test_makes_the_online_location_an_ordinary_one(app_context):
         # cs10's "online" was an ordinary location on Postgres, and stays one.
         assert [tuple(row) for row in rows] == [
             ("cs61a", "Online", True, True), ("data8", "Online", False, False),
-            ("cs61a", "Zoom", True, True), ("cs61a", "Cory", True, True), ("cs61a", "Online", False, True),
+            ("cs61a", "Zoom", True, True), ("cs61a", "Cory", True, True), ("cs61a", "Online (duplicate)", False, True),
             ("cs10", "online", True, True), ("cs10", "Online", True, False), ("data8", "ONLINE", False, True)]
         # Kept for the release before, which reads them while this one deploys.
         assert settings() == before
