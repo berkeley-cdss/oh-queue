@@ -596,7 +596,7 @@ def test_makes_the_online_location_an_ordinary_one(app_context):
         assert "asks_call_link" not in columns("location")
         # cs61a: the online queue on, with students giving the call link.
         # data8: off, with helpers giving it, and its Online location named
-        # as MySQL matched it. cs10: no Online location.
+        # as MySQL matched it. cs10: on, with helpers giving it.
         for course, active, students in [("cs61a", "true", "true"), ("data8", "false", "false"),
                                          ("cs10", "true", "false")]:
             for key, value in [("online_active", active), ("students_set_online_link", students)]:
@@ -604,16 +604,19 @@ def test_makes_the_online_location_an_ordinary_one(app_context):
                     key=key, value=value, course=course)
         before = settings()
         # The second Online in cs61a was made by staff, and hidden by the queue.
+        # cs10's "online" came from MySQL; on Postgres the queue made its Online.
         for course, name, online, visible in [("cs61a", "Online", True, False), ("data8", "online ", True, True),
                                               ("cs61a", "Zoom", True, True), ("cs61a", "Cory", False, True),
-                                              ("cs61a", "Online", False, True)]:
+                                              ("cs61a", "Online", False, True), ("cs10", "online", True, True),
+                                              ("cs10", "Online", True, True)]:
             sql("INSERT INTO location (name, online, link, visible, course) VALUES (:name, :online, '', :visible, :course)",
                 name=name, online=online, visible=visible, course=course)
         upgrade(revision="2d7c4b9e1a65")
         rows = sql("SELECT course, name, visible, asks_call_link FROM location ORDER BY id")
         assert [tuple(row) for row in rows] == [
             ("cs61a", "Online", True, True), ("data8", "online ", False, False),
-            ("cs61a", "Zoom", True, True), ("cs61a", "Cory", True, True), ("cs61a", "Online", False, True)]
+            ("cs61a", "Zoom", True, True), ("cs61a", "Cory", True, True), ("cs61a", "Online", False, True),
+            ("cs10", "online", False, True), ("cs10", "Online", True, False)]
         # Kept for the release before, which reads them while this one deploys.
         assert settings() == before
         # New locations ask for a call link.

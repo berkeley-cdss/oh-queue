@@ -12,8 +12,10 @@ The two settings stay, unread: the release before this one keeps serving
 while it deploys, and would add them back as off, hiding Online. A later
 migration can delete them.
 
-The course's Online location is its first location named Online, as the queue
-found it on MySQL, whose comparisons ignore case and trailing spaces. Staff
+The course's Online location is its first location named exactly Online, as
+the queue found it on Postgres, or else its first named Online ignoring case
+and trailing spaces, as the queue found it on MySQL. (On Postgres, finding
+none, the queue made one named exactly Online, which is the one in use.) Staff
 could name others Online before the name was refused, and the queue hid them
 from everyone: they're hidden, and now appear on the Locations page.
 
@@ -33,8 +35,11 @@ depends_on = None
 
 SETTINGS = [("online_active", "visible"), ("students_set_online_link", "asks_call_link")]
 NAMED_ONLINE = "LOWER(RTRIM(name)) = 'online'"
-# Each course's Online location: the first location named Online.
-ONLINE_LOCATIONS = f"SELECT MIN(id) FROM location WHERE {NAMED_ONLINE} GROUP BY course"
+# Each course's Online location: its first named exactly Online, or else its first named Online.
+ONLINE_LOCATIONS = f"""
+    SELECT COALESCE(MIN(CASE WHEN name = 'Online' THEN id END), MIN(id))
+    FROM location WHERE {NAMED_ONLINE} GROUP BY course
+"""
 
 
 def setting_is_on(key):
