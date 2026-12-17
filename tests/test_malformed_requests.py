@@ -157,6 +157,7 @@ def test_a_page_whose_url_names_no_row_gets_an_answer(people, name, item_id):
 
 @pytest.mark.parametrize("name, field", [
     ("update_assignment", "visible"), ("update_location", "visible"), ("update_location", "online"),
+    ("update_location", "asks_call_link"),
 ])
 def test_flags_must_be_true_or_false(app, people, name, field):
     item_id = people["ids"]["assignment_id" if name == "update_assignment" else "location_id"]

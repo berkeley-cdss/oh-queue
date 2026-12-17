@@ -168,7 +168,8 @@ class User(db.Model, UserMixin):
     admin_offerings = db.Column(StringSet, nullable=False, default=set)
     student_offerings = db.Column(StringSet, nullable=False, default=set)
 
-    # A staff member's default video call and shared document links (Online Setup).
+    # A staff member's default video call and shared document links (Online Setup),
+    # used where students don't give their own.
     call_url = db.Column(db.String(255))
     doc_url = db.Column(db.String(255))
 
@@ -348,6 +349,10 @@ class Location(db.Model):
     online = db.Column(db.Boolean, nullable=False)
     link = db.Column(db.String(255), nullable=False)
     visible = db.Column(db.Boolean, default=False)
+    # Whether an online location asks students for a call link, or with a link
+    # of its own a breakout room. Without either, helpers use their own links
+    # from Online Setup.
+    asks_call_link = db.Column(db.Boolean, nullable=False, default=True, server_default=db.true())
 
     course = db.Column(db.String(255), nullable=False, index=True)
 

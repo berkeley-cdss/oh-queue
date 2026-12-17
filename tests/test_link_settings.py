@@ -1,6 +1,6 @@
 """Students' call and document links are saved only where the request form asks
-for them: in online locations, and, for tickets, as the Online Setup settings
-allow."""
+for them: in online locations, and, for tickets, as the location (for the call
+link) and the course (for the document link) allow."""
 
 import pytest
 
@@ -17,21 +17,18 @@ def api(client, name, payload):
 @pytest.fixture()
 def course(app):
     """A TA, a student, an assignment, and three locations: in person, online
-    with no link of its own, and the course's Online location."""
+    with no link of its own, and online where helpers give the call link."""
     staff, student = app.test_client(), app.test_client()
     log_in(staff, "ta@example.edu", "TA Person", is_staff=True)
     log_in(student, "alice@example.edu", "Alice Student", is_staff=False)
-    api(staff, "update_config", {"key": "online_active", "value": "true"})
-    # Connecting makes the Online location.
-    staff.post(COURSE + "/api/connect", json={"url": "http://localhost/"})
     with app.app_context():
         assignment = Assignment(name="Hog", visible=True, course="cs61a")
         cory = Location(name="Cory", visible=True, online=False, link="", course="cs61a")
         zoom = Location(name="Zoom", visible=True, online=True, link="", course="cs61a")
-        db.session.add_all([assignment, cory, zoom])
+        online = Location(name="Online", visible=True, online=True, link="", asks_call_link=False,
+                          course="cs61a")
+        db.session.add_all([assignment, cory, zoom, online])
         db.session.commit()
-        online = Location.query.filter_by(name="Online").one()
-        assert online.online and online.visible
         ids = {"assignment": assignment.id, "Cory": cory.id, "Zoom": zoom.id, "Online": online.id}
     return {"staff": staff, "student": student, "ids": ids}
 
@@ -39,6 +36,12 @@ def course(app):
 def set_config(course, **settings):
     for key, value in settings.items():
         api(course["staff"], "update_config", {"key": key, "value": value})
+
+
+def asks_call_link(course, location, asks):
+    """Sets whether location asks students for a call link, as the Locations page does."""
+    response = api(course["staff"], "update_location", {"id": course["ids"][location], "asks_call_link": asks})
+    assert "messages" not in response, response
 
 
 def request_help(app, course, location):
@@ -51,27 +54,32 @@ def request_help(app, course, location):
         return ticket.call_url, ticket.doc_url
 
 
-@pytest.mark.parametrize("call, doc", [("false", "false"), ("true", "false"), ("false", "true"), ("true", "true")])
-def test_tickets_in_the_online_location_get_the_links_its_settings_allow(app, course, call, doc):
-    set_config(course, students_set_online_link=call, students_set_online_doc=doc)
-    assert request_help(app, course, "Online") == (CALL if call == "true" else "", DOC if doc == "true" else "")
-
-
+@pytest.mark.parametrize("call", [False, True])
 @pytest.mark.parametrize("doc", ["false", "true"])
-def test_tickets_in_other_online_locations_always_get_a_call_link(app, course, doc):
-    set_config(course, students_set_online_link="false", students_set_online_doc=doc)
-    assert request_help(app, course, "Zoom") == (CALL, DOC if doc == "true" else "")
+def test_tickets_in_online_locations_get_the_links_their_settings_allow(app, course, call, doc):
+    asks_call_link(course, "Zoom", call)
+    set_config(course, students_set_online_doc=doc)
+    assert request_help(app, course, "Zoom") == (CALL if call else "", DOC if doc == "true" else "")
+
+
+def test_online_locations_ask_for_a_call_link_until_told_not_to(app):
+    with app.app_context():
+        location = Location(name="Zoom", online=True, link="", course="cs61a")
+        db.session.add(location)
+        db.session.commit()
+        assert location.asks_call_link
 
 
 def test_tickets_in_person_get_no_links(app, course):
-    set_config(course, students_set_online_link="true", students_set_online_doc="true")
+    set_config(course, students_set_online_doc="true")
     assert request_help(app, course, "Cory") == ("", "")
 
 
 @pytest.mark.parametrize("location, links", [("Zoom", (CALL, DOC)), ("Cory", ("", ""))])
 def test_groups_get_links_only_in_online_locations(app, course, location, links):
     # Party mode's form asks for both links in online locations, whatever the settings.
-    set_config(course, party_enabled="true", students_set_online_link="false", students_set_online_doc="false")
+    asks_call_link(course, "Zoom", False)
+    set_config(course, party_enabled="true", students_set_online_doc="false")
     form = {"assignment_id": course["ids"]["assignment"], "location_id": course["ids"][location],
             "question": "q", "call-link": CALL, "doc-link": DOC}
     response = api(course["student"], "create_group", form)
@@ -82,11 +90,11 @@ def test_groups_get_links_only_in_online_locations(app, course, location, links)
 
 
 def test_a_ticket_moved_keeps_only_the_links_it_could_have_been_made_with(app, course):
-    set_config(course, students_set_online_link="false", students_set_online_doc="true")
+    set_config(course, students_set_online_doc="true")
     request_help(app, course, "Zoom")
     with app.app_context():
         ticket_id = Ticket.query.one().id
-    # To the Online location, which isn't asking students for a call link.
+    # To a location that isn't asking students for a call link.
     api(course["student"], "update_ticket", {"id": ticket_id, "location_id": course["ids"]["Online"]})
     with app.app_context():
         assert (Ticket.query.one().call_url, Ticket.query.one().doc_url) == ("", DOC)
@@ -97,9 +105,11 @@ def test_a_ticket_moved_keeps_only_the_links_it_could_have_been_made_with(app, c
 
 
 def test_a_ticket_edited_where_it_is_keeps_its_links(app, course):
-    set_config(course, students_set_online_link="true", students_set_online_doc="true")
+    asks_call_link(course, "Online", True)
+    set_config(course, students_set_online_doc="true")
     request_help(app, course, "Online")
-    set_config(course, students_set_online_link="false", students_set_online_doc="false")
+    asks_call_link(course, "Online", False)
+    set_config(course, students_set_online_doc="false")
     with app.app_context():
         ticket_id = Ticket.query.one().id
     api(course["student"], "update_ticket", {"id": ticket_id, "location_id": course["ids"]["Online"],
@@ -115,7 +125,7 @@ def message(response):
 
 
 def test_a_call_link_sent_where_none_is_asked_for_is_refused(app, course):
-    set_config(course, students_set_online_link="false", students_set_online_doc="false", party_enabled="true")
+    set_config(course, students_set_online_doc="false", party_enabled="true")
     request_help(app, course, "Online")
     with app.app_context():
         ticket_id = Ticket.query.one().id
@@ -150,7 +160,8 @@ def group_ticket(app, course, location):
 
 def test_a_groups_ticket_keeps_the_groups_links_whatever_the_settings_say_now(app, course):
     ticket_id = group_ticket(app, course, "Zoom")
-    set_config(course, students_set_online_link="false", students_set_online_doc="false")
+    asks_call_link(course, "Zoom", False)
+    set_config(course, students_set_online_doc="false")
     with app.app_context():
         assert (Ticket.query.one().call_url, Ticket.query.one().doc_url) == (CALL, DOC)
     # Staff can change its call link where it is.
@@ -161,7 +172,8 @@ def test_a_groups_ticket_keeps_the_groups_links_whatever_the_settings_say_now(ap
 
 
 def test_a_ticket_moved_between_online_locations_keeps_its_document_link(app, course):
-    set_config(course, students_set_online_link="true", students_set_online_doc="true")
+    asks_call_link(course, "Online", True)
+    set_config(course, students_set_online_doc="true")
     request_help(app, course, "Zoom")
     set_config(course, students_set_online_doc="false")
     with app.app_context():
@@ -169,3 +181,14 @@ def test_a_ticket_moved_between_online_locations_keeps_its_document_link(app, co
     api(course["student"], "update_ticket", {"id": ticket_id, "location_id": course["ids"]["Online"]})
     with app.app_context():
         assert (Ticket.query.one().call_url, Ticket.query.one().doc_url) == (CALL, DOC)
+
+
+def test_a_group_needs_a_call_link_where_it_is_how_helpers_join(app, course):
+    # Online with no link of its own, the call link is how helpers join a
+    # group, whatever the location asks of tickets.
+    asks_call_link(course, "Online", False)
+    set_config(course, party_enabled="true")
+    form = {"assignment_id": course["ids"]["assignment"], "location_id": course["ids"]["Online"], "question": "q"}
+    assert message(api(course["student"], "create_group", form)) == "You must fill out all the fields"
+    form["call-link"] = CALL
+    assert message(api(course["student"], "create_group", form)) is None

@@ -8,9 +8,16 @@ export function AdminLocationsManager({ state }) {
   return (
     <AdminItemsManager
       itemType="location"
-      columns={["ID", "Name", "Zoom Link (optional)", "Online", "Visibility"]}
-      items={Object.values(locations).filter(({ name }) => name !== "Online")}
-      note="New locations start out hidden, so you can finish setting them up (adding a Zoom link, marking them online) before students can choose them. Switch Visibility to Visible when a location is ready."
+      columns={[
+        "ID",
+        "Name",
+        "Zoom Link (optional)",
+        "Online",
+        "Who Sets the Call Link",
+        "Visibility",
+      ]}
+      items={Object.values(locations)}
+      note="New locations start out hidden, so you can finish setting them up (adding a Zoom link, marking them online) before students can choose them. Switch Visibility to Visible when a location is ready. At an online location, students give a video call link (or, if the location has a Zoom link, a breakout room); set it to TAs for helpers to use their own links from Online Setup."
     >
       {(item) => [
         item.id,
@@ -31,6 +38,14 @@ export function AdminLocationsManager({ state }) {
           propType="online"
           label={`${item.name} online`}
           item={item}
+        />,
+        <AdminItemsBooleanField
+          itemType="location"
+          propType="asks_call_link"
+          label={`Who sets ${item.name}'s call link`}
+          item={item}
+          onText="Students"
+          offText="TAs"
         />,
         <AdminItemsBooleanField
           itemType="location"

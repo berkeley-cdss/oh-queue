@@ -3,7 +3,6 @@ import { AdminApiKeysManager } from "./admin_api_keys_manager";
 import { AdminAssignmentsManager } from "./admin_assignments_manager";
 import { AdminConfigManager } from "./admin_config_manager";
 import { AdminLocationsManager } from "./admin_locations_manager";
-import { AdminOnlineManager } from "./admin_online_manager";
 import { AdminPartyManager } from "./admin_party_manager";
 import { AdminTabs } from "./admin_tabs";
 import { AdminTicketsManager } from "./admin_tickets_manager";
@@ -41,10 +40,6 @@ export function AdminLayout({ state }) {
             <Route
               path="locations/*"
               element={<AdminLocationsManager state={state} />}
-            />
-            <Route
-              path="online/*"
-              element={<AdminOnlineManager state={state} />}
             />
             <Route
               path="party/*"

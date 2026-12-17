@@ -122,7 +122,7 @@ def test_it_is_the_only_head(app_context):
     from alembic.script import ScriptDirectory
 
     config = app_context.extensions["migrate"].migrate.get_config()
-    assert ScriptDirectory.from_config(config).get_heads() == ["163e9ffd3979"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["2d7c4b9e1a65"]
 
 
 APPOINTMENT_KEYS = [
@@ -580,5 +580,44 @@ def test_keeps_one_config_entry_per_course_and_key(app_context):
         downgrade(revision="6a1d9e3b5c27")
         sql("INSERT INTO config_entries (key, value, public, course) VALUES ('juggling_delay', '5', 1, 'cs61a')")
         assert "ix_config_entries_course" in {i["name"] for i in sa.inspect(db.engine).get_indexes("config_entries")}
+    finally:
+        sql("DROP TABLE IF EXISTS alembic_version")
+
+
+def test_makes_the_online_location_an_ordinary_one(app_context):
+    from oh_queue.models import Location
+
+    try:
+        stamp(revision="2d7c4b9e1a65")
+        downgrade(revision="163e9ffd3979")
+        assert "asks_call_link" not in columns("location")
+        # cs61a: the online queue on, with students giving the call link.
+        # data8: off, with helpers giving it. cs10: no Online location.
+        for course, active, students in [("cs61a", "true", "true"), ("data8", "false", "false"),
+                                         ("cs10", "true", "false")]:
+            for key, value in [("online_active", active), ("students_set_online_link", students)]:
+                sql("INSERT INTO config_entries (key, value, public, course) VALUES (:key, :value, true, :course)",
+                    key=key, value=value, course=course)
+        for course, name, online, visible in [("cs61a", "Online", True, False), ("data8", "Online", True, True),
+                                              ("cs61a", "Zoom", True, True), ("cs61a", "Cory", False, True)]:
+            sql("INSERT INTO location (name, online, link, visible, course) VALUES (:name, :online, '', :visible, :course)",
+                name=name, online=online, visible=visible, course=course)
+        upgrade(revision="2d7c4b9e1a65")
+        rows = sql("SELECT course, name, visible, asks_call_link FROM location ORDER BY id")
+        assert [tuple(row) for row in rows] == [
+            ("cs61a", "Online", True, True), ("data8", "Online", False, False),
+            ("cs61a", "Zoom", True, True), ("cs61a", "Cory", True, True)]
+        assert sql("SELECT key FROM config_entries WHERE key IN ('online_active', 'students_set_online_link')") == []
+        # New locations ask for a call link.
+        db.session.add(Location(name="Soda", online=True, link="", course="cs61a"))
+        db.session.commit()
+        assert sql("SELECT asks_call_link FROM location WHERE name = 'Soda'") == [(True,)]
+        db.session.query(Location).filter_by(name="Soda").delete()
+        db.session.commit()
+        downgrade(revision="163e9ffd3979")
+        assert "asks_call_link" not in columns("location")
+        assert sql("SELECT course, key, value FROM config_entries ORDER BY course, key") == [
+            ("cs61a", "online_active", "true"), ("cs61a", "students_set_online_link", "true"),
+            ("data8", "online_active", "false"), ("data8", "students_set_online_link", "false")]
     finally:
         sql("DROP TABLE IF EXISTS alembic_version")

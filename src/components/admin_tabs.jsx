@@ -10,7 +10,6 @@ export function AdminTabs({ currentTab, partyAlias, isAdmin }) {
     "party",
     "assignments",
     "locations",
-    "online",
     // Only course admins (instructors and Lead TAs) can make API keys.
     ...(isAdmin ? ["api-keys"] : []),
   ];

@@ -96,7 +96,7 @@ export let Navbar = ({ state, mode }) => {
                 Admin
               </Nav.Link>
             )}
-            {isStaff && state.config.online_active && (
+            {isStaff && (
               <Nav.Link as={NavLink} to="/online_setup">
                 Online Setup
               </Nav.Link>

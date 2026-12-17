@@ -124,9 +124,7 @@ export function RequestForm(props) {
         </div>
         {showOnlineInput && (
           <React.Fragment>
-            {(party_enabled ||
-              state.locations[locationID].name !== "Online" ||
-              JSON.parse(state.config.students_set_online_link)) && (
+            {(party_enabled || state.locations[locationID].asks_call_link) && (
               <div className="mb-3">
                 <label className="form-label" htmlFor="call-link">
                   {linkKnown ? "Breakout Room (optional)" : "Video Call Link"}
