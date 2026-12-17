@@ -575,9 +575,23 @@ def request_object(body):
     return RequestData(body)
 
 
+# The most ticket ids one request may name. A student's own tickets are one or
+# two; staff act on at most the whole queue at once. Both stay well under the
+# 32,767 parameters pg8000 can send in one query.
+MAX_STUDENT_TICKET_IDS = 100
+MAX_STAFF_TICKET_IDS = 5000
+
+
 def request_ids(body):
-    """A list of row ids, read as as_id reads them."""
-    ids = [as_id(value) for value in body] if isinstance(body, list) else [None]
+    """A list of row ids, read as as_id reads them, no longer than the current
+    user may send."""
+    if not isinstance(body, list):
+        abort(400, "Send a list of ids.")
+    is_staff = current_user.is_authenticated and current_user.is_staff
+    limit = MAX_STAFF_TICKET_IDS if is_staff else MAX_STUDENT_TICKET_IDS
+    if len(body) > limit:
+        abort(400, f"Send at most {limit} ids at once.")
+    ids = [as_id(value) for value in body]
     if None in ids:
         abort(400, "Send a list of ids.")
     return ids
@@ -1270,9 +1284,19 @@ def get_tickets(ticket_ids):
     tickets take them in the same order rather than each waiting on the other.
     Only the tickets' rows, so a relationship joined onto them can't make
     Postgres refuse the lock (it can't lock the nullable side of an outer
-    join). A request's ids that aren't a list of ids are a 400."""
+    join). A request's ids that aren't a list of ids are a 400.
+
+    A student's tickets are locked only if they're all theirs, so naming other
+    people's doesn't hold those up until the request is refused. Otherwise
+    they're returned unlocked, for the endpoint to refuse: every one open to
+    students checks that each ticket is theirs."""
+    tickets = Ticket.query.filter(Ticket.id.in_(request_ids(ticket_ids)), Ticket.course == get_course())
+    if not current_user.is_staff:
+        unlocked = tickets.order_by(Ticket.id).all()
+        if not all(owns_ticket(ticket) for ticket in unlocked):
+            return unlocked
     return (
-        Ticket.query.filter(Ticket.id.in_(request_ids(ticket_ids)), Ticket.course == get_course())
+        tickets
         .order_by(Ticket.id)
         .with_for_update(of=Ticket)
         .populate_existing()
