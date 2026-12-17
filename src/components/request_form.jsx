@@ -5,7 +5,7 @@ import { app } from "../app_instance";
 import { SelectPicker } from "./select_picker";
 import { CharacterCount } from "./character_count";
 import { MAX_DESCRIPTION_LENGTH, MAX_TEXT_LENGTH } from "../limits";
-import { isStaff } from "../state";
+import { asksCallLink, isStaff } from "../state";
 
 export function RequestForm(props) {
   let state = props.state;
@@ -124,9 +124,7 @@ export function RequestForm(props) {
         </div>
         {showOnlineInput && (
           <React.Fragment>
-            {(party_enabled ||
-              state.locations[locationID].name !== "Online" ||
-              JSON.parse(state.config.students_set_online_link)) && (
+            {(party_enabled || asksCallLink(state.locations[locationID])) && (
               <div className="mb-3">
                 <label className="form-label" htmlFor="call-link">
                   {linkKnown ? "Breakout Room (optional)" : "Video Call Link"}

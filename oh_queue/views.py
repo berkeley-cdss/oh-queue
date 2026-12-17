@@ -182,6 +182,7 @@ def location_json(location, show_link=True):
         "name": location.name,
         "visible": location.visible,
         "online": location.online,
+        "asks_call_link": location.asks_call_link,
         # Usually the room's meeting link (see can_see_location_links).
         "link": location.link if show_link else "",
     }
@@ -279,27 +280,6 @@ def updated_location(location_id, current_id):
     if location is None:
         abort(400, "Unknown location (id: {})".format(location_id))
     return location
-
-
-def get_online_location():
-    online_location = Location.query.filter_by(
-        course=get_course(), name="Online"
-    ).first()
-    online_visible = config_value("online_active") == "true"
-    if online_location is None:
-        online_location = Location(
-            name="Online",
-            visible=online_visible,
-            course=get_course(),
-            online=True,
-            link="",
-        )
-        db.session.add(online_location)
-        db.session.commit()
-    else:
-        online_location.visible = online_visible
-        db.session.commit()
-    return online_location
 
 
 def config_json():
@@ -463,12 +443,7 @@ def emit_state(attrs, entity=None):
             assignment_json(assignment) for assignment in assignments
         ]
     if "locations" in attrs:
-        # First: it commits, which would make each location below load again.
-        online_location = get_online_location()
-        locations = Location.query.filter(
-            Location.course == get_course(), Location.name != "Online"
-        ).all()
-        locations.append(online_location)
+        locations = Location.query.filter_by(course=get_course()).all()
         can_see_link = can_see_location_links()
         state["locations"] = [location_json(location, can_see_link(location)) for location in locations]
     if "config" in attrs:
@@ -529,8 +504,6 @@ CONFIG_DEFAULTS = [
     ("queue_magic_word_data", "", False),
     ("juggling_delay", "5", True),
     ("ticket_prompt", "", True),
-    ("online_active", "false", True),
-    ("students_set_online_link", "false", True),
     ("students_set_online_doc", "false", True),
     ("party_enabled", "false", True),
     ("allow_private_party_tickets", "true", True),
@@ -708,9 +681,8 @@ CONFIG_TEXT = {
 }
 # Settings that are on or off.
 CONFIG_TOGGLES = {
-    "is_queue_open", "description_required", "online_active", "students_set_online_link",
-    "students_set_online_doc", "party_enabled", "allow_private_party_tickets", "show_presence",
-    "enable_shuffle", "send_ticket_notifications",
+    "is_queue_open", "description_required", "students_set_online_doc", "party_enabled",
+    "allow_private_party_tickets", "show_presence", "enable_shuffle", "send_ticket_notifications",
 }
 MAGIC_WORD_MODES = {"none", "text", "timed_numeric"}
 # The longest juggling delay, in minutes: a day. The form's copy is in src/limits.ts.
@@ -1755,27 +1727,12 @@ def update_assignment(data):
     return assignment_json(assignment)
 
 
-def online_name_error(name):
-    """The warning for naming a location "Online", in any case or with spaces
-    around it, or None. The course's Online location is found by that name,
-    so another would be taken for it."""
-    if isinstance(name, str) and name.strip().casefold() == "online":
-        return socket_error(
-            "Online is the course's own online location: choose another name.",
-            category="warning",
-        )
-    return None
-
-
 @api("add_location")
 @is_staff
 def add_location(data):
     too_long = text_error(data, NAME_TEXT)
     if too_long:
         return too_long
-    refused = online_name_error(data.get("name"))
-    if refused:
-        return refused
     name = data["name"]
     location = Location(name=name, course=get_course(), link="", online=False)
     db.session.add(location)
@@ -1792,7 +1749,7 @@ def update_location(data):
     location = Location.query.filter_by(id=as_id(data["id"]), course=get_course()).one_or_none()
     if location is None:
         abort(404, "No such location.")
-    refused = flags_error(data, "visible", "online")
+    refused = flags_error(data, "visible", "online", "asks_call_link")
     if "link" in data and not isinstance(data["link"], str):
         refused = socket_error("The link must be text.", category="warning")
     if refused:
@@ -1803,16 +1760,12 @@ def update_location(data):
     too_long = text_error(data, NAME_TEXT)
     if too_long:
         return too_long
-    # The Online location's settings are on the Online page, not here.
-    if location.name == "Online":
-        return socket_error("The Online location can't be changed here.", category="warning")
     if "name" in data:
-        refused = online_name_error(data["name"])
-        if refused:
-            return refused
         location.name = data["name"]
     if "visible" in data:
         location.visible = data["visible"]
+    if "asks_call_link" in data:
+        location.asks_call_link = data["asks_call_link"]
     location.link = link
     if "online" in data:
         location.online = data["online"]
@@ -2180,8 +2133,8 @@ def asked_for_links(location, call_link, doc_link):
     """The call and document links of a new ticket that the request form asks
     for, whatever else is sent. Only online locations ask for links. The
     document link is asked for while students_set_online_doc is on; the call
-    link always, except in the Online location while students_set_online_link
-    is off. (A location with a link of its own asks for a breakout room.)"""
+    link where the location asks for one. (A location with a link of its own
+    asks for a breakout room.)"""
     if not location.online:
         return "", ""
     if not asks_for_call_link(location):
@@ -2199,7 +2152,7 @@ def asks_for_call_link(location, item=None):
         return False
     if isinstance(item, Group) or (isinstance(item, Ticket) and item.group):
         return True
-    return location.name != "Online" or config_value("students_set_online_link") == "true"
+    return location.asks_call_link
 
 
 def links_for_move(ticket, location):
@@ -2370,7 +2323,8 @@ def create_group(form):
             "Unknown assignment (id: {})".format(assignment_id), category="warning"
         )
 
-    if location.name == "Online" and not call_link:
+    # Without a link of its own, the call link is how a helper joins the group.
+    if location.online and not location.link and not call_link:
         return socket_error("You must fill out all the fields", category="warning")
 
     lock_membership()

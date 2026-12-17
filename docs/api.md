@@ -13,7 +13,7 @@ Only a hash of each key is stored, so a key is shown once, when it's made. Every
 Each returns the table's rows as they're stored: every column, with times in UTC as ISO 8601 (`"2026-09-01T17:30:00+00:00"`) and statuses by name. People are only their ids (`user_id`, the student who asked, and `helper_id`, the staff member who helped), with no names or emails.
 
 - **`get_tickets`**, with `start_time` and `end_time` in Unix seconds: the tickets created from `start_time` up to, but not including, `end_time`, oldest first, whatever their status (including deleted ones). At most 31 days at a time; for longer, ask for each month.
-- **`get_locations`**: every location the course has had, including hidden ones. A ticket's `location_id` is one of these; `online` says whether it's an online location.
+- **`get_locations`**: every location the course has had, including hidden ones. A ticket's `location_id` is one of these; `online` says whether it's an online location, and `asks_call_link` whether an online one asks students for a call link (or, with a `link` of its own, a breakout room); where it doesn't, helpers use their own.
 - **`get_assignments`**: every assignment the course has had, including hidden ones. A ticket's `assignment_id` is one of these.
 
 ## Example Request

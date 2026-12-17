@@ -1,7 +1,7 @@
 import React from "react";
 import { app } from "../app_instance";
 import { SelectPicker } from "./select_picker";
-import { isStaff } from "../state";
+import { asksCallLink, isStaff } from "../state";
 import { CallLinkField } from "./call_link_field";
 import { savedCallLink } from "../common";
 
@@ -30,13 +30,8 @@ export function UpdateLocationBox({ state, ticket }) {
   const moving = !!locationId && locationId != ticket.location_id;
   const location = state.locations[moving ? locationId : ticket.location_id];
   const linkKnown = !!(location && location.link);
-  // As in the request form: online, but at the Online location only when
-  // students set their own link there.
-  const askLink =
-    !!location &&
-    location.online &&
-    (location.name !== "Online" ||
-      JSON.parse(state.config.students_set_online_link));
+  // As in the request form: online, where students give the call link.
+  const askLink = !!location && location.online && asksCallLink(location);
   const linkChanged =
     askLink && savedCallLink(callLink, linkKnown) !== savedLink;
 

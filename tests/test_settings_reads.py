@@ -32,7 +32,7 @@ def test_a_poll_reads_the_settings_once(app, people):  # noqa: F811
 
 
 def test_a_saved_setting_is_what_the_rest_of_the_request_sees(app, people):  # noqa: F811
-    # Read before the save (the online location's visibility), then sent back after it.
+    # Read before the save, then sent back after it.
     with statements(app) as run:
         response = people["staff"].post(f"{COURSE}/api/update_config", json={"key": "welcome", "value": "Hi"})
     # The locked read, and no more: not one per setting after the commit.

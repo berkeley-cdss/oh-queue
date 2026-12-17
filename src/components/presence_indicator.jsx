@@ -5,7 +5,7 @@ import Alert from "react-bootstrap/Alert";
 import Collapse from "react-bootstrap/Collapse";
 import { app } from "../app_instance";
 import { MagicWordDisplay } from "./magic_word_display";
-import { isStaff, ticketCount } from "../state";
+import { asksCallLink, isStaff, ticketCount } from "../state";
 
 export let PresenceIndicator = ({ state, hideWaitTime, hideWelcome }) => {
   let presence = state.presence;
@@ -105,22 +105,16 @@ export let PresenceIndicator = ({ state, hideWaitTime, hideWelcome }) => {
         </DismissibleAlert>
       )}
 
-      {state.config.online_active === "true" &&
-        state.currentUser &&
+      {state.currentUser &&
         state.currentUser.isStaff &&
-        [
-          state.config.students_set_online_link,
-          state.config.students_set_online_doc,
-        ].includes("false") && (
+        helpersSetLinks(state) && (
           <DismissibleAlert variant="warning">
-            <h2 className="alert-heading h5">
-              Configure Online Queue Settings
-            </h2>
+            <h2 className="alert-heading h5">Set Up Your Online Links</h2>
             <p className="mb-0">
               Remember to go to <Link to="/online_setup">Online Setup</Link> to
               configure your settings for video calls and shared documents,
-              otherwise you will not be able to interact with students on the
-              Online Queue.
+              otherwise you will not be able to interact with students at online
+              locations where they don't give their own links.
             </p>
           </DismissibleAlert>
         )}
@@ -141,6 +135,19 @@ export let PresenceIndicator = ({ state, hideWaitTime, hideWelcome }) => {
     </div>
   );
 };
+
+// Whether students can choose an online location where helpers give a link of
+// their own from Online Setup: the call link, where neither the location nor
+// the student has one, or the shared document link.
+function helpersSetLinks(state) {
+  const online = Object.values(state.locations).filter(
+    (location) => location.visible && location.online,
+  );
+  return (
+    online.some((location) => !location.link && !asksCallLink(location)) ||
+    (online.length > 0 && state.config.students_set_online_doc === "false")
+  );
+}
 
 // An alert with a button to close it, for the rest of the visit to this page.
 function DismissibleAlert({ variant, children }) {

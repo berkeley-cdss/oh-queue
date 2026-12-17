@@ -75,7 +75,6 @@ PAGES = [
     Page("admin party", COURSE_RULE, f"{COURSE}/admin/party", STAFF, route="admin:party/*"),
     Page("admin assignments", COURSE_RULE, f"{COURSE}/admin/assignments", STAFF, route="admin:assignments/*"),
     Page("admin locations", COURSE_RULE, f"{COURSE}/admin/locations", STAFF, route="admin:locations/*"),
-    Page("admin online", COURSE_RULE, f"{COURSE}/admin/online", STAFF, route="admin:online/*"),
     Page("admin api keys", COURSE_RULE, f"{COURSE}/admin/api-keys", ADMIN, route="admin:api-keys/*"),
 ]
 

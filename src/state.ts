@@ -52,6 +52,9 @@ export type TicketAssignment = {
 export type TicketLocation = {
   id: number;
   name: string;
+  online?: boolean;
+  link?: string;
+  asks_call_link?: boolean;
 };
 
 export type Filter = {
@@ -180,6 +183,13 @@ export function ticketAssignment(
 
 export function ticketLocation(state: State, ticket: Ticket): TicketLocation {
   return state.locations[ticket.location_id];
+}
+
+// Whether an online location asks students for a call link (or, with a link of
+// its own, a breakout room). A server from before the setting doesn't send it,
+// and asked at every online location but Online.
+export function asksCallLink(location: TicketLocation): boolean {
+  return location.asks_call_link !== false;
 }
 
 export function ticketQuestion(state: State, ticket: Ticket | Group): string {

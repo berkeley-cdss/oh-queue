@@ -60,6 +60,21 @@ export function AdminConfigManager({ state: { config } }) {
             </tr>
             <tr>
               <td>
+                Should students or TAs specify the shared document link at
+                online locations?
+              </td>
+              <td className="col-md-1">
+                <ConfigLinkedToggle
+                  config={config}
+                  configKey="students_set_online_doc"
+                  label="Who sets the shared document link"
+                  offText="TAs"
+                  onText="Students"
+                />
+              </td>
+            </tr>
+            <tr>
+              <td>
                 <p>
                   What should the delay be before students can request to be
                   taken off hold? (in minutes)
