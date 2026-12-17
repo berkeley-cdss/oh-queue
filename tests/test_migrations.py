@@ -595,46 +595,38 @@ def test_makes_the_online_location_an_ordinary_one(app_context):
         downgrade(revision="163e9ffd3979")
         assert "asks_call_link" not in columns("location")
         # cs61a: the online queue on, with students giving the call link.
-        # data8: off, with helpers giving it, and its Online location named
-        # as MySQL matched it. cs10: on, with helpers giving it.
+        # data8: off, with helpers giving it. cs10: no Online location.
         for course, active, students in [("cs61a", "true", "true"), ("data8", "false", "false"),
                                          ("cs10", "true", "false")]:
             for key, value in [("online_active", active), ("students_set_online_link", students)]:
                 sql("INSERT INTO config_entries (key, value, public, course) VALUES (:key, :value, true, :course)",
                     key=key, value=value, course=course)
         before = settings()
-        # The second Online in cs61a was made by staff, and hidden by the queue.
-        # cs10's "online" came from MySQL; on Postgres the queue made its Online.
-        # data8's second "ONLINE" was hidden on MySQL as well.
-        for course, name, online, visible in [("cs61a", "Online", True, False), ("data8", "online ", True, True),
-                                              ("cs61a", "Zoom", True, True), ("cs61a", "Cory", False, True),
-                                              ("cs61a", "Online", False, True), ("cs10", "online", True, True),
-                                              ("cs10", "Online", True, True), ("data8", "ONLINE", False, True)]:
+        for course, name, online, visible in [("cs61a", "Online", True, False), ("data8", "Online", True, True),
+                                              ("cs61a", "Zoom", True, True), ("cs61a", "Cory", False, True)]:
             sql("INSERT INTO location (name, online, link, visible, course) VALUES (:name, :online, '', :visible, :course)",
                 name=name, online=online, visible=visible, course=course)
         upgrade(revision="2d7c4b9e1a65")
         rows = sql("SELECT course, name, visible, asks_call_link FROM location ORDER BY id")
-        # Online named exactly so, for the release before this one to find.
-        # cs10's "online" was an ordinary location on Postgres, and stays one.
         assert [tuple(row) for row in rows] == [
             ("cs61a", "Online", True, True), ("data8", "Online", False, False),
-            ("cs61a", "Zoom", True, True), ("cs61a", "Cory", True, True), ("cs61a", "Online (duplicate)", False, True),
-            ("cs10", "online", True, True), ("cs10", "Online", True, False), ("data8", "ONLINE", False, True)]
+            ("cs61a", "Zoom", True, True), ("cs61a", "Cory", True, True)]
         # Kept for the release before, which reads them while this one deploys.
         assert settings() == before
         # New locations ask for a call link.
         db.session.add(Location(name="Soda", online=True, link="", course="cs61a"))
         db.session.commit()
         assert sql("SELECT asks_call_link FROM location WHERE name = 'Soda'") == [(True,)]
-        db.session.query(Location).filter_by(name="Soda").delete()
-        db.session.commit()
-        # Changed since: cs61a's helpers give the call link, and data8's online
-        # queue is back on, with its settings added back after the upgrade.
-        sql("UPDATE location SET asks_call_link = false WHERE course = 'cs61a' AND name = 'Online' AND online")
+        # Changed since: cs61a's helpers give the call link, and staff named
+        # another location Online. data8's online queue is back on, with its
+        # settings added back by the release before.
+        sql("UPDATE location SET asks_call_link = false WHERE course = 'cs61a' AND name = 'Online'")
+        sql("UPDATE location SET name = 'Online', visible = false WHERE name = 'Soda'")
         sql("UPDATE location SET visible = true WHERE course = 'data8'")
         sql("DELETE FROM config_entries WHERE course = 'data8'")
         downgrade(revision="163e9ffd3979")
         assert "asks_call_link" not in columns("location")
+        # From each course's first Online; cs10's are left as they were.
         assert settings() == [
             ("cs10", "online_active", "true"), ("cs10", "students_set_online_link", "false"),
             ("cs61a", "online_active", "true"), ("cs61a", "students_set_online_link", "false"),

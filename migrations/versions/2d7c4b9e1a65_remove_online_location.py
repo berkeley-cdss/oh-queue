@@ -6,27 +6,12 @@ its own link, a breakout room), except the course's Online location while
 students_set_online_link was off, when helpers used their own from Online
 Setup. Each location now has that setting: on for every location, and for
 Online what students_set_online_link said. Online keeps its name, visible as
-online_active made it.
+online_active made it. The queue made each course's Online location, named
+exactly Online, and refused the name for any other.
 
 The two settings stay, unread: the release before this one keeps serving
 while it deploys, and would add them back as off, hiding Online. A later
 migration can delete them.
-
-The course's Online location is its first location named exactly Online, as
-the queue found it on Postgres, or else its first named Online ignoring case
-and trailing spaces, as the queue found it on MySQL. (On Postgres, finding
-none, the queue made one named exactly Online, which is the one in use.) It's
-named exactly Online, so the release before this one finds it while this one
-deploys rather than making another.
-
-Staff could name others Online before the name was refused, and the queue hid
-them from everyone, as it compared names: they're hidden, and now appear on
-the Locations page. Where the course has a location named exactly Online,
-only others named exactly so were hidden, as on Postgres; where it doesn't,
-its data is from MySQL, which hid every other location named Online ignoring
-case and trailing spaces. Those named exactly Online are renamed Online
-(duplicate), since the release before this one would find any of them, in no
-particular order, as Online.
 
 Revision ID: 2d7c4b9e1a65
 Revises: 163e9ffd3979
@@ -43,12 +28,9 @@ branch_labels = None
 depends_on = None
 
 SETTINGS = [("online_active", "visible"), ("students_set_online_link", "asks_call_link")]
-NAMED_ONLINE = "LOWER(RTRIM(name)) = 'online'"
-# Each course's Online location: its first named exactly Online, or else its first named Online.
-ONLINE_LOCATIONS = f"""
-    SELECT COALESCE(MIN(CASE WHEN name = 'Online' THEN id END), MIN(id))
-    FROM location WHERE {NAMED_ONLINE} GROUP BY course
-"""
+# Each course's Online location: since the upgrade, staff can name others Online
+# too, and the first is the one the queue made.
+ONLINE_LOCATIONS = "SELECT MIN(id) FROM location WHERE name = 'Online' GROUP BY course"
 
 
 def setting_is_on(key):
@@ -62,18 +44,10 @@ def setting_is_on(key):
 def upgrade():
     with op.batch_alter_table("location") as batch:
         batch.add_column(sa.Column("asks_call_link", sa.Boolean(), nullable=False, server_default=sa.true()))
-    # Before Online is renamed, which would change what the queue hid.
     op.execute(f"""
-        UPDATE location SET visible = false
-        WHERE {NAMED_ONLINE} AND id NOT IN ({ONLINE_LOCATIONS}) AND (name = 'Online' OR NOT EXISTS (
-            SELECT 1 FROM location exact WHERE exact.course = location.course AND exact.name = 'Online'
-        ))
-    """)
-    op.execute(f"UPDATE location SET name = 'Online (duplicate)' WHERE name = 'Online' AND id NOT IN ({ONLINE_LOCATIONS})")
-    op.execute(f"""
-        UPDATE location SET name = 'Online', asks_call_link = {setting_is_on("students_set_online_link")},
+        UPDATE location SET asks_call_link = {setting_is_on("students_set_online_link")},
         visible = {setting_is_on("online_active")}
-        WHERE id IN ({ONLINE_LOCATIONS})
+        WHERE name = 'Online'
     """)
 
 
@@ -87,7 +61,7 @@ def downgrade():
                 SELECT {value} FROM location
                 WHERE location.id IN ({ONLINE_LOCATIONS}) AND location.course = config_entries.course
             )
-            WHERE key = '{key}' AND course IN (SELECT course FROM location WHERE id IN ({ONLINE_LOCATIONS}))
+            WHERE key = '{key}' AND course IN (SELECT course FROM location WHERE name = 'Online')
         """)
         op.execute(f"""
             INSERT INTO config_entries (key, value, public, course)
