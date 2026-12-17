@@ -625,11 +625,14 @@ def api(endpoint):
         @functools.wraps(f)
         def handler():
             body = request.json
-            if parameter is None or (body == {} and optional):
-                # The app sends {} for a request with nothing in it.
-                resp = f()
-            else:
-                resp = f(read(body))
+            try:
+                if parameter is None or (body == {} and optional):
+                    # The app sends {} for a request with nothing in it.
+                    resp = f()
+                else:
+                    resp = f(read(body))
+            except TicketsRefused:
+                resp = socket_unauthorized()
             return jsonify({"action": resp, "updates": g.response_buffer})
 
         bp.add_url_rule(
@@ -1277,6 +1280,24 @@ def create(form):
     return socket_redirect(ticket_id=ticket.id)
 
 
+class TicketsRefused(Exception):
+    """Raised by get_tickets for a student's request naming someone else's
+    ticket; the api decorator answers it as a refusal."""
+
+
+def owned_by_current_user():
+    """owns_ticket as SQL: a ticket with a group is its present members',
+    and one without is its creator's."""
+    in_group = db.exists().where(Group.ticket_id == Ticket.id)
+    member = db.exists().where(
+        Group.ticket_id == Ticket.id,
+        GroupAttendance.group_id == Group.id,
+        GroupAttendance.user_id == current_user.id,
+        GroupAttendance.group_attendance_status == GroupAttendanceStatus.present,
+    )
+    return db.or_(db.and_(~in_group, Ticket.user_id == current_user.id), member)
+
+
 def get_tickets(ticket_ids):
     """The tickets, locked until the request commits, so what an action checks
     and decides from them is still true when it writes: no one else can take,
@@ -1286,15 +1307,13 @@ def get_tickets(ticket_ids):
     Postgres refuse the lock (it can't lock the nullable side of an outer
     join). A request's ids that aren't a list of ids are a 400.
 
-    A student's tickets are locked only if they're all theirs, so naming other
-    people's doesn't hold those up until the request is refused. Otherwise
-    they're returned unlocked, for the endpoint to refuse: every one open to
-    students checks that each ticket is theirs."""
+    A student's request is refused (TicketsRefused) without locking anything
+    if it names a ticket that isn't theirs, so it can't hold up other people's
+    tickets. The check reads only ids, so nothing it saw is reused after the
+    lock: endpoints check owns_ticket again on what the lock read."""
     tickets = Ticket.query.filter(Ticket.id.in_(request_ids(ticket_ids)), Ticket.course == get_course())
-    if not current_user.is_staff:
-        unlocked = tickets.order_by(Ticket.id).all()
-        if not all(owns_ticket(ticket) for ticket in unlocked):
-            return unlocked
+    if not current_user.is_staff and tickets.filter(~owned_by_current_user()).with_entities(Ticket.id).first():
+        raise TicketsRefused()
     return (
         tickets
         .order_by(Ticket.id)

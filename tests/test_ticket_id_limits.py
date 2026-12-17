@@ -3,10 +3,13 @@
 from unittest.mock import patch
 
 import pytest
+from flask_login import login_user
+from sqlalchemy import text
 from sqlalchemy.orm import Query
 
 from oh_queue import views
-from oh_queue.models import TicketStatus
+from oh_queue.models import Group, Ticket, TicketStatus, User, db
+from oh_queue.offering import load_offering
 from tests.conftest import COURSE
 from tests.test_ticket_permissions import api, group_ticket, people, refused, solo_ticket, status_of  # noqa: F401
 
@@ -89,3 +92,44 @@ def test_a_students_own_tickets_are_still_locked(app, people, make_ticket):  # n
     assert not refused(response)
     assert locks == 1
     assert status_of(app, ticket) == TicketStatus.deleted
+
+
+def test_a_student_who_left_the_group_cant_edit_its_ticket_or_lock_it(app, people):  # noqa: F811
+    ticket, _ = group_ticket(app, people)
+    with app.app_context():
+        group_id = Group.query.one().id
+    api(people["carol"], "leave_group", group_id)
+    locks, response = locks_taken(people["carol"], "update_ticket", {"id": ticket, "description": "changed"})
+    assert refused(response)
+    assert locks == 0
+    with app.app_context():
+        assert db.session.get(Ticket, ticket).description != "changed"
+
+
+def test_membership_is_read_after_the_lock_not_before(app, people):  # noqa: F811
+    """A member who left while their request waited for the lock is refused:
+    the check before the lock leaves no group members for the endpoint to reuse."""
+    ticket, _ = group_ticket(app, people)
+    with app.test_request_context(f"{COURSE}/"):
+        load_offering("101")
+        login_user(User.query.filter_by(email="carol@example.edu").one())
+        # What the request had read of the group before the lock.
+        assert views.owns_ticket(db.session.get(Ticket, ticket))
+        # Carol leaves meanwhile, in another request.
+        db.session.execute(text(
+            "UPDATE group_attendance SET group_attendance_status = 'gone' WHERE user_id = "
+            "(SELECT id FROM users WHERE email = 'carol@example.edu')"))
+        with pytest.raises(views.TicketsRefused):
+            views.get_tickets([ticket])
+
+
+@pytest.mark.parametrize("make_ticket", [solo_ticket, group_ticket], ids=["own", "group"])
+@pytest.mark.parametrize("role", ["owner", "group_member", "other"])
+def test_the_sql_ownership_check_agrees_with_owns_ticket(app, people, make_ticket, role):  # noqa: F811
+    ticket, roles = make_ticket(app, people)
+    email = f"{roles[role]}@example.edu"
+    with app.test_request_context(f"{COURSE}/"):
+        load_offering("101")
+        login_user(User.query.filter_by(email=email).one())
+        owned = Ticket.query.filter(Ticket.id == ticket, views.owned_by_current_user()).count() == 1
+        assert owned == views.owns_ticket(db.session.get(Ticket, ticket))
