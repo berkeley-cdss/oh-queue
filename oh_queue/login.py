@@ -1,7 +1,8 @@
 import time
 
 import flask
-from authlib.integrations.base_client import OAuthError
+import requests
+from authlib.integrations.base_client import FrameworkIntegration, OAuthError
 from authlib.integrations.flask_client import OAuth
 from flask import abort, current_app, redirect, request, session, url_for
 from flask_login import LoginManager, current_user, login_user, logout_user
@@ -13,6 +14,9 @@ from oh_queue.models import User, db, with_email
 from oh_queue.offering import current_offering, in_offering
 
 AFTER_LOGIN_KEY = "after_login"
+# Where Authlib keeps each sign-in that's under way until bCourses sends the
+# person back: its OAuth state, not who anyone is.
+OAUTH_STATE_PREFIX = "_state_canvas_"
 # When the user last signed in through Canvas, in the session, as in sections.
 SIGNED_IN_AT_KEY = "signed_in_at"
 # Roles come from Canvas only at sign-in, so a sign-in older than this is
@@ -64,13 +68,40 @@ def _new_session_id():
     current_app.session_interface.regenerate(session)
 
 
+def _start_new_session():
+    """Sign out whoever this browser was signed in as, and empty the session
+    under a new ID, keeping only the page to go back to after signing in and
+    any other sign-in still under way (in another tab), which would otherwise
+    fail with a mismatched state. At the start of sign-in, as in sections, so
+    a sign-in that fails doesn't leave the browser signed in as someone else."""
+    kept = {key: value for key, value in session.items()
+            if key == AFTER_LOGIN_KEY or key.startswith(OAUTH_STATE_PREFIX)}
+    # While the session still has its data: regenerate leaves an empty one alone.
+    _new_session_id()
+    session.clear()
+    session.update(kept)
+    # After clearing, so it can still mark a remember cookie from before for deletion.
+    logout_user()
+
+
+def _signed_in_since(state: dict) -> bool:
+    """Whether this session signed in after Authlib saved a sign-in's state,
+    which holds only when it expires."""
+    started_at = state.get("exp", 0) - FrameworkIntegration.expires_in
+    signed_in_at = session.get(SIGNED_IN_AT_KEY)
+    return isinstance(signed_in_at, (int, float)) and signed_in_at >= started_at
+
+
 def _after_login():
     return redirect(session.pop(AFTER_LOGIN_KEY, None) or url_for("offerings"))
 
 
 def sign_in(canvas_id: str, email: str, name: str, courses: dict, is_global_admin: bool,
             pronouns: str | None = None):
-    """Create or update the User for a Canvas user, and sign them in."""
+    """Create or update the User for a Canvas user, and sign them in. The
+    caller starts a new session first (_start_new_session, as finish_login
+    does): this doesn't give the session a new ID, so signing in to one kept
+    from before would let whoever knew its ID use it."""
     # Canvas ids are stable; emails can change, so they're only used to claim
     # someone moved from the per-course sites who hasn't signed in since.
     user = User.query.filter_by(canvas_id=canvas_id).one_or_none()
@@ -97,7 +128,6 @@ def sign_in(canvas_id: str, email: str, name: str, courses: dict, is_global_admi
     user.canvas_synced_at = int(time.time())
     user.is_global_admin = is_global_admin
     db.session.commit()
-    _new_session_id()
     # No remember cookie: it holds no time, so it would sign the user back in
     # with roles from their last sign-in for as long as the browser keeps it.
     login_user(user)
@@ -109,7 +139,8 @@ def complete_login(token: dict):
 
     Revokes the response's access token afterwards, whether or not sign-in
     succeeds: the queue only uses it here, and Canvas would otherwise keep it
-    valid until it expires."""
+    valid until it expires. The caller starts a new session first, as for
+    sign_in."""
     access_token = token["access_token"]
     try:
         _complete_login(str(token["user"]["id"]), access_token)
@@ -130,15 +161,25 @@ def _complete_login(canvas_user_id: str, access_token: str):
             pronouns=profile.get("pronouns"))
 
 
-def finish_login(token: dict):
+def finish_login(token: dict, keep_newer_sign_in: bool = False):
     """Sign in from a Canvas OAuth token response, then go back to the page the
-    person came from. The dev login (dev_login.py) uses it too."""
+    person came from. The dev login (dev_login.py) uses it too.
+
+    ``keep_newer_sign_in``: another tab finished signing in after this sign-in
+    started. If this one fails, that one stays signed in (under the session's
+    new ID), as when this one is cancelled."""
+    kept = dict(session) if keep_newer_sign_in else None
+    _start_new_session()
     try:
         complete_login(token)
     except Exception as error:
+        if kept is not None:
+            session.clear()
+            session.update(kept)
         if not canvas_service.is_canvas_failure(error):
             raise
-        # Before anything is saved: the Canvas calls come first.
+        # Before anything is saved: the Canvas calls come first. Whoever was
+        # signed in before is signed out, though.
         current_app.logger.warning("Couldn't get a signing-in user's profile or courses from Canvas: %s", error)
         return error_page("Couldn't sign you in",
                           "bCourses signed you in, but the queue couldn't get your profile and courses from it. "
@@ -215,12 +256,33 @@ def create_login_client(app: flask.Flask):
 
     @app.route("/authorized/")
     def authorized():
+        # Whether to sign out whoever is signed in if this sign-in fails: only
+        # if this browser started it (its state is in the session) and no
+        # sign-in has finished since (in another tab, which keeps this tab's
+        # state). Read first, as Authlib drops the state before asking Canvas
+        # for the token.
+        state_key = OAUTH_STATE_PREFIX + (request.args.get("state") or "")
+        state = session.get(state_key)
+        newer_sign_in = isinstance(state, dict) and _signed_in_since(state)
+        started_here = isinstance(state, dict) and not newer_sign_in
         try:
             token = canvas.authorize_access_token()
-        except OAuthError as e:
+        except (OAuthError, requests.RequestException) as error:
+            # bCourses sent the person back without signing them in (they
+            # cancelled, say), or Canvas refused or didn't answer the token
+            # request: sign out whoever was signed in, as a sign-in that fails
+            # later does. Only for a sign-in this browser started: anyone can
+            # link here, and a link mustn't sign people out.
+            if started_here:
+                session.pop(state_key, None)
+                _start_new_session()
+            if isinstance(error, requests.RequestException):
+                current_app.logger.warning("Couldn't get a signing-in user's token from Canvas: %s", error)
+                return error_page("Couldn't sign you in",
+                                  "bCourses didn't answer the queue. Try again in a few minutes.", 502)
             # The error comes from query parameters anyone can put in a link: escape it.
-            return f"Access denied: {escape(e.description or e.error or 'unknown error')}", 403
-        return finish_login(token)
+            return f"Access denied: {escape(error.description or error.error or 'unknown error')}", 403
+        return finish_login(token, keep_newer_sign_in=newer_sign_in)
 
     # A POST, so a link or image on another site can't sign people out.
     @app.route("/logout/", methods=["POST"])

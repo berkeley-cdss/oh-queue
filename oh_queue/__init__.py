@@ -12,6 +12,7 @@ from oh_queue.offerings import create_offering_pages
 from oh_queue.schema_check import check_schema_before_requests
 from oh_queue.security_headers import add_security_headers
 from oh_queue.session_cleanup import clean_up_sessions_on_requests
+from oh_queue.session_store import keep_deleted_sessions_deleted
 
 # Flask-related stuff
 
@@ -60,6 +61,7 @@ app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_SECURE'] = not app.debug
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 Session(app)
+keep_deleted_sessions_deleted(app)
 
 # A database that doesn't match the migrations gets an explanation rather than
 # errors from its first query (see schema_check.py).

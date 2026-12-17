@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 import requests
+from sqlalchemy import event
 from authlib.integrations.base_client import OAuthError
 from canvasapi.exceptions import CanvasException
 from requests.adapters import HTTPAdapter
@@ -425,6 +426,127 @@ def test_a_remember_cookie_from_before_is_deleted_the_first_time_its_refused(app
     assert client.get_cookie("remember_token") is None
 
 
+def refused_sign_in(client):
+    """A sign-in refused because its email belongs to another bCourses account."""
+    with patch(AUTHORIZE, return_value={"user": {"id": 99}, "access_token": "token"}), \
+         patch.object(canvas_service, "get_profile", return_value={"primary_email": "ta@example.edu"}), \
+         patch.object(canvas_service, "get_user_courses", return_value={}):
+        return client.get("/authorized/?code=abc&state=xyz")
+
+
+def canvas_failed_sign_in(client):
+    with patch(AUTHORIZE, return_value={"user": {"id": 42}, "access_token": "token"}), \
+         patch.object(canvas_service, "get_profile", side_effect=requests.ReadTimeout("read timed out")):
+        return client.get("/authorized/?code=abc&state=xyz")
+
+
+@pytest.mark.parametrize("fail, status", [(refused_sign_in, 403), (canvas_failed_sign_in, 502)])
+def test_a_failed_sign_in_signs_out_whoever_was_signed_in(client, fail, status):
+    log_in(client, "ta@example.edu")
+    before = session_id(client)
+    assert current_user(client)["name"] == "Staff"
+    assert fail(client).status_code == status
+    assert current_user(client) is None
+    # Nor can the old session ID sign them back in.
+    client.set_cookie("session", before)
+    assert current_user(client) is None
+
+
+def test_sign_in_keeps_only_the_page_to_go_back_to(client):
+    log_in(client)
+    with client.session_transaction() as session:
+        session["kept"] = True
+    client.get(f"/login/?next={COURSE}/admin")
+    response = canvas_sign_in(client, "ta@example.edu", {"101": role(is_staff=True)})
+    assert response.headers["Location"].endswith(f"{COURSE}/admin")
+    with client.session_transaction() as session:
+        assert "kept" not in session
+    assert current_user(client)["name"] == "Ta"
+
+
+def test_two_tabs_signing_in_at_once_both_sign_in(client):
+    """Each tab's sign-in has its own OAuth state in the session: the first to
+    finish mustn't drop the second's."""
+    states = []
+    for _ in range(2):
+        location = urlparse(client.get(f"/login/?next={COURSE}/").headers["Location"])
+        states.append(parse_qs(location.query)["state"][0])
+    token = {"user": {"id": 42}, "access_token": "token", "token_type": "Bearer"}
+    for state in states:
+        with patch("authlib.integrations.flask_client.FlaskOAuth2App.fetch_access_token", return_value=token), \
+             patch.object(canvas_service, "get_profile", return_value={"primary_email": "ta@example.edu"}), \
+             patch.object(canvas_service, "get_user_courses", return_value={"101": role(is_staff=True)}):
+            response = client.get(f"/authorized/?code=abc&state={state}")
+        assert response.status_code == 302, response.get_data(as_text=True)
+    assert current_user(client)["isStaff"]
+
+
+def cancelled_sign_in(client, state):
+    """bCourses sending the person back after they chose Cancel."""
+    return client.get(f"/authorized/?error=access_denied&error_description=cancelled&state={state}")
+
+
+def test_cancelling_a_sign_in_signs_out_whoever_was_signed_in(client):
+    log_in(client, "ta@example.edu")
+    location = urlparse(client.get(f"/login/?next={COURSE}/").headers["Location"])
+    state = parse_qs(location.query)["state"][0]
+    assert cancelled_sign_in(client, state).status_code == 403
+    assert current_user(client) is None
+
+
+@pytest.mark.parametrize("state", ["", "made-up"])
+def test_a_link_to_a_cancelled_sign_in_signs_no_one_out(client, state):
+    """Anyone can link to the page bCourses sends people back to: without a
+    sign-in this browser started, it changes nothing."""
+    log_in(client, "ta@example.edu")
+    client.get(f"/login/?next={COURSE}/")
+    assert cancelled_sign_in(client, state).status_code == 403
+    assert current_user(client)["name"] == "Staff"
+
+
+def test_a_request_finishing_after_sign_in_doesnt_bring_the_old_session_back(app, client):
+    """An open page's check-in that read the session before a sign-in (or
+    logout) deleted it mustn't save it again under its old ID."""
+    log_in(client, "ta@example.edu")
+    old = session_id(client)
+    interface = app.session_interface
+    with app.test_request_context(COURSE + "/", headers={"Cookie": f"session={old}"}) as context:
+        # The check-in reads the session...
+        in_flight = interface.open_session(app, context.request)
+        assert in_flight.get("_user_id")
+        # ...then the sign-in in another tab deletes it...
+        client.get("/login/")
+        canvas_failed_sign_in(client)
+        # ...then the check-in finishes, saving the session as it does each request.
+        response = app.response_class()
+        interface.save_session(app, in_flight, response)
+    # Nor does it set the browser's cookie back to the old ID.
+    assert "Set-Cookie" not in response.headers
+    client.set_cookie("session", old)
+    assert current_user(client) is None
+
+
+def test_sessions_are_still_saved_and_kept(client):
+    log_in(client, "ta@example.edu")
+    for _ in range(2):
+        assert current_user(client)["name"] == "Staff"
+
+
+@pytest.mark.parametrize("error, status", [
+    (OAuthError(error="invalid_grant", description="The code expired"), 403),
+    (requests.ReadTimeout("read timed out"), 502),
+])
+def test_a_failed_token_request_signs_out_whoever_was_signed_in(client, error, status):
+    """Authlib drops the sign-in's state before asking Canvas for the token."""
+    log_in(client, "ta@example.edu")
+    location = urlparse(client.get(f"/login/?next={COURSE}/").headers["Location"])
+    state = parse_qs(location.query)["state"][0]
+    with patch("authlib.integrations.flask_client.FlaskOAuth2App.fetch_access_token", side_effect=error):
+        response = client.get(f"/authorized/?code=abc&state={state}")
+    assert response.status_code == status
+    assert current_user(client) is None
+
+
 def test_a_sign_in_revokes_its_canvas_token(client, revoked_tokens):
     canvas_sign_in(client, "ta@example.edu", {"101": role(is_staff=True)})
     revoked_tokens.assert_called_once_with("token")
@@ -466,3 +588,81 @@ def test_the_fake_canvas_has_no_tokens_to_revoke(app_context):
     with patch.dict(app_context.config, MOCK_CANVAS=True), patch.object(canvas_service.requests, "delete") as delete:
         revoke_token("dev_access_token")
     delete.assert_not_called()
+
+
+def test_cancelling_one_tabs_sign_in_keeps_another_tabs_finished_sign_in(client):
+    states = []
+    for _ in range(2):
+        location = urlparse(client.get(f"/login/?next={COURSE}/").headers["Location"])
+        states.append(parse_qs(location.query)["state"][0])
+    token = {"user": {"id": 42}, "access_token": "token", "token_type": "Bearer"}
+    with patch("authlib.integrations.flask_client.FlaskOAuth2App.fetch_access_token", return_value=token), \
+         patch.object(canvas_service, "get_profile", return_value={"primary_email": "ta@example.edu"}), \
+         patch.object(canvas_service, "get_user_courses", return_value={"101": role(is_staff=True)}):
+        assert client.get(f"/authorized/?code=abc&state={states[0]}").status_code == 302
+    # The second tab, still on bCourses, is cancelled.
+    assert cancelled_sign_in(client, states[1]).status_code == 403
+    assert current_user(client)["isStaff"]
+
+
+def test_a_session_deleted_while_its_saved_isnt_inserted_again(app, client):
+    """A sign-in in another tab can delete the session between any two of the
+    save's queries: the save mustn't then insert it under its old ID."""
+    log_in(client, "ta@example.edu")
+    old = session_id(client)
+    with app.app_context():
+        engine = db.engine
+    inserted, deleted = [], []
+
+    def delete_before_first_write(conn, cursor, statement, parameters, context, executemany):
+        if not deleted and statement.lstrip().startswith("UPDATE") and "flask_sessions" in statement:
+            deleted.append(True)
+            conn.exec_driver_sql("DELETE FROM flask_sessions WHERE session_id = ?", ("session:" + old,))
+
+    def record_insert(conn, cursor, statement, *args):
+        if statement.lstrip().startswith("INSERT") and "flask_sessions" in statement:
+            inserted.append(statement)
+
+    interface = app.session_interface
+    with app.test_request_context(COURSE + "/", headers={"Cookie": f"session={old}"}) as context:
+        in_flight = interface.open_session(app, context.request)
+        event.listen(engine, "before_cursor_execute", delete_before_first_write)
+        event.listen(engine, "before_cursor_execute", record_insert)
+        try:
+            interface.save_session(app, in_flight, app.response_class())
+        finally:
+            event.remove(engine, "before_cursor_execute", delete_before_first_write)
+            event.remove(engine, "before_cursor_execute", record_insert)
+    assert deleted and inserted == []
+    client.set_cookie("session", old)
+    assert current_user(client) is None
+
+
+@pytest.mark.parametrize("profile, status", [
+    (requests.ReadTimeout("read timed out"), 502),
+    ({"primary_email": "other@example.edu"}, 403),
+])
+def test_a_later_failure_in_one_tab_keeps_another_tabs_finished_sign_in(client, profile, status):
+    """As when it's cancelled: a sign-in that fails after its token keeps one
+    finished in another tab after it started."""
+    canvas_sign_in(client, "other@example.edu", {}, canvas_user_id=7)
+    states = []
+    for _ in range(2):
+        location = urlparse(client.get(f"/login/?next={COURSE}/").headers["Location"])
+        states.append(parse_qs(location.query)["state"][0])
+    token = {"user": {"id": 42}, "access_token": "token", "token_type": "Bearer"}
+    with patch("authlib.integrations.flask_client.FlaskOAuth2App.fetch_access_token", return_value=token), \
+         patch.object(canvas_service, "get_profile", return_value={"primary_email": "ta@example.edu"}), \
+         patch.object(canvas_service, "get_user_courses", return_value={"101": role(is_staff=True)}):
+        assert client.get(f"/authorized/?code=abc&state={states[1]}").status_code == 302
+    before = session_id(client)
+    get_profile = {"side_effect": profile} if isinstance(profile, Exception) else {"return_value": profile}
+    # Someone else, whose email belongs to another bCourses account.
+    token = {**token, "user": {"id": 43}}
+    with patch("authlib.integrations.flask_client.FlaskOAuth2App.fetch_access_token", return_value=token), \
+         patch.object(canvas_service, "get_profile", **get_profile), \
+         patch.object(canvas_service, "get_user_courses", return_value={}):
+        assert client.get(f"/authorized/?code=abc&state={states[0]}").status_code == status
+    assert current_user(client)["isStaff"]
+    # Under a new ID all the same.
+    assert session_id(client) != before
