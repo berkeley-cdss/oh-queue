@@ -13,6 +13,8 @@ from requests.adapters import HTTPAdapter
 from flask_login.utils import encode_cookie
 
 from oh_queue import canvas_service
+# The real one: conftest's revoked_tokens fixture replaces it for each test.
+from oh_queue.canvas_service import revoke_token
 from oh_queue.login import DEFAULT_SIGN_IN_MAX_AGE, _safe_next
 from oh_queue.models import MAX_OFFERING_CANVAS_ID, ChatMessage, Heartbeat, Ticket, TicketStatus, User, db, utcnow
 from tests.conftest import AUTHORIZE, COURSE, canvas_sign_in, log_in, role
@@ -421,3 +423,46 @@ def test_a_remember_cookie_from_before_is_deleted_the_first_time_its_refused(app
         client.set_cookie("remember_token", encode_cookie(user.get_id()))
     assert current_user(client) is None
     assert client.get_cookie("remember_token") is None
+
+
+def test_a_sign_in_revokes_its_canvas_token(client, revoked_tokens):
+    canvas_sign_in(client, "ta@example.edu", {"101": role(is_staff=True)})
+    revoked_tokens.assert_called_once_with("token")
+    assert current_user(client) is not None
+
+
+def test_a_refused_sign_in_revokes_its_canvas_token(client, revoked_tokens):
+    with patch(AUTHORIZE, return_value={"user": {"id": 42}, "access_token": "token"}), \
+         patch.object(canvas_service, "get_profile", return_value={"name": "No Email"}), \
+         patch.object(canvas_service, "get_user_courses", return_value={}):
+        assert client.get("/authorized/?code=abc&state=xyz").status_code == 403
+    revoked_tokens.assert_called_once_with("token")
+
+
+def test_a_sign_in_that_canvas_fails_revokes_its_canvas_token(client, revoked_tokens):
+    with patch(AUTHORIZE, return_value={"user": {"id": 42}, "access_token": "token"}), \
+         patch.object(canvas_service, "get_profile", side_effect=requests.ReadTimeout("read timed out")):
+        assert client.get("/authorized/?code=abc&state=xyz").status_code == 502
+    revoked_tokens.assert_called_once_with("token")
+
+
+def test_revoking_asks_canvas_to_delete_the_token(app_context):
+    with patch.object(canvas_service.requests, "delete") as delete:
+        revoke_token("token")
+    delete.assert_called_once_with("https://canvas.example.edu/login/oauth2/token",
+                                   headers={"Authorization": "Bearer token"}, timeout=canvas_service.REQUEST_TIMEOUT)
+    delete.return_value.raise_for_status.assert_called_once_with()
+
+
+@pytest.mark.parametrize("error", [requests.ConnectTimeout("Canvas didn't answer"), requests.HTTPError("500")])
+def test_a_canvas_error_revoking_doesnt_change_the_sign_in(client, revoked_tokens, error):
+    revoked_tokens.side_effect = revoke_token
+    with patch.object(canvas_service.requests, "delete", side_effect=error):
+        canvas_sign_in(client, "ta@example.edu", {"101": role(is_staff=True)})
+    assert current_user(client) is not None
+
+
+def test_the_fake_canvas_has_no_tokens_to_revoke(app_context):
+    with patch.dict(app_context.config, MOCK_CANVAS=True), patch.object(canvas_service.requests, "delete") as delete:
+        revoke_token("dev_access_token")
+    delete.assert_not_called()

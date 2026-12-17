@@ -91,6 +91,14 @@ def parameters_sent(app, *tables):
         event.remove(engine, "before_cursor_execute", record)
 
 
+@pytest.fixture(autouse=True)
+def revoked_tokens():
+    """The Canvas access tokens sign-in asked Canvas to revoke. Recorded rather
+    than sent: the tests have no Canvas. test_login.py tests the real call."""
+    with patch.object(canvas_service, "revoke_token") as revoke_token:
+        yield revoke_token
+
+
 @pytest.fixture()
 def app_context(app):
     """For tests that call the app's code directly, not through requests."""
