@@ -103,6 +103,20 @@ The workflow's `flags` set production's scaling. Change them there, not in the C
 - **Concurrency 8:** the image runs one gunicorn worker with 8 threads, so an instance handles 8 requests at a time. More would queue inside the instance instead of making Cloud Run start another one.
 - **Max instances 10:** each instance holds up to 9 database connections, so the queue uses at most 90: one per thread for its request, plus one for session cleanup, which opens a second connection so its commits leave the request's session alone. `config.py` caps each worker's pool at that (`pool_size` is `GUNICORN_THREADS`, `max_overflow` 1), so more threads, or more `WEB_CONCURRENCY` workers, raise it. `production-cdss-web-apps-1` allows 200 (`max_connections`), shared with sections (up to 80) and seating. While a deploy shifts traffic, the old revision's instances keep their connections, so a deploy during a rush can briefly need twice as many. Avoid releasing during office hours.
 
+### Load balancer
+
+Production is reached at `oh.berkeley.edu` through the `cdss-web-apps` external Application Load Balancer in `production-cdss-web-apps`, shared with sections (`sections.berkeley.edu`) and seating (`seating.berkeley.edu`). Its URL map sends the host to the service's serverless network endpoint group (`oh-neg`). The workflow's `--ingress=internal-and-cloud-load-balancing` lets only the load balancer reach the service, so the `run.app` URL returns 404 from the internet.
+
+The load balancer adds `<client address>, <load balancer address>` to `X-Forwarded-For`, so the workflow sets `TRUSTED_PROXY_HOPS=1`: the API key failure limit (see [docs/api.md](docs/api.md)) counts attempts against the entry before the load balancer's. The two settings go together. With ingress open, a request to the `run.app` URL would be counted under whatever `X-Forwarded-For` it sent. With `TRUSTED_PROXY_HOPS=0`, every request would be counted, and logged, under the load balancer's address.
+
+To check the setting, send a request with a bad key and a made-up address from a machine whose public address you know:
+
+```
+curl -X POST -H "Authorization: Bearer ohqueue_bad" -H "X-Forwarded-For: 1.2.3.4" -H "Content-Type: application/json" -d '{"args": {}}' https://oh.berkeley.edu/offerings/<bCourses course id>/api/sudo/get_locations
+```
+
+The `oh_queue.api_keys` log line `refused POST ... from <address>` should show your address, not `1.2.3.4` or a Google one. If it doesn't, log `X-Forwarded-For` for a moment and set `TRUSTED_PROXY_HOPS` to the number of entries after your address. Staging and PR previews are reached directly, so they keep the default, 0.
+
 ## Running tests
 
 With the packages installed as above:
