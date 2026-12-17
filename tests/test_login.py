@@ -515,7 +515,10 @@ def test_a_request_finishing_after_sign_in_doesnt_bring_the_old_session_back(app
         client.get("/login/")
         canvas_failed_sign_in(client)
         # ...then the check-in finishes, saving the session as it does each request.
-        interface.save_session(app, in_flight, app.response_class())
+        response = app.response_class()
+        interface.save_session(app, in_flight, response)
+    # Nor does it set the browser's cookie back to the old ID.
+    assert "Set-Cookie" not in response.headers
     client.set_cookie("session", old)
     assert current_user(client) is None
 
@@ -524,3 +527,18 @@ def test_sessions_are_still_saved_and_kept(client):
     log_in(client, "ta@example.edu")
     for _ in range(2):
         assert current_user(client)["name"] == "Staff"
+
+
+@pytest.mark.parametrize("error, status", [
+    (OAuthError(error="invalid_grant", description="The code expired"), 403),
+    (requests.ReadTimeout("read timed out"), 502),
+])
+def test_a_failed_token_request_signs_out_whoever_was_signed_in(client, error, status):
+    """Authlib drops the sign-in's state before asking Canvas for the token."""
+    log_in(client, "ta@example.edu")
+    location = urlparse(client.get(f"/login/?next={COURSE}/").headers["Location"])
+    state = parse_qs(location.query)["state"][0]
+    with patch("authlib.integrations.flask_client.FlaskOAuth2App.fetch_access_token", side_effect=error):
+        response = client.get(f"/authorized/?code=abc&state={state}")
+    assert response.status_code == status
+    assert current_user(client) is None

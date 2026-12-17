@@ -1,6 +1,7 @@
 import time
 
 import flask
+import requests
 from authlib.integrations.base_client import OAuthError
 from authlib.integrations.flask_client import OAuth
 from flask import abort, current_app, redirect, request, session, url_for
@@ -229,19 +230,28 @@ def create_login_client(app: flask.Flask):
 
     @app.route("/authorized/")
     def authorized():
+        # Whether this browser started the sign-in bCourses sent the person
+        # back from: its state is in the session. Read first, as Authlib
+        # drops it before asking Canvas for the token.
+        state_key = OAUTH_STATE_PREFIX + (request.args.get("state") or "")
+        started_here = state_key in session
         try:
             token = canvas.authorize_access_token()
-        except OAuthError as e:
+        except (OAuthError, requests.RequestException) as error:
             # bCourses sent the person back without signing them in (they
-            # cancelled, say): sign out whoever was signed in, as a sign-in that
-            # fails later does. Only if this browser started that sign-in, which
-            # its state says: anyone can link here, and a link mustn't sign
-            # people out.
-            state = request.args.get("state")
-            if state and session.pop(OAUTH_STATE_PREFIX + state, None) is not None:
+            # cancelled, say), or Canvas refused or didn't answer the token
+            # request: sign out whoever was signed in, as a sign-in that fails
+            # later does. Only for a sign-in this browser started: anyone can
+            # link here, and a link mustn't sign people out.
+            if started_here:
+                session.pop(state_key, None)
                 _start_new_session()
+            if isinstance(error, requests.RequestException):
+                current_app.logger.warning("Couldn't get a signing-in user's token from Canvas: %s", error)
+                return error_page("Couldn't sign you in",
+                                  "bCourses didn't answer the queue. Try again in a few minutes.", 502)
             # The error comes from query parameters anyone can put in a link: escape it.
-            return f"Access denied: {escape(e.description or e.error or 'unknown error')}", 403
+            return f"Access denied: {escape(error.description or error.error or 'unknown error')}", 403
         return finish_login(token)
 
     # A POST, so a link or image on another site can't sign people out.
