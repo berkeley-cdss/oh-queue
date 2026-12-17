@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 import requests
+from sqlalchemy import event
 from authlib.integrations.base_client import OAuthError
 from canvasapi.exceptions import CanvasException
 from requests.adapters import HTTPAdapter
@@ -602,3 +603,36 @@ def test_cancelling_one_tabs_sign_in_keeps_another_tabs_finished_sign_in(client)
     # The second tab, still on bCourses, is cancelled.
     assert cancelled_sign_in(client, states[1]).status_code == 403
     assert current_user(client)["isStaff"]
+
+
+def test_a_session_deleted_while_its_saved_isnt_inserted_again(app, client):
+    """A sign-in in another tab can delete the session between any two of the
+    save's queries: the save mustn't then insert it under its old ID."""
+    log_in(client, "ta@example.edu")
+    old = session_id(client)
+    with app.app_context():
+        engine = db.engine
+    inserted, deleted = [], []
+
+    def delete_before_first_write(conn, cursor, statement, parameters, context, executemany):
+        if not deleted and statement.lstrip().startswith("UPDATE") and "flask_sessions" in statement:
+            deleted.append(True)
+            conn.exec_driver_sql("DELETE FROM flask_sessions WHERE session_id = ?", ("session:" + old,))
+
+    def record_insert(conn, cursor, statement, *args):
+        if statement.lstrip().startswith("INSERT") and "flask_sessions" in statement:
+            inserted.append(statement)
+
+    interface = app.session_interface
+    with app.test_request_context(COURSE + "/", headers={"Cookie": f"session={old}"}) as context:
+        in_flight = interface.open_session(app, context.request)
+        event.listen(engine, "before_cursor_execute", delete_before_first_write)
+        event.listen(engine, "before_cursor_execute", record_insert)
+        try:
+            interface.save_session(app, in_flight, app.response_class())
+        finally:
+            event.remove(engine, "before_cursor_execute", delete_before_first_write)
+            event.remove(engine, "before_cursor_execute", record_insert)
+    assert deleted and inserted == []
+    client.set_cookie("session", old)
+    assert current_user(client) is None
