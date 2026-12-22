@@ -37,6 +37,8 @@ In development, Canvas is mocked by default, as in seating and sections: signing
 | PR previews | test bCourses, [ucberkeley.test.instructure.com](https://ucberkeley.test.instructure.com/) |
 | Local development | mocked, or the [Canvas sandbox](https://ucberkeleysandbox.instructure.com/) with `MOCK_CANVAS=false` |
 
+To get access to the Canvas sandbox, ask the maintainers on Slack. You'll be an admin there, so you can see its developer key and make your own courses.
+
 Test bCourses is a separate copy of bCourses, which Instructure overwrites with bCourses' data once a month ([on the third Saturday](https://community.instructure.com/en/kb/articles/664262)). So a course, enrollment or role changed in bCourses since then doesn't show on a preview. To try something with one, change it in test bCourses, which doesn't affect bCourses and lasts until the next overwrite, then sign in to the preview again. Test bCourses has real student data, so treat it as you would bCourses.
 
 `seed_data` adds sample assignments, locations, students and tickets.
