@@ -84,7 +84,9 @@ gcloud run services describe oh-staging --region=us-west1 --project=staging-cdss
 
 Staging's variables are production's, except for `CLOUD_SQL_INSTANCE` and `DB_USER`, which name staging's instance and account. `RUN_MIGRATIONS` is always `true`.
 
-Staging's images are deleted after 14 days, except for the 15 newest. A release copies its image from staging, so tag a commit while its image is still there. Production keeps its own copy of each release, for rollbacks. Its repository (`oh`) has a similar rule, to delete images older than 30 days except the 10 newest, but only as a dry run, so nothing is deleted. If you turn it on, releases it deletes can't be rolled back to.
+Staging's images are deleted after 14 days, except for the 15 newest of each app's `main` builds. The rule that keeps those matches the start of an image's full name, such as `oh-queue/oh-staging`, so a new app has to be added to it. A release copies its image from staging, so tag a commit while its image is still there. Production keeps its own copy of each release, for rollbacks. There, images older than 30 days are deleted, except for the 10 newest, so you can roll back through the last 10 releases, and to any others from the last 30 days.
+
+To change either rule, pass `gcloud artifacts repositories set-cleanup-policies` a file with all of the repository's rules: it replaces them all, and drops any that are missing from the file.
 
 ## One-time setup
 
