@@ -34,6 +34,7 @@ venv/
 
 # Tests and dev-only files
 tests/
+scripts/
 e2e-screenshots/
 axe/
 pytest.ini

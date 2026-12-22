@@ -9,6 +9,8 @@ venv/
 # and copies of them, such as app.db.bak-before-a-migration
 *.db.*
 *.sql
+# scripts/merge.py's export of the old queue's users and tickets (the script is deleted)
+scripts/oh2.json
 *.log
 .coverage
 coverage.xml
