@@ -12,9 +12,11 @@ One site serves every course, with seating's and sections' routes: after signing
 
 Scripts can get a course's tickets, locations and assignments with an API key that a course admin makes on the Admin page; see [docs/api.md](docs/api.md).
 
+For how the code fits together, and how to get a change merged, see [docs/development.md](docs/development.md).
+
 ## Installation
 
-Requires Python 3.14 and Node 24 (`mise install` picks both up from `mise.toml`). On Windows, use [WSL](https://learn.microsoft.com/en-us/windows/wsl/install). From the repository root:
+Requires Python 3.14 and Node 24 (`mise install` picks both up from `mise.toml`), and Yarn 1, which doesn't come with Node (`npm install --global yarn`). On Windows, use [WSL](https://learn.microsoft.com/en-us/windows/wsl/install). From the repository root:
 
 ```
 cp .env.example .env
