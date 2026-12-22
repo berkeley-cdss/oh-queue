@@ -77,14 +77,19 @@ jobs:
           # The image is built as oh-build, which can only build, not as the default compute
           # service account, which has Editor on the project.
           flags: '--allow-unauthenticated --service-account=oh-app@staging-cdss-web-apps.iam.gserviceaccount.com --build-service-account=projects/staging-cdss-web-apps/serviceAccounts/oh-build@staging-cdss-web-apps.iam.gserviceaccount.com --max-instances=3'
-          # RUN_MIGRATIONS is never set here: previews share the staging database.
+          # Comments go here, not inside env_vars: the action passes every line of
+          # it to Cloud Run, splitting on commas, so a comment line there becomes a
+          # variable named after its text.
+          # - RUN_MIGRATIONS is never set: previews share the staging database.
+          # - PREVIEW_PR lets the app explain that a PR adding a migration can't run
+          #   as a preview.
+          # - CLOUD_SQL_INSTANCE, DB_USER, DB_NAME: Cloud SQL IAM database auth as
+          #   the service's own account; no password.
           env_vars: |
             ENV=prod
-            # Lets the app explain that a PR adding a migration can't run as a preview.
             PREVIEW_PR=${{ github.event.number }}
             CANVAS_SERVER_URL=https://ucberkeley.test.instructure.com/
             ADMIN_OVERRIDE_CANVAS_COURSE_ID=1549197
-            # Cloud SQL IAM database auth as the service's own account; no password.
             CLOUD_SQL_INSTANCE=staging-cdss-web-apps:us-west1:staging-cdss-web-apps-2
             DB_USER=oh-app@staging-cdss-web-apps.iam
             DB_NAME=oh
