@@ -31,7 +31,17 @@ yarn dev
 
 `yarn dev` runs the Flask server on port 3000 and Vite's dev server on port 5173, which serves the React app in `src/` to the Flask page and updates it as you edit. (`python manage.py run_server` on its own serves the last `yarn build` instead.) Then open http://localhost:3000/offerings/1234567/ (the course `seed_data` sets up) and sign in. The database is SQLite (`app.db`) unless `.env` sets `DATABASE_URL`.
 
-In development, Canvas is mocked by default, as in seating and sections: signing in goes to `/dev_login/`, which lists the fake Canvas's users (`oh_queue/fake_canvas_data`, the same as sections') and their roles, with a button to sign in as each. Yu Long is a TA, Oski Bear a teacher, and Jimmy Xu a student in CS 169A (Canvas course 1234567). To sign in with bCourses instead, set `MOCK_CANVAS=false` and set `CANVAS_CLIENT_ID` and `CANVAS_CLIENT_SECRET` in `.env` to the UC Berkeley sandbox's developer key. `seed_data`'s course is the fake Canvas's, so with bCourses, import one of your sandbox courses instead. Production always uses bCourses.
+In development, Canvas is mocked by default, as in seating and sections: signing in goes to `/dev_login/`, which lists the fake Canvas's users (`oh_queue/fake_canvas_data`, the same as sections') and their roles, with a button to sign in as each. Yu Long is a TA, Oski Bear a teacher, and Jimmy Xu a student in CS 169A (Canvas course 1234567). To sign in with bCourses instead, set `MOCK_CANVAS=false` and set `CANVAS_CLIENT_ID` and `CANVAS_CLIENT_SECRET` in `.env` to the UC Berkeley sandbox's developer key. `seed_data`'s course is the fake Canvas's, so with bCourses, import one of your sandbox courses instead.
+
+| Environment | Canvas |
+| --- | --- |
+| Production and staging | bCourses |
+| PR previews | test bCourses, [ucberkeley.test.instructure.com](https://ucberkeley.test.instructure.com/) |
+| Local development | mocked, or the [Canvas sandbox](https://ucberkeleysandbox.instructure.com/) with `MOCK_CANVAS=false` |
+
+To get access to the Canvas sandbox, ask the maintainers on Slack. You'll be an admin there, so you can create developer keys and make your own courses. The sandbox must not hold real student data.
+
+Test bCourses is a separate copy of bCourses, which Instructure overwrites with bCourses' data once a month ([on the third Saturday](https://community.instructure.com/en/kb/articles/664262)). So a course, enrollment or role changed in bCourses since then doesn't show on a preview. To try something with one, change it in test bCourses, which doesn't affect bCourses and lasts until the next overwrite, then sign in to the preview again. Test bCourses has real student data, so treat it as you would bCourses.
 
 `seed_data` adds sample assignments, locations, students and tickets.
 
