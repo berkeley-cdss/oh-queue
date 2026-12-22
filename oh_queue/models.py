@@ -153,7 +153,7 @@ class User(db.Model, UserMixin):
     # Set when the person first signs in; people moved from the per-course sites
     # who haven't signed in since don't have one.
     canvas_id = db.Column(db.String(255), unique=True, index=True, nullable=True)
-    # Staff in every offering (member of ADMIN_OVERRIDE_CANVAS_COURSE_ID).
+    # Staff and admin in every offering (member of ADMIN_OVERRIDE_CANVAS_COURSE_ID).
     is_global_admin = db.Column(db.Boolean, nullable=False, default=False)
     # As shared through CalCentral/UCPath and reported by Canvas at sign-in; None if
     # the person hasn't shared any (or hasn't signed in since the per-course sites).

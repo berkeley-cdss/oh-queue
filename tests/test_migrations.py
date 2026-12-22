@@ -568,7 +568,7 @@ def test_keeps_one_config_entry_per_course_and_key(app_context):
         downgrade(revision="6a1d9e3b5c27")
         # cs61a: two first page loads of a course at once, each adding the default.
         # data8: a course given its defaults, then its settings from the old queue
-        # (scripts/merge.py), which added rows without looking for the course's own.
+        # (scripts/merge.py, since deleted), which added rows without looking for the course's own.
         for course, value in [("cs61a", "5"), ("cs61a", "5"), ("cs61a", "5"), ("data8", "5"), ("data8", "9")]:
             sql("INSERT INTO config_entries (key, value, public, course) VALUES ('juggling_delay', :value, 1, :course)",
                 value=value, course=course)
