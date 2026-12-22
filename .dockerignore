@@ -52,4 +52,5 @@ Dockerfile
 mise.toml
 docs/
 README.md
+CONTRIBUTING.md
 **/.DS_Store
