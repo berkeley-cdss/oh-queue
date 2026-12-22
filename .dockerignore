@@ -1,3 +1,5 @@
+# Patterns here only match at the top level unless they start with **/
+
 # VCS and CI
 .git
 .gitignore
@@ -10,30 +12,43 @@ oh_queue/static/dist/
 # Local Python environments and caches
 venv/
 .venv
-__pycache__/
-*.py[cod]
+**/__pycache__/
+**/*.py[cod]
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
 
 # Secrets and local config - never bake these into an image
-.env*
-*credentials*.json
+**/.env*
+**/*credentials*.json
+# Written into the checkout by google-github-actions/auth during deploys
+**/gha-creds-*.json
 
 # Local databases and exports
-*.db
+**/*.db
 # and copies of them, such as app.db.bak-before-a-migration
-*.db.*
-*.sql
+**/*.db.*
+**/*.sql
+**/*.log
 
 # Tests and dev-only files
 tests/
+scripts/
 e2e-screenshots/
 axe/
 pytest.ini
 .coverage
+.coveragerc
 coverage.xml
 requirements-dev.txt
 codecov.yml
 .flake8
+eslint.config.js
+.prettierrc.json
+Dockerfile
+.dockerignore
+.claude/
 mise.toml
 docs/
 README.md
