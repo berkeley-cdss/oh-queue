@@ -31,15 +31,17 @@ yarn dev
 
 In development, Canvas is mocked by default, as in seating and sections: signing in goes to `/dev_login/`, which lists the fake Canvas's users (`oh_queue/fake_canvas_data`, the same as sections') and their roles, with a button to sign in as each. Yu Long is a TA, Oski Bear a teacher, and Jimmy Xu a student in CS 169A (Canvas course 1234567). To sign in with bCourses instead, set `MOCK_CANVAS=false` and set `CANVAS_CLIENT_ID` and `CANVAS_CLIENT_SECRET` in `.env` to the UC Berkeley sandbox's developer key. `seed_data`'s course is the fake Canvas's, so with bCourses, import one of your sandbox courses instead. Production always uses bCourses.
 
-`seed_data` adds sample assignments, locations, students and tickets. `python manage.py resetdb` starts the database over.
+`seed_data` adds sample assignments, locations, students and tickets.
 
-If your database was seeded before the fake Canvas, it still has the old seeded course (Canvas course 157, under the key `cs61a`), which no fake Canvas user is enrolled in, so you can't open it. To get a database with only CS 169A, start over: run `python manage.py resetdb` then `python manage.py seed_data`, or delete `app.db` and run `initdb` and `seed_data` again. This deletes everything in the local database.
+When you pull a change that adds a migration, every page says to run `flask db upgrade`, which updates your database and keeps its data. Before you switch away from a branch with a migration of its own, undo it with `flask db downgrade`. See [Your local database](docs/migrations.md#your-local-database), which also says how to start over.
+
+If your database was seeded before the fake Canvas, it still has the old seeded course (Canvas course 157, under the key `cs61a`), which no fake Canvas user is enrolled in, so you can't open it. To get a database with only CS 169A, [start over](docs/migrations.md#starting-over).
 
 ## Deployment
 
 The app runs on Google Cloud Run, like seating and sections, from the `Dockerfile`: one non-root gunicorn worker with threads, with a health check at `/health`. The image builds the frontend with Vite (`yarn build`, into `oh_queue/static/dist/`), and Flask adds the bundle to the course page (`oh_queue/vite.py`). It connects to Cloud SQL as the service account it runs as (`CLOUD_SQL_INSTANCE`, `DB_USER`, `DB_NAME`), so no database password is stored, and gets its other secrets from Secret Manager.
 
-Each pull request from a branch in this repository is deployed as a preview on the staging project (`.github/workflows/pr-staging.yml`), and the preview's URL is commented on the PR. Previews share the staging database and never run migrations; see [docs/migrations.md](docs/migrations.md).
+Each pull request from a branch in this repository, except Dependabot's, is deployed as a preview on the staging project (`.github/workflows/pr-staging.yml`), and the preview's URL is commented on the PR. Previews share the staging database and never run migrations; see [docs/migrations.md](docs/migrations.md).
 
 Staging (`oh-staging`) is built and deployed from every commit on `main` by a Cloud Build trigger in `staging-cdss-web-apps`, which tags its image with the commit SHA.
 
@@ -53,7 +55,15 @@ To roll back, run the workflow from an older tag ("Run workflow", then choose th
 
 **Don't roll back by re-running an older tag's push run.** For the same reason, that re-run counts as a push, so the older code runs `flask db upgrade` on a database with migrations it doesn't know. Alembic fails ("Can't locate revision"), the new revision never starts, and production stays where it was. Roll back with "Run workflow" instead.
 
-A rollback runs the workflow as it was in the tag you choose, not as it is on `main`. Since that file sets the service's whole configuration, rolling back also restores that tag's scaling flags, environment variables and secrets, and an older tag may lack checks added since (such as the migration check above). Tags from before the workflow existed can't be run at all. After a rollback, compare the tag's workflow with `main`'s, and fix anything production still needs in a new release.
+A rollback runs the workflow as it was in the tag you choose, not as it is on `main`. Since that file sets the service's whole configuration, rolling back also restores that tag's scaling flags, environment variables and secrets, and an older tag may lack checks added since (such as the migration check above). After a rollback, compare the tag's workflow with `main`'s, and fix anything production still needs in a new release.
+
+**"Run workflow" doesn't work from v1.0.0, v1.0.1 or v1.0.2.** Their workflow checks out the code after signing in to Google Cloud, which deletes the credentials, so a manual run fails at its first `gcloud` command and production stays where it was. To go back to one of them, deploy production's copy of its image by hand, with migrations off:
+
+```
+gcloud run services update oh --region=us-west1 --project=production-cdss-web-apps --image=us-west1-docker.pkg.dev/production-cdss-web-apps/oh/oh:v1.0.2 --update-env-vars=RUN_MIGRATIONS=false
+```
+
+This keeps the service's current scaling, variables and secrets, and the next release sets them all again. Don't send traffic back to an old revision instead: revisions deployed by a pushed tag have `RUN_MIGRATIONS=true`, so once the database has a newer migration, their new instances fail to start.
 
 Production uses the `oh` database on `production-cdss-web-apps-1`, which sections and seating share, as `oh-app@production-cdss-web-apps.iam`. That account can create tables in the database's `public` schema, and owns the tables it creates through migrations.
 
@@ -117,10 +127,13 @@ The tests set their own settings and database, so they don't need a `.env` or No
 ```
 yarn typecheck
 yarn lint
+yarn test
 yarn build
 ```
 
-The end to end tests open every page of a course in headless Chrome, as staff and as a student, and request and resolve a ticket. They need Chrome and the build, so `pytest` leaves them out:
+`yarn test` runs the frontend's unit tests (`src/*.test.ts`) with Vitest.
+
+The end to end tests use a course in headless Chrome, as staff and as students: they open its pages, request and resolve tickets, work in groups, chat, change settings, and check how often the page polls and redraws. They need Chrome and the build, so `pytest` leaves them out:
 
 ```
 yarn build

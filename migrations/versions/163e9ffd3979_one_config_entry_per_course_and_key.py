@@ -2,8 +2,8 @@
 at once can't both add its default settings
 
 Each course keeps its newest row for each key. Two page loads at once add the
-same default, so either would do. But scripts/merge.py, which copied courses
-from the old queue, added their settings without looking for rows the course
+same default, so either would do. But scripts/merge.py (since deleted), which copied
+courses from the old queue, added their settings without looking for rows the course
 already had: a course given its defaults first has the default as its older row
 and its own setting as its newer one.
 
