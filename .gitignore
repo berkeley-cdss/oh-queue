@@ -1,17 +1,24 @@
 .python-version
 .env
+# Written into the checkout by google-github-actions/auth during deploys
+gha-creds-*.json
 venv/
 **/.DS_Store
 **/__pycache__
 *.db
 # and copies of them, such as app.db.bak-before-a-migration
 *.db.*
+*.sql
+*.log
 .coverage
 coverage.xml
 pytest-coverage.txt
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 node_modules/
 # yarn build
 oh_queue/static/dist/
 e2e-screenshots/
 axe/
+.claude/
