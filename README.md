@@ -79,6 +79,8 @@ gcloud run services update oh --region=us-west1 --project=production-cdss-web-ap
 
 This keeps the service's current scaling, variables and secrets, and the next release sets them all again. Don't send traffic back to an old revision instead: revisions deployed by a pushed tag have `RUN_MIGRATIONS=true`, so once the database has a newer migration, their new instances fail to start.
 
+**Don't roll back to v1.0.3 or earlier.** Those tags' workflows are from before the load balancer and don't set `TRUSTED_PROXY_HOPS`, so rolling back to one removes it. The queue and valid API keys would keep working, but every API request would be logged under the load balancer's address, and 10 bad key attempts from anyone would limit everyone's (see [Load balancer](#load-balancer)). Sending traffic back to one of their revisions in the Cloud Run console does the same. To undo a change made since, revert it on `main` and release a new tag.
+
 Production uses the `oh` database on `production-cdss-web-apps-1`, which sections and seating share, as `oh-app@production-cdss-web-apps.iam`. That account can create tables in the database's `public` schema, and owns the tables it creates through migrations.
 
 The migrations can't build a database from empty: the first one changes tables that already exist. A new database gets its tables from `flask initdb`, which creates them from the models and marks the database as having every migration. Run it once, before the first deploy, as `oh-app` so that it owns the tables, for example with a Cloud Run job using the released image, the service's account and its variables and secrets: `gcloud run jobs create oh-initdb --image=<image> --service-account=oh-app@production-cdss-web-apps.iam.gserviceaccount.com --command=flask --args=initdb ...`, then `gcloud run jobs execute oh-initdb --wait`, then delete the job.
@@ -90,6 +92,43 @@ The workflow's `flags` set production's scaling. Change them there, not in the C
 - **Min instances 1:** one instance stays warm, so nobody waits for a cold start.
 - **Concurrency 8:** the image runs one gunicorn worker with 8 threads, so an instance handles 8 requests at a time. More would queue inside the instance instead of making Cloud Run start another one.
 - **Max instances 10:** each instance holds up to 9 database connections, so the queue uses at most 90: one per thread for its request, plus one for session cleanup, which opens a second connection so its commits leave the request's session alone. `config.py` caps each worker's pool at that (`pool_size` is `GUNICORN_THREADS`, `max_overflow` 1), so more threads, or more `WEB_CONCURRENCY` workers, raise it. `production-cdss-web-apps-1` allows 200 (`max_connections`), shared with sections (up to 80) and seating. While a deploy shifts traffic, the old revision's instances keep their connections, so a deploy during a rush can briefly need twice as many. Avoid releasing during office hours.
+
+### Load balancer
+
+Production is reached at `oh.berkeley.edu` through the `cdss-web-apps` external Application Load Balancer in `production-cdss-web-apps`, shared with sections (`sections.berkeley.edu`) and seating (`seating.berkeley.edu`). Its URL map sends each host to its service's serverless network endpoint group (`oh-neg` here). The workflow's `--ingress=internal-and-cloud-load-balancing` lets the internet reach the service only through the load balancer, so the `run.app` URL returns 404 from outside. It also admits internal traffic: a workload in the project, such as a service on `cdss-web-apps-vpc`, can still call the `run.app` URL directly and choose its own `X-Forwarded-For`.
+
+The load balancer itself was made by hand, once, for all three apps: the address `cdss-web-apps-ip`, the URL map `cdss-web-apps-url-map` (any other host is redirected to `sections.berkeley.edu`), the proxies `cdss-web-apps-https-proxy` and `cdss-web-apps-http-proxy` (whose URL map `cdss-web-apps-http-redirect` sends every request to HTTPS), their forwarding rules, and the certificate map `cdss-web-apps-cert-map`. These commands make this app's part:
+
+```
+P=production-cdss-web-apps
+gcloud compute network-endpoint-groups create oh-neg --region=us-west1 --network-endpoint-type=serverless --cloud-run-service=oh --project=$P
+gcloud compute backend-services create oh-backend --global --load-balancing-scheme=EXTERNAL_MANAGED --protocol=HTTP --project=$P
+gcloud compute backend-services add-backend oh-backend --global --network-endpoint-group=oh-neg --network-endpoint-group-region=us-west1 --project=$P
+gcloud compute url-maps add-path-matcher cdss-web-apps-url-map --path-matcher-name=oh --default-service=oh-backend --new-hosts=oh.berkeley.edu --global --project=$P
+gcloud certificate-manager dns-authorizations create oh-dns-auth --domain=oh.berkeley.edu --project=$P
+gcloud certificate-manager certificates create oh-cert --domains=oh.berkeley.edu --dns-authorizations=oh-dns-auth --project=$P
+gcloud certificate-manager maps entries create oh-entry --map=cdss-web-apps-cert-map --hostname=oh.berkeley.edu --certificates=oh-cert --project=$P
+```
+
+Campus DNS for `berkeley.edu` holds two records for `oh.berkeley.edu`, and both need to stay:
+
+- **`oh.berkeley.edu`**, an A record to the load balancer's address (`cdss-web-apps-ip`).
+- **`_acme-challenge.oh.berkeley.edu`**, a CNAME that lets Google issue and renew the certificate, `oh-cert`. Without it, the site keeps working until the certificate expires, then browsers show security warnings. To see the value it should have, run `gcloud certificate-manager dns-authorizations describe oh-dns-auth --project=production-cdss-web-apps`.
+
+`gcloud certificate-manager certificates describe oh-cert --project=production-cdss-web-apps` shows the certificate `ACTIVE` once both resolve; until then, HTTPS to the host fails.
+
+The load balancer adds `<client address>, <load balancer address>` to `X-Forwarded-For`, so the workflow sets `TRUSTED_PROXY_HOPS=1`: the failed API key limit (see [API](docs/api.md)) counts attempts against the entry before the load balancer's. The two settings go together:
+
+- With ingress open, someone calling the `run.app` URL with a made-up `X-Forwarded-For` would be counted, and logged, under that made-up address.
+- With `TRUSTED_PROXY_HOPS=0` behind the load balancer, every request would be counted, and logged, under the load balancer's address, so 10 bad attempts from anyone would count against everyone. Valid keys would keep working.
+
+To check the setting, send a request with a bad key and a made-up address from a machine whose public address you know:
+
+```
+curl -X POST -H "Authorization: Bearer ohqueue_bad" -H "X-Forwarded-For: 1.2.3.4" -H "Content-Type: application/json" -d '{"args": {}}' https://oh.berkeley.edu/offerings/<bCourses course id>/api/sudo/get_locations
+```
+
+The `oh_queue.api_keys` log line `refused POST ... from <address>` should show your address, not `1.2.3.4` or a Google one. If it doesn't, log `X-Forwarded-For` for a moment and set `TRUSTED_PROXY_HOPS` to the number of entries after your address. Staging and PR previews are reached directly, so they keep the default, 0.
 
 ## Running tests
 
