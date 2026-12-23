@@ -78,7 +78,9 @@ def _cloud_sql_creator(instance, user, db):
 
 # The database: Cloud SQL with IAM auth (CLOUD_SQL_INSTANCE, DB_USER, DB_NAME)
 # when deployed, otherwise DATABASE_URL, or in development a local SQLite file.
-SQLALCHEMY_ENGINE_OPTIONS = {"pool_pre_ping": True}
+# hide_parameters: a failed statement's error leaves out its values, which can be
+# session IDs or students' details, as errors are logged and sent to Sentry.
+SQLALCHEMY_ENGINE_OPTIONS = {"pool_pre_ping": True, "hide_parameters": True}
 CLOUD_SQL_INSTANCE = os.getenv("CLOUD_SQL_INSTANCE")
 if CLOUD_SQL_INSTANCE:
     SQLALCHEMY_DATABASE_URI = "postgresql+pg8000://"
