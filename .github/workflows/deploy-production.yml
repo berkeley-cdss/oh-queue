@@ -232,8 +232,8 @@ jobs:
           #   the service's own account; no password.
           # - TRUSTED_PROXY_HOPS: the load balancer adds one X-Forwarded-For entry
           #   after the client's, so failed API key attempts are counted per client
-          #   (oh_queue/api_keys.py). Only right while --ingress (above) lets
-          #   nothing but the load balancer reach the service (README.md, "Load
+          #   (oh_queue/api_keys.py). Only right while --ingress (above) keeps
+          #   the internet from skipping the load balancer (README.md, "Load
           #   balancer").
           env_vars: |
             ENV=prod

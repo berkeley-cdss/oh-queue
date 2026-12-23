@@ -71,7 +71,20 @@ The workflow's `flags` set production's scaling. Change them there, not in the C
 
 ### Load balancer
 
-Production is reached at `oh.berkeley.edu` through the `cdss-web-apps` external Application Load Balancer in `production-cdss-web-apps`, shared with sections (`sections.berkeley.edu`) and seating (`seating.berkeley.edu`). Its URL map sends the host to the service's serverless network endpoint group (`oh-neg`). The workflow's `--ingress=internal-and-cloud-load-balancing` lets only the load balancer reach the service, so the `run.app` URL returns 404 from the internet.
+Production is reached at `oh.berkeley.edu` through the `cdss-web-apps` external Application Load Balancer in `production-cdss-web-apps`, shared with sections (`sections.berkeley.edu`) and seating (`seating.berkeley.edu`). Its URL map sends each host to its service's serverless network endpoint group (`oh-neg` here). The workflow's `--ingress=internal-and-cloud-load-balancing` lets the internet reach the service only through the load balancer, so the `run.app` URL returns 404 from outside. It also admits internal traffic: a workload in the project, such as a service on `cdss-web-apps-vpc`, can still call the `run.app` URL directly and choose its own `X-Forwarded-For`.
+
+The load balancer itself was made by hand, once, for all three apps: the address `cdss-web-apps-ip`, the URL map `cdss-web-apps-url-map` (any other host is redirected to `sections.berkeley.edu`), the proxies `cdss-web-apps-https-proxy` and `cdss-web-apps-http-proxy` (whose URL map `cdss-web-apps-http-redirect` sends every request to HTTPS), their forwarding rules, and the certificate map `cdss-web-apps-cert-map`. These commands make this app's part:
+
+```
+P=production-cdss-web-apps
+gcloud compute network-endpoint-groups create oh-neg --region=us-west1 --network-endpoint-type=serverless --cloud-run-service=oh --project=$P
+gcloud compute backend-services create oh-backend --global --load-balancing-scheme=EXTERNAL_MANAGED --protocol=HTTP --project=$P
+gcloud compute backend-services add-backend oh-backend --global --network-endpoint-group=oh-neg --network-endpoint-group-region=us-west1 --project=$P
+gcloud compute url-maps add-path-matcher cdss-web-apps-url-map --path-matcher-name=oh --default-service=oh-backend --new-hosts=oh.berkeley.edu --global --project=$P
+gcloud certificate-manager dns-authorizations create oh-dns-auth --domain=oh.berkeley.edu --project=$P
+gcloud certificate-manager certificates create oh-cert --domains=oh.berkeley.edu --dns-authorizations=oh-dns-auth --project=$P
+gcloud certificate-manager maps entries create oh-entry --map=cdss-web-apps-cert-map --hostname=oh.berkeley.edu --certificates=oh-cert --project=$P
+```
 
 Campus DNS for `berkeley.edu` holds two records for `oh.berkeley.edu`, and both need to stay:
 
@@ -80,7 +93,10 @@ Campus DNS for `berkeley.edu` holds two records for `oh.berkeley.edu`, and both 
 
 `gcloud certificate-manager certificates describe oh-cert --project=production-cdss-web-apps` shows the certificate `ACTIVE` once both resolve; until then, HTTPS to the host fails.
 
-The load balancer adds `<client address>, <load balancer address>` to `X-Forwarded-For`, so the workflow sets `TRUSTED_PROXY_HOPS=1`: the API key failure limit (see [docs/api.md](docs/api.md)) counts attempts against the entry before the load balancer's. The two settings go together. With ingress open, a request to the `run.app` URL would be counted under whatever `X-Forwarded-For` it sent. With `TRUSTED_PROXY_HOPS=0`, every request would be counted, and logged, under the load balancer's address.
+The load balancer adds `<client address>, <load balancer address>` to `X-Forwarded-For`, so the workflow sets `TRUSTED_PROXY_HOPS=1`: the failed API key limit (see [API](docs/api.md)) counts attempts against the entry before the load balancer's. The two settings go together:
+
+- With ingress open, someone calling the `run.app` URL with a made-up `X-Forwarded-For` would be counted, and logged, under that made-up address.
+- With `TRUSTED_PROXY_HOPS=0` behind the load balancer, every request would be counted, and logged, under the load balancer's address, so 10 bad attempts from anyone would count against everyone. Valid keys would keep working.
 
 To check the setting, send a request with a bad key and a made-up address from a machine whose public address you know:
 
