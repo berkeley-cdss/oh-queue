@@ -73,6 +73,13 @@ The workflow's `flags` set production's scaling. Change them there, not in the C
 
 Production is reached at `oh.berkeley.edu` through the `cdss-web-apps` external Application Load Balancer in `production-cdss-web-apps`, shared with sections (`sections.berkeley.edu`) and seating (`seating.berkeley.edu`). Its URL map sends the host to the service's serverless network endpoint group (`oh-neg`). The workflow's `--ingress=internal-and-cloud-load-balancing` lets only the load balancer reach the service, so the `run.app` URL returns 404 from the internet.
 
+Campus DNS for `berkeley.edu` holds two records for `oh.berkeley.edu`, and both need to stay:
+
+- **`oh.berkeley.edu`**, an A record to the load balancer's address (`cdss-web-apps-ip`).
+- **`_acme-challenge.oh.berkeley.edu`**, a CNAME that lets Google issue and renew the certificate, `oh-cert`. Without it, the site keeps working until the certificate expires, then browsers show security warnings. To see the value it should have, run `gcloud certificate-manager dns-authorizations describe oh-dns-auth --project=production-cdss-web-apps`.
+
+`gcloud certificate-manager certificates describe oh-cert --project=production-cdss-web-apps` shows the certificate `ACTIVE` once both resolve; until then, HTTPS to the host fails.
+
 The load balancer adds `<client address>, <load balancer address>` to `X-Forwarded-For`, so the workflow sets `TRUSTED_PROXY_HOPS=1`: the API key failure limit (see [docs/api.md](docs/api.md)) counts attempts against the entry before the load balancer's. The two settings go together. With ingress open, a request to the `run.app` URL would be counted under whatever `X-Forwarded-For` it sent. With `TRUSTED_PROXY_HOPS=0`, every request would be counted, and logged, under the load balancer's address.
 
 To check the setting, send a request with a bad key and a made-up address from a machine whose public address you know:
