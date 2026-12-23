@@ -235,8 +235,16 @@ jobs:
           #   (oh_queue/api_keys.py). Only right while --ingress (above) keeps
           #   the internet from skipping the load balancer (README.md, "Load
           #   balancer").
+          # - SENTRY_DSN comes from the repository's SENTRY_DSN variable; without it,
+          #   the app doesn't report to Sentry. SENTRY_RELEASE tags each error with
+          #   the release tag that was deployed.
+          # - SENTRY_ENVIRONMENT: staging and the previews also run with ENV=prod, so
+          #   this is what labels production's errors as production's.
           env_vars: |
             ENV=prod
+            SENTRY_DSN=${{ vars.SENTRY_DSN }}
+            SENTRY_ENVIRONMENT=production
+            SENTRY_RELEASE=${{ github.ref_name }}
             RUN_MIGRATIONS=${{ github.event_name == 'push' }}
             CANVAS_SERVER_URL=https://bcourses.berkeley.edu/
             ADMIN_OVERRIDE_CANVAS_COURSE_ID=1549197

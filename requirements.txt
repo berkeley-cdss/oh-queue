@@ -13,4 +13,5 @@ gunicorn==27.0.1
 MarkupSafe==3.0.4
 pg8000==1.31.8
 python-dotenv==1.2.4
+sentry-sdk[flask]==2.76.0
 Werkzeug==3.1.9
