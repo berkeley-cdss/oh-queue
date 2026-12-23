@@ -11,6 +11,7 @@ from oh_queue.login import create_login_client
 from oh_queue.offerings import create_offering_pages
 from oh_queue.schema_check import check_schema_before_requests
 from oh_queue.security_headers import add_security_headers
+from oh_queue.sentry import init_sentry
 from oh_queue.session_cleanup import clean_up_sessions_on_requests
 from oh_queue.session_store import keep_deleted_sessions_deleted
 
@@ -30,6 +31,7 @@ MIGRATIONS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__
 # Initialize the application
 app = Flask(__name__)
 app.config.from_object("config")
+init_sentry(app)
 app.url_map.strict_slashes = False
 # Behind Cloud Run's proxy, so external URLs (like the Canvas login callback) are https.
 app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)

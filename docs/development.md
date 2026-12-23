@@ -68,6 +68,7 @@ The last value in `CONFIG_DEFAULTS` says whether the setting is sent to the page
 | `oh_queue/login.py`, `canvas_service.py` | Signing in, and the calls to bCourses |
 | `oh_queue/fake_canvas.py`, `dev_login.py` | The stand-in for bCourses in development |
 | `oh_queue/api_keys.py` | API keys for scripts |
+| `oh_queue/sentry.py` | Reporting errors to Sentry (see [operations.md](operations.md#errors)) |
 | `oh_queue/schema_check.py`, `migrations/` | Database migrations (see [migrations.md](migrations.md)) |
 | `oh_queue/vite.py` | Adding the React app to the page |
 | `src/components/` | The React components; `app.jsx` has the routes |
