@@ -2373,10 +2373,10 @@ supports-color@11.0.0:
   resolved "https://registry.yarnpkg.com/supports-color/-/supports-color-11.0.0.tgz#54f4096e9cac614c6f273dc764e697e3c2c3941d"
   integrity sha512-/zyImLdxhdygBIaVX0xTlQhKaCDLCrm665aqHk8xqK/Pa6k61fL6gwQGQq1k31yNyz6x55PppQgF2DMyPQa5xw==
 
-sweetalert2@^11.26.26:
-  version "11.26.26"
-  resolved "https://registry.yarnpkg.com/sweetalert2/-/sweetalert2-11.26.26.tgz#c3ade5ff7ca3fa7b526a6370ab07ab86432be17b"
-  integrity sha512-ihhDJ/0wA+jpuakxnD5CTBzhos96NVSnt7iHoIS6IaqHFwkQNQ2Q4BJwXeHARfsCvhVH4o1GMm80LZRWN9ST6g==
+sweetalert2@^11.26.28:
+  version "11.26.28"
+  resolved "https://registry.yarnpkg.com/sweetalert2/-/sweetalert2-11.26.28.tgz#92f1c970861850895f1c4a027be6e36e7cd9ee73"
+  integrity sha512-UCLlliU5dgAT9BKnCFYVd320uZukb219WyZQD+Tg441FSlR0YekSK25iPr0BaZqQ5Wjbj2ypku72dyEcPaK8lw==
 
 tinybench@^6.2.3:
   version "6.2.5"
